@@ -331,7 +331,7 @@ final class EpicFriendsTestSession: WebAccountSessionProtocol, @unchecked Sendab
     var disconnects: Int { lock.withLock { disconnectCount } }
     var maximumWaiters: Int { lock.withLock { maximum } }
     func credentials() async throws -> WebAccountCredentials { lock.withLock { saved } }
-    func games() async throws -> WebAccountGames {
+    func games(language: String) async throws -> WebAccountGames {
         let expired = lock.withLock {
             let expired = expireNext
             expireNext = false

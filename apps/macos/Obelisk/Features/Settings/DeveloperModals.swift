@@ -182,6 +182,7 @@ struct DeveloperModal: Identifiable {
                         $0.store(.epic, url: EpicGames.storeURL.absoluteString)
                     },
                     Variant("GOG") { $0.store(.gog, url: "https://www.gog.com/") },
+                    Variant("Xbox") { $0.store(.xbox, url: XboxGames.storeURL.absoluteString) },
                 ]),
             DeveloperModal(
                 id: "games-folder", title: "Games folder",

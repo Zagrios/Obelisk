@@ -506,14 +506,14 @@ pub(crate) fn a_mac_target_checks_the_full_macho_before_repairing_its_permission
     for bytes in [b"\xcf\xfa\xed\xfe".to_vec(), thin(INTEL, true)] {
         fs::write(&executable, bytes).unwrap();
         assert_eq!(
-            key(request.target(&launched, None)).as_deref(),
+            key(request.target(&launched, None, None)).as_deref(),
             Some("backend.runtime.macBuildNotNative")
         );
         assert_eq!(mode(), 0, "a build that cannot run is left as it is");
     }
 
     fs::write(&executable, thin(ARM64, true)).unwrap();
-    let started = request.target(&launched, None).unwrap();
+    let started = request.target(&launched, None, None).unwrap();
     assert_eq!(started.architecture, Architecture::Arm64);
     assert_eq!(
         started.target.executable,
@@ -530,7 +530,7 @@ pub(crate) fn a_mac_target_checks_the_full_macho_before_repairing_its_permission
     fs::write(root.join("Other"), thin(ARM64, true)).unwrap();
     for outside in [root.join("Other"), install.join("Gone")] {
         assert_eq!(
-            key(request.target(&plan(&outside, &[]), None)).as_deref(),
+            key(request.target(&plan(&outside, &[]), None, None)).as_deref(),
             Some(F::UNSUPPORTED)
         );
     }
@@ -544,7 +544,7 @@ pub(crate) fn a_mac_game_starts_where_its_plan_says_with_its_arguments_and_its_l
     let launched = plan(&executable, &["-windowed", "two words"]);
     request.environment = HashMap::from([("LANG".to_owned(), "fr_FR.UTF-8".to_owned())]);
 
-    let started = request.target(&launched, None).unwrap();
+    let started = request.target(&launched, None, None).unwrap();
 
     assert_eq!(started.architecture, Architecture::Arm64);
     let target = started.target;
@@ -569,7 +569,7 @@ pub(crate) fn a_prepared_game_runs_through_its_helper_with_its_targets_environme
     fs::write(install.join("Game"), thin(ARM64, true)).unwrap();
     request.environment = HashMap::from([("LANG".to_owned(), "fr_FR.UTF-8".to_owned())]);
     let started = request
-        .target(&plan(&install.join("Game"), &[]), None)
+        .target(&plan(&install.join("Game"), &[]), None, None)
         .unwrap();
 
     let prepared = request.prepared("host", &started.target);
@@ -604,7 +604,7 @@ pub(crate) fn a_windows_game_starts_in_wine_with_its_arguments_after_its_program
     request.environment = HashMap::from([("LANG".to_owned(), "fr_FR.UTF-8".to_owned())]);
 
     let started = request
-        .target(&plan(&program, &["-skipintro"]), None)
+        .target(&plan(&program, &["-skipintro"]), None, None)
         .unwrap();
 
     assert_eq!(started.architecture, Architecture::Intel);
@@ -630,7 +630,7 @@ pub(crate) fn a_windows_game_starts_in_wine_with_its_arguments_after_its_program
     fs::write(root.join("outside.exe"), pe()).unwrap();
     for refused in [install.join("System/readme.txt"), root.join("outside.exe")] {
         assert_eq!(
-            key(request.target(&plan(&refused, &[]), None)).as_deref(),
+            key(request.target(&plan(&refused, &[]), None, None)).as_deref(),
             Some(F::UNSUPPORTED)
         );
     }
@@ -648,7 +648,7 @@ pub(crate) fn a_windows_build_on_the_linux_engine_takes_its_store_title_in_the_d
         ..rosetta
     });
 
-    let started = request.target(&plan(&program, &[]), None).unwrap();
+    let started = request.target(&plan(&program, &[]), None, None).unwrap();
 
     assert_eq!(started.architecture, Architecture::Arm64);
     assert_eq!(started.target.executable, Path::new("/bin/bash"));
@@ -674,7 +674,11 @@ pub(crate) fn a_private_file_lives_as_long_as_its_game_and_is_placed_where_the_e
     let (request, install) = mac_request::<F>(&root);
     fs::write(install.join("Game"), thin(ARM64, true)).unwrap();
     let Started { target, kept, .. } = request
-        .target(&plan(&install.join("Game"), &["-windowed"]), Some(file()))
+        .target(
+            &plan(&install.join("Game"), &["-windowed"]),
+            Some(file()),
+            None,
+        )
         .unwrap();
     assert_eq!(target.arguments[0], "-windowed");
     let path = PathBuf::from(target.arguments[1].strip_prefix("-token=").unwrap());
@@ -713,7 +717,7 @@ pub(crate) fn a_private_file_lives_as_long_as_its_game_and_is_placed_where_the_e
             architecture: used,
             kept,
         } = request
-            .target(&plan(&program, &["-skipintro"]), Some(file()))
+            .target(&plan(&program, &["-skipintro"]), Some(file()), None)
             .unwrap();
         assert_eq!(used, architecture);
         let before = target

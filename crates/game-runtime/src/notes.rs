@@ -8,7 +8,7 @@
 //! note Obelisk can show, leaves the last one read, and an entry that is not
 //! a note Obelisk can show is left out.
 use crate::{
-    profile::{EpicGame, Game},
+    profile::{EpicGame, Game, Names},
     remote::Table,
 };
 use serde::Deserialize;
@@ -31,6 +31,7 @@ struct Known {
     steam: Option<u32>,
     epic: Option<EpicGame>,
     gog: Option<String>,
+    xbox: Option<String>,
     /// The note in each language it is written in, by language code such
     /// as `en` or `fr`; English always.
     text: BTreeMap<String, String>,
@@ -58,7 +59,12 @@ impl Known {
     }
 
     fn names(&self, game: Game<'_>) -> bool {
-        game.named_by(self.steam, self.epic.as_ref(), self.gog.as_deref())
+        game.named_by(Names {
+            steam: self.steam,
+            epic: self.epic.as_ref(),
+            gog: self.gog.as_deref(),
+            xbox: self.xbox.as_deref(),
+        })
     }
 
     /// The note in `language`, else in English.

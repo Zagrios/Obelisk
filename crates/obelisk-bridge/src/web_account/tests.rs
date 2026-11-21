@@ -87,7 +87,10 @@ impl WebStore for Scripted {
             refresh_token: "fixture-only-never-sent".into(),
         })
     }
-    async fn games(client: &ScriptedClient) -> Result<Vec<ScriptedGame>, WebAccountError> {
+    async fn games(
+        client: &ScriptedClient,
+        _language: &str,
+    ) -> Result<Vec<ScriptedGame>, WebAccountError> {
         client.ask("games".into());
         Ok(client.games.clone())
     }
@@ -175,7 +178,7 @@ async fn a_session_keeps_the_library_it_lists_and_tells_playtimes_in_seconds() {
     )
     .await;
 
-    assert_eq!(session.games().await.unwrap(), listed);
+    assert_eq!(session.games("en-US").await.unwrap(), listed);
     let played = session
         .playtimes(names(&["a/one", "b/one", "a/two", "names no game"]))
         .await

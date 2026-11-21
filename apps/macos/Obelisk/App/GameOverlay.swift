@@ -23,6 +23,7 @@ struct OverlaySession: Equatable {
         case steam(appId: UInt32)
         case epic(String)
         case gog(String)
+        case xbox(String)
     }
 
     let id: String
@@ -35,6 +36,7 @@ struct OverlaySession: Equatable {
         case .steam: .steam
         case .epic: .epic
         case .gog: .gog
+        case .xbox: .xbox
         }
     }
 }
@@ -145,11 +147,13 @@ final class GameOverlayController {
     @ObservationIgnored private let steamAccounts: AccountList<SteamModel>
     @ObservationIgnored private let epicAccounts: AccountList<EpicModel>
     @ObservationIgnored private let gogAccounts: AccountList<GogModel>
+    @ObservationIgnored private let xboxAccounts: AccountList<XboxModel>
     /// The account the overlay shows of each storefront: the one whose game
     /// runs.
     var steam: SteamModel { steamAccounts.playing }
     var epic: EpicModel { epicAccounts.playing }
     var gog: GogModel { gogAccounts.playing }
+    var xbox: XboxModel { xboxAccounts.playing }
     /// Whether the overlay shows. A Steam game learns it too, as it pauses
     /// or stops reading input while Steam's own overlay shows.
     @ObservationIgnored var onVisibilityChanged: (@MainActor (Bool) -> Void)?
@@ -173,10 +177,12 @@ final class GameOverlayController {
     @ObservationIgnored private var steamNotice: Task<Void, Never>?
 
     init(steam: AccountList<SteamModel>, epic: AccountList<EpicModel>, gog: AccountList<GogModel>,
-         defaults: UserDefaults = .standard, environment: GameOverlayEnvironment = .live) {
+         xbox: AccountList<XboxModel>, defaults: UserDefaults = .standard,
+         environment: GameOverlayEnvironment = .live) {
         steamAccounts = steam
         epicAccounts = epic
         gogAccounts = gog
+        xboxAccounts = xbox
         self.environment = environment
         self.defaults = defaults
         shortcut = OverlayShortcut(defaults: defaults)
@@ -401,11 +407,12 @@ final class GameOverlayController {
         case .steam?: steam
         case .epic?: epic
         case .gog?: gog
+        case .xbox?: xbox
         case nil: nil
         }
     }
 
-    /// The friends of the game's storefront; GOG shows none.
+    /// The friends of the game's storefront; GOG and Xbox show none.
     var friends: FriendsPresentationState? { account?.friends }
 
     /// Steam's chat, while a Steam game runs.
@@ -418,6 +425,7 @@ final class GameOverlayController {
         case .steam(let appId)?: steam.gameName(appId: appId)
         case .epic(let id)?: epic.library.game(id)?.title
         case .gog(let id)?: gog.library.game(id)?.title
+        case .xbox(let id)?: xbox.library.game(id)?.title
         case nil: nil
         }
         return title ?? L10n.string("ui.overlay.unknownGame")
@@ -428,6 +436,7 @@ final class GameOverlayController {
         switch session?.game {
         case .epic(let id)?: epic.library.game(id).flatMap { $0.headerImageUrl ?? $0.imageUrl }
         case .gog(let id)?: gog.library.game(id).flatMap { $0.headerImageUrl ?? $0.imageUrl }
+        case .xbox(let id)?: xbox.library.game(id).flatMap { $0.headerImageUrl ?? $0.imageUrl }
         case .steam?, nil: nil
         }
     }
@@ -461,6 +470,10 @@ final class GameOverlayController {
             let model = GameAchievementsModel(storeID: LibrarySection.gog.rawValue, describe: GogGames.describe)
             achievements = model
             gog.loadAchievements(of: id, into: model)
+        case .xbox(let id):
+            let model = GameAchievementsModel(storeID: LibrarySection.xbox.rawValue, describe: XboxGames.describe)
+            achievements = model
+            xbox.loadAchievements(of: id, into: model)
         }
     }
 
@@ -519,6 +532,9 @@ final class GameOverlayController {
         }
         if let active = gogAccounts.gameSessions.active, active.running {
             return OverlaySession(id: active.id, game: .gog(active.game), startedAt: active.startedAt)
+        }
+        if let active = xboxAccounts.gameSessions.active, active.running {
+            return OverlaySession(id: active.id, game: .xbox(active.game), startedAt: active.startedAt)
         }
         return nil
     }
@@ -584,6 +600,7 @@ final class GameOverlayController {
         case .steam(let appId): Self.nativeFolders(steam.installations, game: appId)
         case .epic(let id): Self.nativeFolders(epic.installations, game: id)
         case .gog(let id): Self.nativeFolders(gog.installations, game: id)
+        case .xbox(let id): Self.nativeFolders(xbox.installations, game: id)
         }
     }
 

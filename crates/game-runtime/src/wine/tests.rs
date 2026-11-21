@@ -182,7 +182,7 @@ pub(crate) fn game(root: &Path) -> (PathBuf, LaunchTarget) {
 /// The environment Wine commands of `config` run with.
 fn environment(config: &Config) -> HashMap<String, String> {
     let (install, target) = game(config.prefix.parent().unwrap());
-    super::target::<Plain>(config, &plain(&install), &target, HashMap::new())
+    super::target::<Plain>(config, &plain(&install), &target, HashMap::new(), None)
         .unwrap()
         .environment
 }
@@ -200,6 +200,7 @@ fn a_windows_game_starts_in_wine_itself_when_no_storefront_helper_stands_in() {
         &plain(&install),
         &target(&install.join("Binaries/Game.exe"), &["-EpicPortal"]),
         HashMap::from([("HOME".to_owned(), "/home".to_owned())]),
+        None,
     )
     .unwrap();
 
@@ -235,9 +236,15 @@ fn an_engine_game_takes_its_store_title_in_the_dock_without_trademark_signs_or_e
             title,
             ..plain(&install)
         };
-        super::target::<Plain>(&config, &game, &target(&executable, &[]), HashMap::new())
-            .unwrap()
-            .environment[super::linux_engine::APP_NAME]
+        super::target::<Plain>(
+            &config,
+            &game,
+            &target(&executable, &[]),
+            HashMap::new(),
+            None,
+        )
+        .unwrap()
+        .environment[super::linux_engine::APP_NAME]
             .clone()
     };
 
@@ -254,21 +261,22 @@ fn a_storefront_s_helper_and_session_variables_reach_its_game_on_either_engine()
     let (rosetta, linux) = (config(&root), linux_config(&root));
 
     let behind =
-        super::target::<Behind>(&rosetta, &plain(&install), &launched, HashMap::new()).unwrap();
+        super::target::<Behind>(&rosetta, &plain(&install), &launched, HashMap::new(), None)
+            .unwrap();
     assert_eq!(behind.arguments, [r"C:\helper.exe", program.as_str()]);
     let behind =
-        super::target::<Behind>(&linux, &plain(&install), &launched, HashMap::new()).unwrap();
+        super::target::<Behind>(&linux, &plain(&install), &launched, HashMap::new(), None).unwrap();
     assert_eq!(
         guest_command(&behind),
         [r"C:\helper.exe", "/opt/game/Game.exe"]
     );
     assert_eq!(options(&behind, "--pass"), ["SESSION_PORT"]);
 
-    let alone =
-        super::target::<Plain>(&rosetta, &plain(&install), &launched, HashMap::new()).unwrap();
+    let alone = super::target::<Plain>(&rosetta, &plain(&install), &launched, HashMap::new(), None)
+        .unwrap();
     assert_eq!(alone.arguments, [program.as_str()]);
     let alone =
-        super::target::<Plain>(&linux, &plain(&install), &launched, HashMap::new()).unwrap();
+        super::target::<Plain>(&linux, &plain(&install), &launched, HashMap::new(), None).unwrap();
     assert_eq!(guest_command(&alone), ["/opt/game/Game.exe"]);
     assert!(options(&alone, "--pass").is_empty());
 }
@@ -292,7 +300,8 @@ fn the_player_s_arguments_follow_the_storefront_s_on_either_engine() {
         };
 
         let started =
-            super::target::<Plain>(&config, &plain(&install), &launched, HashMap::new()).unwrap();
+            super::target::<Plain>(&config, &plain(&install), &launched, HashMap::new(), None)
+                .unwrap();
 
         let (command, _) = windows_side(&config, &started);
         assert_eq!(
@@ -327,7 +336,8 @@ fn a_profile_s_variables_and_dll_overrides_take_effect_on_either_engine() {
         };
 
         let started =
-            super::target::<Plain>(&config, &plain(&install), &launched, HashMap::new()).unwrap();
+            super::target::<Plain>(&config, &plain(&install), &launched, HashMap::new(), None)
+                .unwrap();
 
         // Of a name given twice, the last counts.
         let (_, variables) = windows_side(&config, &started);
@@ -383,7 +393,8 @@ fn every_variable_and_dll_an_engine_sets_is_one_it_reserves() {
         fs::write(config.runtime.join("guest/steam-hostpid.so"), b"elf").unwrap();
 
         let started =
-            super::target::<Client>(&config, &plain(&install), &launched, HashMap::new()).unwrap();
+            super::target::<Client>(&config, &plain(&install), &launched, HashMap::new(), None)
+                .unwrap();
 
         let reserved = offer.engine.reserved();
         let (_, variables) = windows_side(&config, &started);
@@ -426,7 +437,7 @@ fn only_a_windows_program_inside_the_installation_starts_or_readies_a_prefix_on_
         for executable in [install.join("script.exe"), root.join("outside.exe")] {
             let target = target(&executable, &[]);
             assert!(matches!(
-                super::target::<Plain>(&config, &plain(&install), &target, HashMap::new()),
+                super::target::<Plain>(&config, &plain(&install), &target, HashMap::new(), None),
                 Err(Error::NotExecutable)
             ));
             assert!(matches!(
@@ -624,7 +635,7 @@ fn the_program_a_profile_names_instead_is_the_one_readied_and_the_one_started() 
         .ready(&locations, &launcher, &Plain::default())
         .unwrap();
     let started =
-        super::target::<Plain>(&config, &plain(&install), &launcher, HashMap::new()).unwrap();
+        super::target::<Plain>(&config, &plain(&install), &launcher, HashMap::new(), None).unwrap();
 
     assert_eq!(
         guest_command(&started),
@@ -653,7 +664,7 @@ fn the_program_a_profile_names_instead_is_the_one_readied_and_the_one_started() 
         ..config.clone()
     };
     assert!(matches!(
-        super::target::<Plain>(&without, &plain(&install), &launcher, HashMap::new()),
+        super::target::<Plain>(&without, &plain(&install), &launcher, HashMap::new(), None),
         Err(Error::NotExecutable)
     ));
     assert!(calls(&locations.wine_prefixes).is_empty());
@@ -2028,4 +2039,131 @@ fn a_program_that_imports_direct3d_12_without_11_renders_through_d3dmetal_where_
         Graphics::D3DMetal
     );
     assert_eq!(Graphics::default_for(Engine::Linux, None), Graphics::Dxmt);
+}
+
+#[test]
+fn a_runtime_tells_whether_its_wine_has_a_library_built_in_on_either_engine() {
+    let (_directory, root) = installation();
+    for (config, libraries) in [
+        (config(&root), "runtime/lib/wine/x86_64-windows"),
+        (linux_config(&root), "runtime/wine/lib/wine/x86_64-windows"),
+    ] {
+        assert!(!config.has_library("xgameruntime.dll"));
+        fs::create_dir_all(root.join(libraries)).unwrap();
+        fs::write(root.join(libraries).join("xgameruntime.dll"), "").unwrap();
+        assert!(config.has_library("xgameruntime.dll"));
+        assert!(!config.has_library("other.dll"));
+    }
+}
+
+/// A storefront whose installations keep their programs sealed.
+struct Sealing;
+impl Storefront for Sealing {
+    const SEALED: bool = true;
+    fn prerequisites(&self) -> Result<Vec<Prerequisite>, Error> {
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn a_sealed_program_starts_though_its_file_reads_as_no_windows_program() {
+    let (_directory, root) = installation();
+    let (install, launched) = game(&root);
+    // As a package keeps it: encrypted.
+    fs::write(install.join("Game.exe"), "sealed").unwrap();
+    for config in [config(&root), linux_config(&root)] {
+        // Any other storefront's game must read as a Windows program.
+        assert!(matches!(
+            super::target::<Plain>(&config, &plain(&install), &launched, HashMap::new(), None),
+            Err(Error::NotExecutable)
+        ));
+        let sealed =
+            super::target::<Sealing>(&config, &plain(&install), &launched, HashMap::new(), None)
+                .unwrap();
+        assert_eq!(sealed.program, Some(install.join("Game.exe")));
+    }
+    // A sealed program is still a file of its installation.
+    let missing = target(&install.join("Other.exe"), &[]);
+    let outside = root.join("Outside.exe");
+    fs::write(&outside, "sealed").unwrap();
+    for launched in [missing, target(&outside, &[])] {
+        assert!(matches!(
+            super::target::<Sealing>(
+                &config(&root),
+                &plain(&install),
+                &launched,
+                HashMap::new(),
+                None
+            ),
+            Err(Error::NotExecutable)
+        ));
+    }
+}
+
+#[test]
+fn what_a_game_session_shares_reaches_the_unix_side_of_either_engine_s_wine() {
+    use super::linux_engine::tests::options;
+    let (_directory, root) = installation();
+    let (install, launched) = game(&root);
+    let folder = root.join("session");
+    fs::create_dir_all(&folder).unwrap();
+    let shared = Shared {
+        folder: &folder,
+        paths: &[
+            ("OPENED", Path::new("unsealed")),
+            ("HOST", Path::new("host.sock")),
+        ],
+        installation: &["SEALED_IN"],
+    };
+
+    // Rosetta's Wine reads the Mac's disk.
+    let rosetta = super::target::<Sealing>(
+        &config(&root),
+        &plain(&install),
+        &launched,
+        HashMap::new(),
+        Some(&shared),
+    )
+    .unwrap();
+    let variable = |name: &str| PathBuf::from(&rosetta.environment[name]);
+    assert_eq!(variable("OPENED"), folder.join("unsealed"));
+    assert_eq!(variable("HOST"), folder.join("host.sock"));
+    assert_eq!(variable("SEALED_IN"), install);
+
+    // The engine's guest sees the folder and the installation at places of
+    // its own.
+    let linux = super::target::<Sealing>(
+        &linux_config(&root),
+        &plain(&install),
+        &launched,
+        HashMap::new(),
+        Some(&shared),
+    )
+    .unwrap();
+    assert!(
+        options(&linux, "--bind")
+            .contains(&format!("/run/obelisk-session={}", folder.display()).as_str())
+    );
+    let variables = options(&linux, "--env");
+    for variable in [
+        "OPENED=/run/obelisk-session/unsealed",
+        "HOST=/run/obelisk-session/host.sock",
+        "SEALED_IN=/opt/game",
+    ] {
+        assert!(variables.contains(&variable), "{variable}");
+    }
+    // None of it without anything shared.
+    let alone = super::target::<Sealing>(
+        &linux_config(&root),
+        &plain(&install),
+        &launched,
+        HashMap::new(),
+        None,
+    )
+    .unwrap();
+    assert!(
+        options(&alone, "--bind")
+            .iter()
+            .all(|bind| !bind.starts_with("/run/obelisk-session"))
+    );
 }

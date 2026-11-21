@@ -83,6 +83,8 @@ private struct AccountLibraryView: View {
             if let account = model.epic[slot] { EpicView(model: account) }
         case .gog:
             if let account = model.gog[slot] { GogView(model: account) }
+        case .xbox:
+            if let account = model.xbox[slot] { XboxView(model: account) }
         case .home, .settings:
             EmptyView()
         }

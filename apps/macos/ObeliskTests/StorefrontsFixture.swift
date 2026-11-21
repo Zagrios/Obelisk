@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import Obelisk
 
-/// The three storefront accounts of one AppModel, as the tests that cross
+/// The four storefront accounts of one AppModel, as the tests that cross
 /// storefronts drive them: each signed in over a session and installations the
 /// test controls, or signed out. A restoration or a sign-in the test holds
 /// waits on its gate. Nothing reaches a storefront, the Keychain or the
@@ -12,6 +12,7 @@ final class StorefrontsFixture {
     nonisolated static let steamAccount: UInt64 = 42
     nonisolated static let epicAccount = "epic-account"
     nonisolated static let gogAccount = "gog-account"
+    nonisolated static let xboxAccount = "2535428504476914"
 
     /// What the test sets up. A storefront without games is signed out: its
     /// Keychain holds nothing to restore. One with `[]` is signed in over an
@@ -20,9 +21,11 @@ final class StorefrontsFixture {
         var steam: [SteamGame]?
         var epic: [EpicGame]?
         var gog: [GogGame]?
+        var xbox: [XboxGame]?
         var steamReceipts: [InstallationReceipt<UInt32>] = []
         var epicReceipts: [InstallationReceipt<String>] = []
         var gogReceipts: [InstallationReceipt<String>] = []
+        var xboxReceipts: [InstallationReceipt<String>] = []
         var steamProfile = SteamProfile(displayName: nil, avatarUrl: nil)
         /// Replaces Epic's session, such as to count its friends' reconnections.
         var epicSession: WebSession?
@@ -39,6 +42,7 @@ final class StorefrontsFixture {
         var steam: [CachedSteamGame] = []
         var epic: [CachedEpicGame] = []
         var gog: [CachedGogGame] = []
+        var xbox: [CachedXboxGame] = []
     }
 
     let root: URL
@@ -47,13 +51,16 @@ final class StorefrontsFixture {
     let steamBackend: FakeInstallations<SteamGames>
     let epicBackend: FakeInstallations<EpicGames>
     let gogBackend: FakeInstallations<GogGames>
+    let xboxBackend: FakeInstallations<XboxGames>
     let steamSessions = SteamGameSessions()
     let epicSessions = EpicGameSessions()
     let gogSessions = GogGameSessions()
+    let xboxSessions = XboxGameSessions()
     let steamSession: StubSteamSession
     /// Epic's session unless the setup replaced it.
     let epicWeb: WebTestSession<EpicGames>
     let gogSession: GogTestSession
+    let xboxSession: XboxTestSession
     /// Each held storefront's restoration waits on its gate.
     let restoreGates: [LibrarySection: GameSessionGate<Void>]
     /// The storefronts' sign-in pages, which a sign-in waits on.
@@ -65,6 +72,7 @@ final class StorefrontsFixture {
     let steam: SteamModel
     let epic: EpicModel
     let gog: GogModel
+    let xbox: XboxModel
     let app: AppModel
 
     static let mac = MacHardware(chip: "Apple M2 Pro", model: "Mac14,12", memoryGB: 32, gpuCores: 19,
@@ -80,6 +88,7 @@ final class StorefrontsFixture {
         steamBackend = FakeInstallations(receipts: setup.steamReceipts)
         epicBackend = FakeInstallations(receipts: setup.epicReceipts)
         gogBackend = FakeInstallations(receipts: setup.gogReceipts)
+        xboxBackend = FakeInstallations(receipts: setup.xboxReceipts)
         let steamSession = StubSteamSession(games: setup.steam ?? [], profile: setup.steamProfile)
         self.steamSession = steamSession
         let epicWeb = WebTestSession<EpicGames>(credentials: EpicGames.credentials("current", account: Self.epicAccount),
@@ -88,19 +97,23 @@ final class StorefrontsFixture {
         let gogSession = GogTestSession(credentials: GogGames.credentials("current", account: Self.gogAccount),
                                         games: setup.gog ?? [])
         self.gogSession = gogSession
+        let xboxSession = XboxTestSession(credentials: XboxGames.credentials("current", account: Self.xboxAccount),
+                                          games: setup.xbox ?? [])
+        self.xboxSession = xboxSession
         let epicSession: WebSession = setup.epicSession ?? epicWeb
 
         var gates: [LibrarySection: GameSessionGate<Void>] = [:]
         for section in setup.held { gates[section] = GameSessionGate<Void>() }
         restoreGates = gates
-        let (steamGate, epicGate, gogGate) = (gates[.steam], gates[.epic], gates[.gog])
+        let (steamGate, epicGate, gogGate, xboxGate) = (gates[.steam], gates[.epic], gates[.gog], gates[.xbox])
         let failing = setup.failing
         let signInGate = signInGate
         let logins = logins
 
         let cache = setup.cache.flatMap { cached in
             try? LibraryCache.holding(steam: [Self.steamAccount: cached.steam], epic: [Self.epicAccount: cached.epic],
-                                      gog: [Self.gogAccount: cached.gog], in: root)
+                                      gog: [Self.gogAccount: cached.gog], xbox: [Self.xboxAccount: cached.xbox],
+                                      in: root)
         }
 
         steam = SteamModel(
@@ -161,11 +174,29 @@ final class StorefrontsFixture {
             libraryCache: cache,
             installations: GogModel.installations(gogBackend)
         )
+        xbox = XboxModel(
+            directory: root,
+            keychain: MemoryStore<WebAccountCredentials>(setup.xbox == nil ? nil
+                : XboxGames.credentials("saved", account: Self.xboxAccount)),
+            authorize: {
+                try await signInGate.wait()
+                return "test-code"
+            },
+            signIn: { _ in xboxSession },
+            restore: { _ in
+                try await xboxGate?.wait()
+                if failing.contains(.xbox) { throw XboxGames.network }
+                return xboxSession
+            },
+            gameSessions: xboxSessions,
+            libraryCache: cache,
+            installations: XboxModel.installations(xboxBackend)
+        )
         let gamesFolder = setup.gamesFolder ?? root.appending(path: "Games").path
         let sent = sent
         let thermalLines = thermalLines
         app = AppModel(
-            directory: root, defaults: defaults, steam: steam, epic: epic, gog: gog,
+            directory: root, defaults: defaults, steam: steam, epic: epic, gog: gog, xbox: xbox,
             downloads: DownloadsModel(backend: FakeDownloads(), defaults: defaults),
             gamesFolder: GamesFolderModel(library: root, backend: FakeGamesFolder(path: gamesFolder),
                                           workspace: NotificationCenter()),
@@ -188,6 +219,7 @@ final class StorefrontsFixture {
         if steam.isConnected { steam.signOut() }
         if epic.isConnected { epic.signOut() }
         if gog.isConnected { gog.signOut() }
+        if xbox.isConnected { xbox.signOut() }
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: root)
     }
@@ -247,9 +279,19 @@ extension StorefrontsFixture {
         GogGames.game(id, title: title)
     }
 
+    static func xboxGame(_ id: String = "BQVQTL3PCH05", title: String = "Xbox One") -> XboxGame {
+        XboxGames.game(id, title: title)
+    }
+
     static func gogReceipt(_ id: String, platform: GamePlatform = .windows, directory: String) -> InstallationReceipt<String> {
         InstallationReceipt(id: "\(id)-\(platform == .mac ? "macos" : "windows")", gameID: id, name: "Game \(id)",
                             directory: directory, platform: platform, totalBytes: 100)
+    }
+
+    /// The Store serves an Xbox game's PC build alone.
+    static func xboxReceipt(_ id: String, directory: String) -> InstallationReceipt<String> {
+        InstallationReceipt(id: "\(id)-windows", gameID: id, name: "Game \(id)", directory: directory,
+                            platform: .windows, totalBytes: 100)
     }
 }
 
@@ -262,6 +304,7 @@ extension DownloadItem {
         case .steam: String(StorefrontsFixture.steamAccount)
         case .epic: StorefrontsFixture.epicAccount
         case .gog: StorefrontsFixture.gogAccount
+        case .xbox: StorefrontsFixture.xboxAccount
         }
         return DownloadItem(id: 1, storefront: storefront, account: account ?? signedIn, game: game, name: name,
                             kind: .install, automatic: false, launching: false, paused: false)
@@ -273,6 +316,13 @@ extension GameSessionState {
     static func gog(account: String = StorefrontsFixture.gogAccount, productId: String = "1207658924",
                     id: String = UUID().uuidString, phase: GamePhase = .running, observed: Bool = true) -> Self {
         GameSessionState(id: id, game: .gog(accountId: account, productId: productId), phase: phase,
+                         reconnecting: false, cloud: .idle, host: nil, observed: observed, runtimeInstall: nil)
+    }
+
+    /// An Xbox game's session.
+    static func xbox(account: String = StorefrontsFixture.xboxAccount, productId: String = "BQVQTL3PCH05",
+                     id: String = UUID().uuidString, phase: GamePhase = .running, observed: Bool = true) -> Self {
+        GameSessionState(id: id, game: .xbox(accountId: account, productId: productId), phase: phase,
                          reconnecting: false, cloud: .idle, host: nil, observed: observed, runtimeInstall: nil)
     }
 

@@ -15,7 +15,7 @@ What a storefront says Obelisk can install of one game, with Steam's language, b
 _Avoid_: download request, install target
 
 **Platform**:
-Which of a game's builds a Transfer installs, picked by the storefront as it starts unless the player chose the Windows build, or an Installation receipt records: the Mac build, which runs natively, or the Windows build, which runs in Wine. Each storefront spells it its own way in its requests, receipts and folder names; Obelisk names it one way everywhere else.
+Which of a game's builds a Transfer installs, picked by the storefront as it starts unless the player chose the Windows build, or an Installation receipt records: the Mac build, which runs natively, or the Windows build, which runs in Wine. Each storefront spells it its own way in its requests, receipts and folder names; Obelisk names it one way everywhere else. Xbox's Store serves a Windows build alone.
 _Avoid_: OS, os list (Steam's declared platforms, Linux included), macos/osx/Mac as values
 
 **Games folder**:
@@ -39,16 +39,32 @@ One storefront account's signed-in connection to its storefront, from sign-in or
 _Avoid_: login, CM connection (one connection of an account session)
 
 **Web account session**:
-The Account session of a storefront whose account signs in on its web page and whose credentials rotate: Epic's and GOG's. One session serves both: a storefront supplies only how its requests name a game for playtimes and achievements, its game record and its extras, Epic's friends, status and web sign-in address, GOG's avatar. It holds an access token, renewed once it lapsed or the storefront rejected it: a renewal may rotate the credentials the Keychain keeps, and a request answered after sign-out is refused. It tells playtimes in seconds.
-_Avoid_: Epic session, GOG session
+The Account session of a storefront whose account signs in on its web page and whose credentials rotate: Epic's, GOG's and Xbox's. One session serves them all: a storefront supplies only how its requests name a game for playtimes and achievements, its game record and its extras, Epic's friends, status and web sign-in address, GOG's avatar. It holds an access token, renewed once it lapsed or the storefront rejected it: a renewal may rotate the credentials the Keychain keeps, and a request answered after sign-out is refused. It tells playtimes in seconds. Xbox's holds its account's Microsoft tokens instead, as Xodus keeps them, and the Keychain keeps their whole record: Microsoft's sign-in page hands them to the window that shows it, and the sign-in registers this Mac as a Device first.
+_Avoid_: Epic session, GOG session, Xbox session
+
+**Device**:
+This Mac as a Microsoft account knows it, registered at the account's Xbox sign-in as Windows registers a PC: Microsoft issues a game's Licence to a device, and lists the account's devices on its site, where only the account removes one. This Mac is one device, whichever account signs in: Obelisk keeps it in the Keychain apart from any account's credentials, the first Xbox sign-in registers it, and later ones, of any Account slot, sign in on it. Signing out keeps it.
+_Avoid_: console, machine id
+
+**Licence**:
+What the Xbox Store grants an account, on a Device, for a game's content: the key that opens it. It is asked at each Transfer and at each launch, and granted only while the account is entitled to the game, which it owns or holds through a subscription such as PC Game Pass, for as long as that lasts and includes the game. A launch the Store refuses one starts nothing, and tells the player why.
+_Avoid_: entitlement (what the account holds), ownership token (Epic's)
+
+**Sealed program**:
+A file an Xbox package keeps encrypted on disk, as Windows does: a program, mostly. A Transfer installs it as the package holds it, and nothing ever writes it decrypted into the installation. Each launch opens the installation's sealed programs with its Licence into a private folder that lasts as long as the Game session, which the game's Wine reads in their place.
+_Avoid_: encrypted executable, DRM file
 
 **Account slot**:
 One storefront account's place in Obelisk, whether or not an account is signed in there: its library's row in the sidebar, and where its saved session is kept. Each storefront starts with one. The player adds another from an account's menu to sign a second account in, and every signed-in account stays connected at once, each with its own library, Receipt book and friends; an account signs in on one slot only. Signing an account out takes its slot away, unless it is its storefront's last, which then offers its sign-in; a slot the player leaves without signing in goes too, as does one found with nothing saved at launch. A slot whose saved session could not restore yet, as without a network, stays to restore next time; one whose storefront refuses its saved session forgets it, and goes once the player has read why. A storefront's accounts share its Game sessions, so one of its games runs at a time, and how the player shows to their friends; signed in at once, they are Neighbours, and share its installations. Once a storefront holds several accounts, the sidebar names each library by its account, as do the download queue for each Transfer and Home for each game.
 _Avoid_: profile, account tab (the slot's row in the sidebar)
 
 **Library cache**:
-The last library each storefront account loaded, with everything the storefront returned for each game and the game's last launch from Obelisk. The library shows from it while the account's session connects; the session keeps it as it loads, and signing the account out forgets it. It keeps each playtime as its storefront told it, Epic's in seconds and GOG's in minutes, and Obelisk reads both in seconds. It is not the catalog of games added by hand.
+The last library each storefront account loaded, with everything the storefront returned for each game and the game's last launch from Obelisk. The library shows from it while the account's session connects; the session keeps it as it loads, and signing the account out forgets it. It keeps each playtime as its storefront told it, Epic's in seconds and GOG's in minutes, and Obelisk reads both in seconds; Xbox's is not read yet. It is not the catalog of games added by hand.
 _Avoid_: launch history file
+
+**Subscription game**:
+A game an Xbox account holds through a subscription rather than owns. It shows in the Account library as any other, installs and updates the same, and plays while the Store grants its Licence; the library of an account whose subscription opens PC Game Pass lists every game of it that Obelisk can install.
+_Avoid_: rental, Game Pass game (other subscriptions grant games too)
 
 **Account library**:
 One storefront account's games as Obelisk shows them, with what orders and narrows each: its name, playtime, last played (on its storefront or from Obelisk, whichever is later), date added, achievements unlocked and size installed. It shows from the Library cache while the account's session connects, becomes live once the session lists the games, and signing the account out forgets it. Every storefront searches, filters and orders it the same six ways, and its featured game, its hero, is the last one played, else the most played, equal ones by name. A game counts as installed when the account holds an Installation receipt for it; a receipt of a game the library does not list counts for none.

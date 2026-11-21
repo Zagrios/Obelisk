@@ -19,21 +19,23 @@ const REPORTS: [&str; 2] = ["launch", "failed"];
 const RECENT: Duration = Duration::from_secs(24 * 3600);
 
 /// A game as its diagnostics name it: Steam's by app ID, Epic's by app name,
-/// GOG's by product ID.
+/// GOG's and Xbox's by product ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Game<'a> {
     Steam(u32),
     Epic(&'a str),
     Gog(&'a str),
+    Xbox(&'a str),
 }
 impl<'a> From<crate::profile::Game<'a>> for Game<'a> {
     fn from(game: crate::profile::Game<'a>) -> Self {
-        use crate::profile::Game::{Epic, Gog, Steam};
+        use crate::profile::Game::{Epic, Gog, Steam, Xbox};
         // An Epic game's namespace names none of its files.
         match game {
             Steam { app_id } => Self::Steam(app_id),
             Epic { app_name, .. } => Self::Epic(app_name),
             Gog { product_id } => Self::Gog(product_id),
+            Xbox { product_id } => Self::Xbox(product_id),
         }
     }
 }
@@ -43,12 +45,13 @@ impl Game<'_> {
             Self::Steam(_) => Storefront::Steam,
             Self::Epic(_) => Storefront::Epic,
             Self::Gog(_) => Storefront::Gog,
+            Self::Xbox(_) => Storefront::Xbox,
         }
     }
     fn id(self) -> String {
         match self {
             Self::Steam(app_id) => app_id.to_string(),
-            Self::Epic(id) | Self::Gog(id) => id.to_owned(),
+            Self::Epic(id) | Self::Gog(id) | Self::Xbox(id) => id.to_owned(),
         }
     }
 }
@@ -71,6 +74,7 @@ pub fn folder(home: &Path, store: Storefront) -> PathBuf {
         Storefront::Steam => "Steam",
         Storefront::Epic => "Epic",
         Storefront::Gog => "GOG",
+        Storefront::Xbox => "Xbox",
     })
 }
 

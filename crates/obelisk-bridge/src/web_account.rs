@@ -9,11 +9,11 @@
 //! inside the Rust session.
 use crate::{
     CredentialSave, EpicFriendsSnapshot, EpicGame, GameOffer, GamePlatform, GogGame, LibraryCache,
-    OnlineStatus, SessionStorefront,
+    OnlineStatus, SessionStorefront, XboxGame,
     credentials::{self, Persistence, Rotating},
     library_cache::{self, GameAchievements, LibraryAchievement, PlaytimeLibrary, PlaytimeUnit},
 };
-use game_runtime::{epic, gog, sessions::Storefront as _, steam};
+use game_runtime::{epic, gog, sessions::Storefront as _, steam, xbox};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -53,6 +53,7 @@ pub struct WebAccountCredentials {
 pub enum WebAccountGames {
     Epic { games: Vec<EpicGame> },
     Gog { games: Vec<GogGame> },
+    Xbox { games: Vec<XboxGame> },
 }
 
 /// What a game's page adds to its library entry: the build it shows before
@@ -113,8 +114,11 @@ pub(crate) trait WebStore: Sized + 'static {
     fn credentials(
         client: &Self::Client,
     ) -> impl Future<Output = Result<WebAccountCredentials, WebAccountError>> + Send;
+    /// The account's games. `language`, such as `fr-FR`, names the
+    /// language a storefront that has one describes them in.
     fn games(
         client: &Self::Client,
+        language: &str,
     ) -> impl Future<Output = Result<Vec<Self::Listed>, WebAccountError>> + Send;
     /// How long the account played `games`, in the storefront's unit, by
     /// the name the storefront tells each by. A game never played has no
@@ -204,8 +208,8 @@ impl<S: WebStore> Session<S> {
         credentials::persist(self.client.clone(), self.persistence.clone(), saver);
     }
 
-    async fn games(&self) -> Result<Vec<S::Shown>, WebAccountError> {
-        let games = S::games(&self.client).await?;
+    async fn games(&self, language: &str) -> Result<Vec<S::Shown>, WebAccountError> {
+        let games = S::games(&self.client, language).await?;
         Ok(match &self.library {
             Some(library) => library.games(games),
             None => games.into_iter().map(|game| S::shown(game).0).collect(),
@@ -348,6 +352,7 @@ fn played<S: WebStore>(
 pub(crate) enum Account {
     Epic(Session<epic::Epic>),
     Gog(Session<gog::Gog>),
+    Xbox(Session<xbox::Xbox>),
 }
 
 /// Runs `$body` with the account's session as `$session`, whichever
@@ -357,6 +362,7 @@ macro_rules! each {
         match &$account.account {
             Account::Epic($session) => $body,
             Account::Gog($session) => $body,
+            Account::Xbox($session) => $body,
         }
     };
 }
@@ -369,11 +375,12 @@ pub struct WebAccountSession {
 }
 
 impl WebAccountSession {
-    /// Epic's client; none for a GOG account, which has no friends here.
+    /// Epic's client; none for a GOG or Xbox account, which has no friends
+    /// here.
     fn epic(&self) -> Option<&epic_kit::client::Client> {
         match &self.account {
             Account::Epic(session) => Some(&session.client),
-            Account::Gog(_) => None,
+            Account::Gog(_) | Account::Xbox(_) => None,
         }
     }
 }
@@ -399,6 +406,7 @@ impl WebAccountSession {
         let account = match storefront {
             SessionStorefront::Epic => Account::Epic(Session::sign_in(code, library).await?),
             SessionStorefront::Gog => Account::Gog(Session::sign_in(code, library).await?),
+            SessionStorefront::Xbox => Account::Xbox(Session::sign_in(code, library).await?),
             SessionStorefront::Steam => return Err(not_web()),
         };
         Ok(Arc::new(Self { account }))
@@ -415,6 +423,7 @@ impl WebAccountSession {
         let account = match storefront {
             SessionStorefront::Epic => Account::Epic(Session::restore(credentials, library).await?),
             SessionStorefront::Gog => Account::Gog(Session::restore(credentials, library).await?),
+            SessionStorefront::Xbox => Account::Xbox(Session::restore(credentials, library).await?),
             SessionStorefront::Steam => return Err(not_web()),
         };
         Ok(Arc::new(Self { account }))
@@ -457,13 +466,19 @@ impl WebAccountSession {
         each!(self, session => session.web_sign_in_url(&redirect_url).await)
     }
 
-    pub async fn games(&self) -> Result<WebAccountGames, WebAccountError> {
+    /// The account's games. `language`, such as `fr-FR`, names the
+    /// language the Xbox Store describes them in; Epic and GOG describe
+    /// theirs in one.
+    pub async fn games(&self, language: String) -> Result<WebAccountGames, WebAccountError> {
         Ok(match &self.account {
             Account::Epic(session) => WebAccountGames::Epic {
-                games: session.games().await?,
+                games: session.games(&language).await?,
             },
             Account::Gog(session) => WebAccountGames::Gog {
-                games: session.games().await?,
+                games: session.games(&language).await?,
+            },
+            Account::Xbox(session) => WebAccountGames::Xbox {
+                games: session.games(&language).await?,
             },
         })
     }

@@ -7,6 +7,7 @@ members = [
     "crates/storefronts/steam-kit",
     "crates/storefronts/epic-kit",
     "crates/storefronts/gog-kit",
+    "crates/storefronts/xbox-kit",
 ]
 resolver = "3"
 exclude = ["crates/steam-native"]
@@ -24,6 +25,7 @@ cloud-vault = { path = "crates/cloud-vault" }
 steam-kit = { path = "crates/storefronts/steam-kit" }
 epic-kit = { path = "crates/storefronts/epic-kit" }
 gog-kit = { path = "crates/storefronts/gog-kit" }
+xbox-kit = { path = "crates/storefronts/xbox-kit" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -50,6 +52,19 @@ unicode-normalization = "0.1"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 lzma-rs = "0.3"
 ruzstd = "0.9"
+# Xodus: Microsoft account sign-in, Xbox licensing and MSIXVC packages, which
+# xbox-kit reaches through one module. Pinned to a commit: Xodus tags no
+# release, and its build needs `protoc`.
+xodus = { git = "https://github.com/xodus-gaming/xodus", rev = "49453a4a458f8d9d0e8c93de6319d60b4291fa59" }
+msixvc = { git = "https://github.com/xodus-gaming/xodus", rev = "49453a4a458f8d9d0e8c93de6319d60b4291fa59" }
+# Xodus's fork of the Xbox Live authentication library, at the commit Xodus
+# builds with: a device signs its requests to Xbox Live through it.
+xal = { git = "https://github.com/xodus-gaming/xal-rs", rev = "6aa2420f8f0d5e6f7460ff13f399037583a942f4" }
+
+# msixvc reads a package's NTFS volume with Xodus's fork of `ntfs`, which its
+# own workspace patches in; a dependent workspace repeats the patch.
+[patch.crates-io]
+ntfs = { git = "https://github.com/xodus-gaming/ntfs.git", rev = "5edc794c3ec73a2722dad24abefd05f270d3e066" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

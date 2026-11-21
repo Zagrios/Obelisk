@@ -94,6 +94,22 @@
         "en": "ROB RUN can't be played on a Mac with Obelisk yet: its studio hasn't turned Easy Anti-Cheat on for Wine and Linux, so the anti-cheat finds no module to load. Only the studio can do it.",
         "fr": "ROB RUN n'est pas encore jouable sur Mac avec Obelisk : son studio n'a pas activé Easy Anti-Cheat pour Wine et Linux, l'anti-triche ne trouve donc aucun module à charger. Seul le studio peut le faire."
       }
+    },
+    {
+      "name": "Minecraft Launcher",
+      "xbox": "9PGW18NPBZV5",
+      "text": {
+        "en": "Installs and starts, but its window stays empty for now: the launcher draws its window with Chromium, which Voile does not show yet for this program.",
+        "fr": "S'installe et démarre, mais sa fenêtre reste vide pour l'instant : le lanceur dessine sa fenêtre avec Chromium, que Voile n'affiche pas encore pour ce programme."
+      }
+    },
+    {
+      "name": "Minecraft: Java Edition",
+      "xbox": "9PJ8266BHFWN",
+      "text": {
+        "en": "This Store entry holds only a small program that hands over to Minecraft Launcher, so it closes as soon as it starts. The game itself starts from Minecraft Launcher, whose window does not show yet.",
+        "fr": "Cette entrée du Store ne contient qu'un petit programme qui passe la main à Minecraft Launcher : elle se ferme donc dès son démarrage. Le jeu se lance depuis Minecraft Launcher, dont la fenêtre ne s'affiche pas encore."
+      }
     }
   ]
 }

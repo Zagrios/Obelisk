@@ -52,12 +52,12 @@
 
 ## What is Obelisk?
 
-Obelisk is a free game launcher for Macs with Apple silicon. Sign in with your Steam, Epic Games and GOG accounts, and every game you own shows up in one library, ready to download and play.
+Obelisk is a free game launcher for Macs with Apple silicon. Sign in with your Steam, Epic Games, GOG and Xbox accounts, and every game you own shows up in one library, ready to download and play.
 
 Windows games play too. Obelisk sets everything up for you: no bottles to create, no Wine to configure, no launcher to install. Click **Download**, then **Play**.
 
 - **One library.** Every store in one place, with search across all of them, your recently played games and what is installed on this Mac.
-- **No other launcher needed.** Steam, the Epic Games Launcher and GOG Galaxy do not need to be installed. Obelisk downloads, updates and launches games itself.
+- **No other launcher needed.** Steam, the Epic Games Launcher, GOG Galaxy and the Xbox app do not need to be installed. Obelisk downloads, updates and launches games itself.
 - **Windows games without setup.** Windows versions run through [Voile](https://github.com/Zagrios/voile), Obelisk's Windows runtime, which Obelisk installs and keeps up to date on its own.
 - **Know how a game runs before you play.** A game's page shows the frame rate other players measured on a Mac with your chip.
 - **Your saves follow you.** Steam and Epic Cloud saves sync before you play and after you quit.
@@ -89,6 +89,7 @@ Obelisk is signed and notarized by Apple, so it opens without a security warning
 2. Sign in to the stores you use:
    - **Steam:** scan the QR code with the Steam mobile app, or enter your account name and password, then confirm with Steam Guard.
    - **Epic Games** and **GOG:** a window shows the store's own sign-in page. Sign in there, and Obelisk takes over once you are done.
+   - **Xbox:** a window shows Microsoft's own sign-in page. The first sign-in adds this Mac to the devices of your Microsoft account, as a Windows PC is added: Microsoft issues a game's licence to a device. You can remove it at any time on [account.microsoft.com/devices](https://account.microsoft.com/devices).
 3. Keep **Remember me** on to stay signed in. Obelisk stores the session in your macOS Keychain, never your password.
 4. Open a game and choose **Download**. Once it is installed, choose **Play**.
 
@@ -100,7 +101,7 @@ Obelisk is signed and notarized by Apple, so it opens without a security warning
 
 - **Home** shows your last game, your recently played games and the games installed on this Mac, and searches all your libraries at once.
 - Each store has its own library with cover art, sorted by last played, name or playtime, and filtered to installed games, games compatible with macOS or games you have already played.
-- A game's page shows your playtime, when you last played, its size, its achievements, its news on Steam and its details on Epic Games and GOG.
+- A game's page shows your playtime, when you last played, its size, its achievements, its news on Steam and its details on Epic Games, GOG and Xbox.
 - It also shows the game's **Expected FPS** on your Mac: see [How games run](#how-games-run).
 
 ### Downloads and updates
@@ -143,16 +144,17 @@ Some controllers, such as the Steam Controller, get full support once Obelisk is
 
 ## Store support
 
-|                           | Steam | Epic Games | GOG |
-| ------------------------- | :---: | :--------: | :-: |
-| Mac games                 |  ✅   |     ✅     | ✅  |
-| Windows games             |  ✅   |     ✅     | ✅  |
-| Automatic updates         |  ✅   |     ✅     | ✅  |
-| Cloud saves               |  ✅   |     ✅     | ❌  |
-| Achievements              |  ✅   |     ✅     | ✅  |
-| Friends list              |  ✅   |     ✅     | ❌  |
-| Chat and invitations      |  ✅   |     ❌ (in game)     | ❌ (in game)  |
-| In-game overlay           |  ✅   |     ✅     | ✅  |
+|                           | Steam | Epic Games | GOG | Xbox |
+| ------------------------- | :---: | :--------: | :-: | :--: |
+| Mac games                 |  ✅   |     ✅     | ✅  | (none exist) |
+| Windows games             |  ✅   |     ✅     | ✅  | ✅ (see [Known limitations](#known-limitations)) |
+| PC Game Pass              |       |            |     |  ✅  |
+| Automatic updates         |  ✅   |     ✅     | ✅  |  ✅  |
+| Cloud saves               |  ✅   |     ✅     | ❌  |  ❌  |
+| Achievements              |  ✅   |     ✅     | ✅  |  ❌  |
+| Friends list              |  ✅   |     ✅     | ❌  |  ❌  |
+| Chat and invitations      |  ✅   |     ❌ (in game)     | ❌ (in game)  |  ❌  |
+| In-game overlay           |  ✅   |     ✅     | ✅  |  ✅  |
 
 Support for more stores is planned in the near future.
 
@@ -204,7 +206,7 @@ When a game closes, Obelisk sends its frame rate, how it ended and your Mac's ch
 
 ## Privacy
 
-Obelisk has no account of its own and does not track what you do in it. It talks to Steam, Epic Games and GOG to sign you in and get your games, to getobelisk.app for [how games run](#how-games-run) and for the bug reports you send, and to GitHub to look for a new version of Obelisk.
+Obelisk has no account of its own and does not track what you do in it. It talks to Steam, Epic Games, GOG and Microsoft to sign you in and get your games, to getobelisk.app for [how games run](#how-games-run) and for the bug reports you send, and to GitHub to look for a new version of Obelisk.
 
 - **What Obelisk sends.** When a game closes, one report goes to getobelisk.app:
   - the game: its store, its ID in that store and its name,
@@ -218,15 +220,16 @@ Obelisk has no account of its own and does not track what you do in it. It talks
 
 ## Known limitations
 
-- Only games you own through Steam, Epic Games or GOG appear. Adding other games by hand is not supported yet.
+- Only games you own through Steam, Epic Games, GOG or Xbox appear. Adding other games by hand is not supported yet.
 - Steam: Workshop content and beta branches are not available yet.
 - GOG: Cloud saves, friends and GOG Galaxy's online features are not available yet. Games only offered in GOG's older download format cannot be installed yet.
+- Xbox: this store is new, and many of its games do not start yet. Voile's Xbox runtime answers only part of what a game may ask of Xbox, so a game may stop at its first screen. Only the games the Microsoft Store packages for PC in its MSIXVC format appear: older Microsoft Store games, games in the newer MSIXVC2 format, and games that start through their publisher's own launcher, such as EA's or Ubisoft's, cannot be installed yet. Cloud saves, playtime, achievements in Obelisk and friends are not available yet. An edition that bundles games, such as a game with its expansions, appears as the games it bundles. With PC Game Pass or Game Pass Ultimate, the library lists every PC Game Pass game Obelisk can install; another subscription's games are those your account already claimed. A game you hold through a subscription plays for as long as the subscription includes it.
 - Games whose anti-cheat does not accept Wine or Linux do not run yet (see [Windows games](#windows-games)).
 
 ## FAQ
 
 <details>
-<summary><b>Do I need Steam, the Epic Games Launcher or GOG Galaxy installed?</b></summary>
+<summary><b>Do I need Steam, the Epic Games Launcher, GOG Galaxy or the Xbox app installed?</b></summary>
 <br>
 No. Obelisk talks to the stores directly. It downloads, updates and launches games without them.
 </details>
@@ -234,7 +237,7 @@ No. Obelisk talks to the stores directly. It downloads, updates and launches gam
 <details>
 <summary><b>Is my password safe?</b></summary>
 <br>
-Obelisk never saves your password. Your Steam password goes to Steam to sign in and is then forgotten. Epic Games and GOG passwords are typed on their own websites, which Obelisk never reads. With <b>Remember me</b> on, only the session is kept, in your macOS Keychain.
+Obelisk never saves your password. Your Steam password goes to Steam to sign in and is then forgotten. Epic Games, GOG and Microsoft passwords are typed on their own websites, which Obelisk never reads. With <b>Remember me</b> on, only the session is kept, in your macOS Keychain.
 </details>
 
 <details>
@@ -284,7 +287,7 @@ Deleting the app alone leaves your games and settings on the Mac. To remove ever
    - `Caches/com.zagrios.obelisk`, `HTTPStorages/com.zagrios.obelisk` and `WebKit/com.zagrios.obelisk`,
    - `Preferences/com.zagrios.obelisk.plist`,
    - `Logs/Obelisk`.
-3. In the Keychain Access app, delete the items named `com.zagrios.obelisk.steam`, `com.zagrios.obelisk.epic` and `com.zagrios.obelisk.gog`.
+3. In the Keychain Access app, delete the items named `com.zagrios.obelisk.steam`, `com.zagrios.obelisk.epic`, `com.zagrios.obelisk.gog` and `com.zagrios.obelisk.xbox`.
 </details>
 
 ## Support
@@ -310,8 +313,9 @@ It builds on the work of many open-source projects, without which Windows games 
 - Apple's [Game Porting Toolkit](https://developer.apple.com/games/game-porting-toolkit/) and its D3DMetal, and [DXMT](https://github.com/3Shain/dxmt), which draw Direct3D with Metal.
 - [FEX](https://github.com/FEX-Emu/FEX), and [UTM](https://github.com/utmapp/UTM)'s Neptune and virglrenderer, which power parts of the Linux engine.
 - [SDL](https://github.com/libsdl-org/SDL), for gamepads, and [Wine Mono](https://gitlab.winehq.org/mono/wine-mono), for .NET games.
+- [Xodus](https://github.com/xodus-gaming/xodus), which signs you in to Xbox, asks your games' licences and reads their packages, and its Xbox runtime for Wine.
 
-Obelisk is not affiliated with or endorsed by Valve, Epic Games, GOG or Apple. Steam, Epic Games, GOG and the games shown are trademarks of their respective owners.
+Obelisk is not affiliated with or endorsed by Valve, Epic Games, GOG, Microsoft or Apple. Steam, Epic Games, GOG, Xbox and the games shown are trademarks of their respective owners.
 
 ## Contributing
 

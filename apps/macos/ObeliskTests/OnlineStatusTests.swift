@@ -56,6 +56,7 @@ final class OnlineStatusTests: XCTestCase {
     func testOnlyStorefrontsWithFriendsOfferAStatus() {
         XCTAssertTrue(EpicGames.Presence.showsStatus)
         XCTAssertFalse(GogGames.Presence.showsStatus)
+        XCTAssertFalse(XboxGames.Presence.showsStatus)
     }
 
     func testEpicFriendsRegisterTheChosenStatusBeforeTheyConnect() async throws {

@@ -58,6 +58,7 @@ impl From<queue::Item> for DownloadItem {
                 queue::Storefront::Steam => SessionStorefront::Steam,
                 queue::Storefront::Epic => SessionStorefront::Epic,
                 queue::Storefront::Gog => SessionStorefront::Gog,
+                queue::Storefront::Xbox => SessionStorefront::Xbox,
             },
             account: item.account,
             game: item.game,

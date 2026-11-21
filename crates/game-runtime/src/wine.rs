@@ -133,6 +133,13 @@ impl Config {
         self.adapter().architecture(self)
     }
 
+    /// Whether the runtime's Wine has the Windows library `name` built in,
+    /// such as the one a storefront's games cannot start without and that an
+    /// older Voile release lacks.
+    pub(crate) fn has_library(&self, name: &str) -> bool {
+        self.adapter().libraries(self).join(name).is_file()
+    }
+
     /// How long the engine's launcher gets on a Force Quit to stop its own
     /// servers before it is killed; none when it has none.
     pub(crate) fn launcher_grace(&self) -> Option<Duration> {
@@ -257,6 +264,9 @@ trait Adapter {
     fn architecture(&self, config: &Config) -> Architecture;
     /// Its runtime among Voile's in `voile`, once installed.
     fn runtime(&self, voile: &Path) -> Option<PathBuf>;
+    /// Where the runtime's Wine keeps the 64-bit Windows libraries it has
+    /// built in.
+    fn libraries(&self, config: &Config) -> PathBuf;
     /// Its prefix of the installation whose Rosetta prefix is `rosetta`.
     fn prefix(&self, rosetta: &Path) -> Result<PathBuf, Error>;
     /// Readies config's prefix for a game whose program is already checked:
@@ -270,7 +280,9 @@ trait Adapter {
     ) -> Result<(), Error>;
     /// How `program`, checked inside `game.install`, starts with
     /// `launched`'s arguments and working directory, behind the storefront's
-    /// helper, with `environment`, the Game session's own.
+    /// helper, with `environment`, the Game session's own, and reads what
+    /// that session shares with it.
+    #[allow(clippy::too_many_arguments)]
     fn target(
         &self,
         config: &Config,
@@ -279,6 +291,7 @@ trait Adapter {
         program: PathBuf,
         additions: Additions,
         environment: HashMap<String, String>,
+        shared: Option<&Shared<'_>>,
     ) -> Result<Target, Error>;
     /// A file the game reads, in a private folder that lives as long as the
     /// returned TempDir, and its Windows path.
@@ -441,6 +454,11 @@ pub trait Storefront {
     const PASSED: &'static [&'static str] = &[];
     /// Whether its games reach Valve's steamclient through lsteamclient.
     const STEAM_CLIENT: bool = false;
+    /// Whether its installations keep their programs sealed, as an Xbox
+    /// package does: encrypted on disk, where they read as no Windows
+    /// program, and opened for a Game session alone, which shares their
+    /// plain bytes with its game's Wine.
+    const SEALED: bool = false;
     /// The programs it names to run once in a prefix before a game first
     /// starts, in order.
     fn prerequisites(&self) -> Result<Vec<Prerequisite>, Error>;
@@ -468,21 +486,36 @@ fn prepare<S: Storefront>(
     target: &LaunchTarget,
     storefront: &S,
 ) -> Result<(), Error> {
-    program(install, target)?;
+    program(install, target, S::SEALED)?;
     config.adapter().ready(config, locations, storefront)
+}
+
+/// What a Game session shares with its game's Wine while the game runs: a
+/// private folder on the Mac's disk, and the variables that tell that Wine's
+/// unix side where to read. Rosetta's Wine reads the folder where it is; the
+/// Linux engine's guest, which cannot see the Mac's disk, at a place of its
+/// own.
+pub(crate) struct Shared<'a> {
+    pub folder: &'a Path,
+    /// Variables that each name a path inside the folder.
+    pub paths: &'a [(&'static str, &'a Path)],
+    /// Variables that name the game's installation.
+    pub installation: &'a [&'static str],
 }
 
 /// The game `target` names, or the program its launch settings start
 /// instead, that Wine starts in the prefix with `environment` and Wine's own
-/// settings, as S completes it, logging to the installation's log.
+/// settings, as S completes it, logging to the installation's log. `shared`
+/// is what its Game session shares with that Wine, if anything.
 pub(crate) fn target<S: Storefront>(
     config: &Config,
     game: &Game<'_>,
     target: &LaunchTarget,
     environment: HashMap<String, String>,
+    shared: Option<&Shared<'_>>,
 ) -> Result<Target, Error> {
     let launched = config.settings.started(game.install, target);
-    let program = program(game.install, &launched)?;
+    let program = program(game.install, &launched, S::SEALED)?;
     config.adapter().target(
         config,
         game,
@@ -490,6 +523,7 @@ pub(crate) fn target<S: Storefront>(
         program,
         Additions::of::<S>(),
         environment,
+        shared,
     )
 }
 
@@ -505,13 +539,19 @@ pub(crate) fn private_file(
     config.adapter().private_file(config, name, bytes)
 }
 
-/// The Windows program `target` names, when it is one inside `install`.
-fn program(install: &Path, target: &LaunchTarget) -> Result<PathBuf, Error> {
+/// The Windows program `target` names, when it is one inside `install`. A
+/// `sealed` program is a file there, which reads as a program only once its
+/// Game session opened it.
+fn program(install: &Path, target: &LaunchTarget, sealed: bool) -> Result<PathBuf, Error> {
     let root = install.canonicalize()?;
     let executable = Path::new(&target.executable)
         .canonicalize()
         .map_err(|_| Error::NotExecutable)?;
-    if !executable.starts_with(&root) || crate::pe::Program::open(&executable).is_none() {
+    let readable = match sealed {
+        true => executable.is_file(),
+        false => crate::pe::Program::open(&executable).is_some(),
+    };
+    if !executable.starts_with(&root) || !readable {
         return Err(Error::NotExecutable);
     }
     Ok(executable)

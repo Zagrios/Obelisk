@@ -13,6 +13,7 @@ pub struct ObeliskLocations {
     pub steam_sessions: String,
     pub epic_sessions: String,
     pub gog_sessions: String,
+    pub xbox_sessions: String,
     /// The bundled native host every supervisor runs as.
     pub helper: String,
     pub helpers: String,
@@ -39,6 +40,7 @@ pub fn obelisk_locations(library: String, bundle: String, home: String) -> Obeli
         steam_sessions: path(locations.steam_sessions),
         epic_sessions: path(locations.epic_sessions),
         gog_sessions: path(locations.gog_sessions),
+        xbox_sessions: path(locations.xbox_sessions),
         helper: path(locations.helper),
         helpers: path(locations.helpers),
         steam_runtime_package: path(locations.steam_runtime_package),
@@ -80,6 +82,7 @@ impl From<&ObeliskLocations> for game_runtime::Locations {
             steam_sessions: (&locations.steam_sessions).into(),
             epic_sessions: (&locations.epic_sessions).into(),
             gog_sessions: (&locations.gog_sessions).into(),
+            xbox_sessions: (&locations.xbox_sessions).into(),
             helper: (&locations.helper).into(),
             helpers: (&locations.helpers).into(),
             steam_runtime_package: (&locations.steam_runtime_package).into(),
@@ -152,6 +155,7 @@ mod tests {
         assert_eq!(locations.steam_sessions, "/library/SteamSessions");
         assert_eq!(locations.epic_sessions, "/library/EpicSessions");
         assert_eq!(locations.gog_sessions, "/library/GOGSessions");
+        assert_eq!(locations.xbox_sessions, "/library/XboxSessions");
         assert_eq!(
             locations.helpers,
             "/Obelisk.app/Contents/Helpers/SteamNative"

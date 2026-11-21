@@ -73,7 +73,8 @@ final class MultipleAccountsTests: XCTestCase {
         XCTAssertFalse(added === first)
         XCTAssertEqual(app.selection, added.tab)
         XCTAssertEqual(app.standing(of: added.slot), .signedOut(connecting: false))
-        XCTAssertEqual(app.accounts.map(\.section), [.steam, .epic, .epic, .gog], "Beside its storefront's other account")
+        XCTAssertEqual(app.accounts.map(\.section), [.steam, .epic, .epic, .gog, .xbox],
+                       "Beside its storefront's other account")
 
         fixture.nextAccount = "second"
         added.signIn()
@@ -266,7 +267,7 @@ final class MultipleAccountsTests: XCTestCase {
 
         XCTAssertEqual(app.epic.accounts.map(\.accountID), ["first", "second"])
         XCTAssertEqual(app.homeContent, .libraries)
-        XCTAssertEqual(app.accounts.map(\.section), [.steam, .epic, .epic, .gog])
+        XCTAssertEqual(app.accounts.map(\.section), [.steam, .epic, .epic, .gog, .xbox])
         for account in app.epic.accounts {
             guard case .signedIn = app.standing(of: account.slot) else { return XCTFail("\(account.slot) is signed in") }
         }
@@ -479,6 +480,8 @@ final class AccountsFixture {
             steam: offlineSteam(directory: root),
             gog: GogModel(directory: root, keychain: MemoryStore<WebAccountCredentials>(nil),
                           gameSessions: GogGameSessions()),
+            xbox: XboxModel(directory: root, keychain: MemoryStore<WebAccountCredentials>(nil),
+                            gameSessions: XboxGameSessions()),
             makeEpic: { [unowned self] slot in
                 EpicModel(
                     directory: root, slot: slot, keychain: self.store(of: slot),

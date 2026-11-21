@@ -119,6 +119,10 @@ impl Adapter for RosettaWine {
         crate::voile::runtime(voile)
     }
 
+    fn libraries(&self, config: &Config) -> PathBuf {
+        config.runtime.join("lib/wine/x86_64-windows")
+    }
+
     fn prefix(&self, rosetta: &Path) -> Result<PathBuf, Error> {
         Ok(rosetta.to_owned())
     }
@@ -148,6 +152,7 @@ impl Adapter for RosettaWine {
         program: PathBuf,
         additions: Additions,
         environment: HashMap<String, String>,
+        shared: Option<&super::Shared<'_>>,
     ) -> Result<Target, Error> {
         let mut arguments: Vec<String> = additions.helper.map(str::to_owned).into_iter().collect();
         arguments.push(program.to_string_lossy().into_owned());
@@ -160,6 +165,20 @@ impl Adapter for RosettaWine {
                 GAME_BUNDLE_VARIABLE.into(),
                 bundle.to_string_lossy().into_owned(),
             );
+        }
+        // Its unix side reads the Mac's disk: each path is the Mac's own,
+        // without the links Wine would resolve on its way there.
+        if let Some(shared) = shared {
+            let folder = shared.folder.canonicalize()?;
+            let install = game.install.canonicalize()?;
+            for (name, path) in shared.paths {
+                let path = folder.join(path).to_string_lossy().into_owned();
+                environment.insert((*name).to_owned(), path);
+            }
+            for name in shared.installation {
+                let install = install.to_string_lossy().into_owned();
+                environment.insert((*name).to_owned(), install);
+            }
         }
         Ok(Target {
             executable: wine(config),

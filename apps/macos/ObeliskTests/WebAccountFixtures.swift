@@ -100,6 +100,24 @@ extension GogGames: WebStoreFixture {
     static var revocationMessage: String { L10n.string("model.gog.revocationUnconfirmed") }
 }
 
+extension XboxGames: WebStoreFixture {
+    static let fixtureAccount = "2533274790412952"
+    static let fixtureName = "Cortana"
+    /// The Store's product id is the key.
+    static func game(_ key: String, title: String) -> XboxGame {
+        XboxGame(productId: key, title: title, imageUrl: nil, headerImageUrl: nil, subscription: false, summary: "",
+                 developers: [], publishers: [], releaseDate: nil, genres: [], installationBytes: nil, addedAt: nil)
+    }
+    static func listed(_ games: [XboxGame]) -> WebAccountGames { .xbox(games: games) }
+    static func cache(_ entries: [(game: XboxGame, seconds: UInt64?)], account: String, in directory: URL) throws -> LibraryCache {
+        let games = entries.map { CachedXboxGame(game: $0.game, playtimeSeconds: $0.seconds) }
+        return try LibraryCache.holding(xbox: [account: games], in: directory)
+    }
+    static let expectedAvatar: URL? = nil
+    static var unauthorizedMessage: String { L10n.string("model.xbox.unauthorized") }
+    static var revocationMessage: String { L10n.string("model.xbox.revocationUnconfirmed") }
+}
+
 /// What a game page's details request names: the game's product, and the
 /// player's language.
 struct WebDetailsRequest: Equatable, Sendable {
@@ -109,6 +127,7 @@ struct WebDetailsRequest: Equatable, Sendable {
 
 typealias EpicTestSession = WebTestSession<EpicGames>
 typealias GogTestSession = WebTestSession<GogGames>
+typealias XboxTestSession = WebTestSession<XboxGames>
 
 /// A storefront's Rust session as the model tests drive it: the test holds,
 /// fails or rotates each answer, and the session records every call.
@@ -129,6 +148,8 @@ actor WebTestSession<Store: WebStoreFixture>: WebAccountSessionProtocol {
     private var gameContinuation: CheckedContinuation<[Store.Game], Never>?
     private(set) var waitingForGames = false
     private(set) var gameCalls = 0
+    /// The language each games request named.
+    private(set) var gameLanguages: [String] = []
     private var failNextPlaytimeRequest = false
     private(set) var playtimeCalls = 0
     /// The games each playtime request named.
@@ -182,7 +203,10 @@ actor WebTestSession<Store: WebStoreFixture>: WebAccountSessionProtocol {
     func rotate(_ credentials: WebAccountCredentials) { currentCredentials = credentials }
     func rotateOnPrepare(_ credentials: WebAccountCredentials) { prepared = credentials }
 
-    func games() async throws -> WebAccountGames { Store.listed(try await ownedLibrary()) }
+    func games(language: String) async throws -> WebAccountGames {
+        gameLanguages.append(language)
+        return Store.listed(try await ownedLibrary())
+    }
 
     private func ownedLibrary() async throws -> [Store.Game] {
         gameCalls += 1

@@ -17,6 +17,7 @@ fn run() -> i32 {
         Some("supervise") => return supervise(),
         Some("epic-supervise") => return epic_supervise(),
         Some("gog-supervise") => return gog_supervise(),
+        Some("xbox-supervise") => return xbox_supervise(),
         Some(game_runtime::supervisor::exec::SUBCOMMAND) => {
             // It returns only when this helper did not become the game.
             let _ = game_runtime::supervisor::exec::game_exec(std::io::stdin().lock());
@@ -98,6 +99,13 @@ fn epic_supervise() -> i32 {
 fn gog_supervise() -> i32 {
     let served = native::detach_supervisor().is_ok()
         && game_runtime::gog::serve(std::io::stdin().lock(), std::io::stderr().lock(), inspect)
+            .is_ok();
+    i32::from(!served)
+}
+
+fn xbox_supervise() -> i32 {
+    let served = native::detach_supervisor().is_ok()
+        && game_runtime::xbox::serve(std::io::stdin().lock(), std::io::stderr().lock(), inspect)
             .is_ok();
     i32::from(!served)
 }

@@ -21,6 +21,8 @@ final class RunningGameAcrossStorefrontsTests: XCTestCase {
              { fixture.epicSessions.fake.show(nil) }),
             ("GOG", { fixture.gogSessions.fake.show(.gog(phase: .preparing, observed: false)) },
              { fixture.gogSessions.fake.show(nil) }),
+            ("Xbox", { fixture.xboxSessions.fake.show(.xbox(phase: .preparing, observed: false)) },
+             { fixture.xboxSessions.fake.show(nil) }),
         ]
     }
 
@@ -42,6 +44,7 @@ final class RunningGameAcrossStorefrontsTests: XCTestCase {
         XCTAssertEqual(fixture.steamSessions.fake.stops, 1)
         XCTAssertEqual(fixture.epicSessions.fake.stops, 1)
         XCTAssertEqual(fixture.gogSessions.fake.stops, 1)
+        XCTAssertEqual(fixture.xboxSessions.fake.stops, 1)
     }
 
     func testTheLifecycleKnowsAGameRunsWhenAnyStorefrontHasAGameSessionAndStopsEveryStorefrontsGames() async throws {
@@ -77,14 +80,16 @@ final class RunningGameAcrossStorefrontsTests: XCTestCase {
         XCTAssertEqual(fixture.steamSessions.fake.stops, 1)
         XCTAssertEqual(fixture.epicSessions.fake.stops, 1)
         XCTAssertEqual(fixture.gogSessions.fake.stops, 1)
+        XCTAssertEqual(fixture.xboxSessions.fake.stops, 1)
     }
 
     // MARK: The overlay
 
-    func testTheOverlayFollowsSteamsRunningGameBeforeEpicsBeforeGogs() async throws {
+    func testTheOverlayFollowsSteamsRunningGameBeforeEpicsBeforeGogsBeforeXboxs() async throws {
         let fixture = StorefrontsFixture()
         defer { fixture.finish() }
         let overlay = fixture.app.overlay
+        fixture.xboxSessions.fake.show(.xbox(id: "xbox-session"))
         fixture.gogSessions.fake.show(.gog(id: "gog-session"))
         fixture.epicSessions.fake.show(.epic(account: StorefrontsFixture.epicAccount, namespace: "fixture",
                                              appName: "one", id: "epic-session"))
@@ -106,6 +111,11 @@ final class RunningGameAcrossStorefrontsTests: XCTestCase {
         XCTAssertEqual(overlay.session?.section, .gog)
 
         fixture.gogSessions.fake.show(nil)
+        try await eventually { overlay.session?.id == "xbox-session" }
+        XCTAssertEqual(overlay.session?.game, .xbox("BQVQTL3PCH05"))
+        XCTAssertEqual(overlay.session?.section, .xbox)
+
+        fixture.xboxSessions.fake.show(nil)
         try await eventually { overlay.session == nil }
     }
 
@@ -115,7 +125,11 @@ final class RunningGameAcrossStorefrontsTests: XCTestCase {
         var gogGame = StorefrontsFixture.gogGame("1207658924", title: "GOG One")
         gogGame.imageUrl = "https://images.example/gog-cover.png"
         gogGame.headerImageUrl = "https://images.example/gog-header.png"
-        let fixture = StorefrontsFixture(.init(steam: [StorefrontsFixture.portal], epic: [epicGame], gog: [gogGame]))
+        var xboxGame = StorefrontsFixture.xboxGame("BQVQTL3PCH05", title: "Xbox One")
+        xboxGame.imageUrl = "https://images.example/xbox-cover.png"
+        xboxGame.headerImageUrl = "https://images.example/xbox-header.png"
+        let fixture = StorefrontsFixture(.init(steam: [StorefrontsFixture.portal], epic: [epicGame], gog: [gogGame],
+                                               xbox: [xboxGame]))
         defer { fixture.finish() }
         await fixture.signIn()
         let overlay = fixture.app.overlay
@@ -159,6 +173,18 @@ final class RunningGameAcrossStorefrontsTests: XCTestCase {
         XCTAssertEqual(overlay.achievements?.storeID, "gog")
         overlay.hide()
         fixture.gogSessions.fake.show(nil)
+        try await eventually { overlay.session == nil }
+
+        fixture.xboxSessions.fake.show(.xbox())
+        try await eventually { overlay.session?.game == .xbox("BQVQTL3PCH05") }
+        XCTAssertNil(overlay.friends, "Xbox shows no friends yet")
+        XCTAssertNil(overlay.chat)
+        XCTAssertEqual(overlay.gameTitle, "Xbox One")
+        XCTAssertEqual(overlay.gameArtwork, "https://images.example/xbox-header.png", "Xbox's header before its cover")
+        XCTAssertTrue(overlay.present(.achievements))
+        XCTAssertEqual(overlay.achievements?.storeID, "xbox")
+        overlay.hide()
+        fixture.xboxSessions.fake.show(nil)
         try await eventually { overlay.session == nil }
 
         fixture.steamSessions.fake.show(.steam(appID: 999, accountID: StorefrontsFixture.steamAccount))

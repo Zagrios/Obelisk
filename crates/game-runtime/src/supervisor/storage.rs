@@ -47,11 +47,29 @@ pub(crate) fn owner_released(root: &Path, starting: File) -> Result<File, Error>
         .map_err(|_| Error::Busy)?
 }
 
+/// The longest one-line packet, its line's end included: a command, a
+/// record, a Steam launch's request.
+const PACKET: usize = 65536;
+/// The longest request a launch hands its supervisor. It may carry what the
+/// supervisor signs in with, and an Xbox account's is the whole record of
+/// its Microsoft tokens, some tens of kilobytes.
+const REQUEST: usize = 1024 * 1024;
+
 pub(crate) fn packet<T: serde::de::DeserializeOwned>(input: impl Read) -> Result<T, Error> {
+    line(input, PACKET)
+}
+
+/// The request a launch handed over, as `send_request` wrote it.
+pub(crate) fn request<T: serde::de::DeserializeOwned>(input: impl Read) -> Result<T, Error> {
+    line(input, REQUEST)
+}
+
+/// One line of JSON of at most `limit` bytes.
+fn line<T: serde::de::DeserializeOwned>(input: impl Read, limit: usize) -> Result<T, Error> {
     use std::io::BufRead;
     let mut bytes = Vec::new();
-    std::io::BufReader::new(input.take(65537)).read_until(b'\n', &mut bytes)?;
-    if bytes.len() > 65536 {
+    std::io::BufReader::new(input.take(limit as u64 + 1)).read_until(b'\n', &mut bytes)?;
+    if bytes.len() > limit {
         return Err(Error::InvalidSession);
     }
     serde_json::from_slice(&bytes).map_err(|_| Error::InvalidSession)
@@ -83,12 +101,65 @@ pub(crate) fn command<C: serde::de::DeserializeOwned>(input: impl Read) -> Resul
 }
 
 pub(crate) fn send(output: &mut impl Write, value: &impl Serialize) -> Result<(), Error> {
+    send_line(output, value, PACKET)
+}
+
+/// Hands a launch's request to its supervisor, which reads it with `request`.
+pub(crate) fn send_request(output: &mut impl Write, value: &impl Serialize) -> Result<(), Error> {
+    send_line(output, value, REQUEST)
+}
+
+/// Writes `value` as one line of JSON of at most `limit` bytes.
+fn send_line(output: &mut impl Write, value: &impl Serialize, limit: usize) -> Result<(), Error> {
     let bytes = serde_json::to_vec(value).map_err(|_| Error::InvalidSession)?;
-    if bytes.len() > 65535 {
+    if bytes.len() >= limit {
         return Err(Error::InvalidSession);
     }
     output.write_all(&bytes)?;
     output.write_all(b"\n")?;
     output.flush()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_packet_and_a_request_are_each_held_to_their_own_length() {
+        let sent = |text: &str, send: fn(&mut Vec<u8>, &String) -> Result<(), Error>| {
+            let mut line = Vec::new();
+            send(&mut line, &text.to_owned()).map(|()| line)
+        };
+        // A string's JSON is its text between two quotes.
+        let longest = "a".repeat(PACKET - 3);
+        let line = sent(&longest, send).unwrap();
+        assert_eq!(line.len(), PACKET);
+        assert_eq!(packet::<String>(&line[..]).unwrap(), longest);
+        let longer = "a".repeat(PACKET - 2);
+        assert!(matches!(sent(&longer, send), Err(Error::InvalidSession)));
+
+        // What no packet holds, a request does, to its own length.
+        let line = sent(&longer, send_request).unwrap();
+        assert!(matches!(
+            packet::<String>(&line[..]),
+            Err(Error::InvalidSession)
+        ));
+        assert_eq!(request::<String>(&line[..]).unwrap(), longer);
+        let longest = "a".repeat(REQUEST - 3);
+        let line = sent(&longest, send_request).unwrap();
+        assert_eq!(request::<String>(&line[..]).unwrap(), longest);
+        let longer = "a".repeat(REQUEST - 2);
+        assert!(matches!(
+            sent(&longer, send_request),
+            Err(Error::InvalidSession)
+        ));
+        // A line longer than a request is refused as it is read.
+        let mut line = serde_json::to_vec(&longer).unwrap();
+        line.push(b'\n');
+        assert!(matches!(
+            request::<String>(&line[..]),
+            Err(Error::InvalidSession)
+        ));
+    }
 }

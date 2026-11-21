@@ -2,7 +2,7 @@
 //! yet, and the table it comes from; and the games the profile table names,
 //! which Home shows as Obelisk Verified.
 use crate::{ObeliskLocations, SessionStorefront, installations::Named};
-use game_runtime::{epic, gog, notes, profile, profile::Game, steam};
+use game_runtime::{epic, gog, notes, profile, profile::Game, steam, xbox};
 use std::path::Path;
 
 /// The note on the game `id` names, as the app names it, in `language`, else
@@ -32,6 +32,12 @@ pub fn game_note(storefront: SessionStorefront, id: String, language: String) ->
             },
             &language,
         ),
+        SessionStorefront::Xbox => notes::of(
+            Game::Xbox {
+                product_id: &<xbox::Xbox as Named>::named(&id)?,
+            },
+            &language,
+        ),
     }
 }
 
@@ -56,6 +62,9 @@ pub fn verified_games(storefront: SessionStorefront) -> Vec<String> {
             })),
             (SessionStorefront::Gog, Game::Gog { product_id }) => {
                 Some(<gog::Gog as Named>::name(&product_id.into()))
+            }
+            (SessionStorefront::Xbox, Game::Xbox { product_id }) => {
+                Some(<xbox::Xbox as Named>::name(&product_id.into()))
             }
             _ => None,
         })

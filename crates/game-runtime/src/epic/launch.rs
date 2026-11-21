@@ -224,7 +224,7 @@ impl<S: Services> lifecycle::Launch for Launch<S> {
 /// What `request` starts of `plan`: its target, with the ownership token it
 /// carries.
 fn started(request: &Request<Epic>, plan: &LaunchPlan) -> Result<Started> {
-    request.target(&plan.target, ownership(plan))
+    request.target(&plan.target, ownership(plan), None)
 }
 
 /// The plan's ownership token, which the game reads from a private file its

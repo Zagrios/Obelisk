@@ -95,6 +95,7 @@ fn a_game_starts_through_the_native_launcher_with_guest_paths() {
         &game(&install),
         &launch_target(&executable, &["-AUTH_TYPE=exchangecode"]),
         environment,
+        None,
     )
     .unwrap();
 
@@ -150,6 +151,7 @@ fn a_d3dmetal_game_asks_the_launcher_for_the_d3dmetal_render_server() {
         &game(&install),
         &launch_target(&install.join("Game.exe"), &[]),
         HashMap::new(),
+        None,
     )
     .unwrap();
 
@@ -176,6 +178,7 @@ fn a_render_resolution_below_all_pixels_follows_the_graphics_pair_to_the_launche
             &game(&install),
             &launch_target(&install.join("Game.exe"), &[]),
             HashMap::new(),
+            None,
         )
         .unwrap()
     };
@@ -208,6 +211,7 @@ fn game_mode_kept_off_reaches_the_launcher() {
             &game(&install),
             &launch_target(&install.join("Game.exe"), &[]),
             HashMap::new(),
+            None,
         )
         .unwrap()
     };
@@ -236,6 +240,7 @@ fn a_frame_cap_reaches_the_window_server_and_holds_the_guest_s_frames_to_it() {
             &game(&install),
             &launch_target(&install.join("Game.exe"), &[]),
             HashMap::new(),
+            None,
         )
         .unwrap()
     };
@@ -288,6 +293,7 @@ fn dxmt_s_render_server_knows_the_game_s_program_and_keeps_its_shaders_per_game(
         &game(&install),
         &launch_target(&install.join("Game/Game.exe"), &[]),
         HashMap::new(),
+        None,
     )
     .unwrap();
     assert_eq!(options(&target, "--program"), ["Game.exe"]);
@@ -331,6 +337,7 @@ fn low_input_delay_reaches_neptune_s_swapchain_in_the_guest() {
             &game(&install),
             &launch_target(&install.join("Game.exe"), &[]),
             HashMap::new(),
+            None,
         )
         .unwrap()
     };
@@ -344,6 +351,7 @@ fn low_input_delay_reaches_neptune_s_swapchain_in_the_guest() {
         &game(&install),
         &launch_target(&install.join("Game.exe"), &[]),
         HashMap::new(),
+        None,
     )
     .unwrap();
     assert!(options(&slower, "--env").contains(&"WINE_OBELISK_SCROLL_PERCENT=50"));
@@ -377,6 +385,7 @@ fn steam_target(root: &Path, host_pid: bool) -> (wine::Config, Target) {
         &game(&install),
         &launch_target(&program, &["-eac"]),
         HashMap::new(),
+        None,
     )
     .unwrap();
     (config, target)
@@ -1021,7 +1030,8 @@ fn smoke() {
 
     let locations = crate::wine::tests::locations(&root);
     wine::prepare(&config, &locations, &install, &launch, &Plain).unwrap();
-    let target = wine::target::<Plain>(&config, &game(&install), &launch, HashMap::new()).unwrap();
+    let target =
+        wine::target::<Plain>(&config, &game(&install), &launch, HashMap::new(), None).unwrap();
     let output = Command::new(&target.executable)
         .args(&target.arguments)
         .current_dir(&target.working_directory)

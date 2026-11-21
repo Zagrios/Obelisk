@@ -84,7 +84,7 @@ fn ready<G: Launchable>(
     Ok(windows.ready(
         locations,
         &installed.target,
-        &Prerequisites(installed.prerequisites),
+        &Prerequisites::<G>::of(installed.prerequisites),
     )?)
 }
 

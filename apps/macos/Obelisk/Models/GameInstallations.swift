@@ -778,9 +778,22 @@ extension GogGames: InstallationStorefront {
     static let syncsCloud = false
 }
 
+extension XboxGames: InstallationStorefront {
+    /// Store ids are twelve capital letters and digits.
+    static func game(_ id: String) -> String? {
+        id.utf8.count == 12 && id.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) } ? id : nil
+    }
+    static func name(_ game: String) -> String { game }
+    static let otherGameOperation = "ui.xbox.other_game_operation"
+    /// An Xbox game's saves reach Xbox's servers through its own runtime,
+    /// which Voile's does not do yet: Obelisk syncs none.
+    static let syncsCloud = false
+}
+
 typealias SteamInstallations = GameInstallations<SteamGames>
 typealias EpicInstallations = GameInstallations<EpicGames>
 typealias GogInstallations = GameInstallations<GogGames>
+typealias XboxInstallations = GameInstallations<XboxGames>
 
 /// The installations of a session that is not Rust's: it has none, and every
 /// action does nothing.

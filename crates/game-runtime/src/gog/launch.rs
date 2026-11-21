@@ -36,7 +36,7 @@ impl lifecycle::Launch for Launch {
 
     async fn target(&mut self, _: &Arc<Session<Gog>>) -> Result<(Target, Option<Architecture>)> {
         let installed = Gog::installed(&self.request.config)?;
-        let started = self.request.target(&installed.target, None)?;
+        let started = self.request.target(&installed.target, None, None)?;
         Ok((started.target, Some(started.architecture)))
     }
 

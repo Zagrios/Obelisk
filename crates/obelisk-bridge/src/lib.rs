@@ -18,6 +18,8 @@ mod epic_friends;
 pub use epic_friends::*;
 mod gog;
 pub use gog::*;
+mod xbox;
+pub use xbox::*;
 mod web_account;
 pub use web_account::*;
 mod cloud;
@@ -41,7 +43,9 @@ pub use presence::OnlineStatus;
 mod downloads;
 pub use downloads::*;
 mod library_cache;
-pub use library_cache::{CachedEpicGame, CachedGogGame, CachedSteamGame, GameLaunch, LibraryCache};
+pub use library_cache::{
+    CachedEpicGame, CachedGogGame, CachedSteamGame, CachedXboxGame, GameLaunch, LibraryCache,
+};
 
 uniffi::setup_scaffolding!();
 

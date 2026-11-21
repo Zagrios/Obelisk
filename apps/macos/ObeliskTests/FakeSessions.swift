@@ -216,6 +216,7 @@ extension GameIdentity {
         case let .steam(_, accountId): .steam(steamId: accountId)
         case let .epic(accountId, _, _): .epic(accountId: accountId)
         case let .gog(accountId, _): .gog(userId: accountId)
+        case let .xbox(accountId, _): .xbox(xuid: accountId)
         }
     }
 }
@@ -364,7 +365,8 @@ extension LibraryCache {
     /// The cache of `directory` once it holds these libraries, in the file as
     /// Obelisk writes it: Steam's by account ID, Epic's by account.
     static func holding(steam: [UInt64: [CachedSteamGame]] = [:], epic: [String: [CachedEpicGame]] = [:],
-                        gog: [String: [CachedGogGame]] = [:], in directory: URL) throws -> LibraryCache {
+                        gog: [String: [CachedGogGame]] = [:], xbox: [String: [CachedXboxGame]] = [:],
+                        in directory: URL) throws -> LibraryCache {
         let steam = steam.map { account, games in
             (String(account), games.map { cached -> [String: Any] in
                 var entry: [String: Any] = [
@@ -408,8 +410,27 @@ extension LibraryCache {
                 return entry
             }
         }
+        let xbox = xbox.mapValues { games in
+            games.map { cached -> [String: Any] in
+                let game = cached.game
+                var entry: [String: Any] = [
+                    "id": game.productId, "productId": game.productId, "title": game.title,
+                    "subscription": game.subscription, "summary": game.summary, "developers": game.developers,
+                    "publishers": game.publishers, "genres": game.genres,
+                ]
+                entry["imageUrl"] = game.imageUrl
+                entry["headerImageUrl"] = game.headerImageUrl
+                entry["releaseDate"] = game.releaseDate
+                entry["installationBytes"] = game.installationBytes
+                entry["addedAt"] = game.addedAt
+                // The file keeps a playtime in minutes, as Xbox counts it.
+                entry["playtimeMinutes"] = cached.playtimeSeconds.map { $0 / 60 }
+                entry["achievements"] = cached.achievementShare.map(keptAchievements(share:))
+                return entry
+            }
+        }
         let document: [String: Any] = ["version": 1, "steam": Dictionary(uniqueKeysWithValues: steam), "epic": epic,
-                                       "gog": gog]
+                                       "gog": gog, "xbox": xbox]
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try JSONSerialization.data(withJSONObject: document).write(to: directory.appending(path: "library-cache.json"))
         return LibraryCache(directory: directory.path)

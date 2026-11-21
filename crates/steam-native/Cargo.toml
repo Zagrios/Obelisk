@@ -19,6 +19,11 @@ game-runtime = { path = "../game-runtime" }
 [dev-dependencies]
 obelisk-core = { path = "../obelisk-core" }
 
+# As the main workspace: msixvc, which game-runtime reaches through xbox-kit,
+# reads a package's NTFS volume with Xodus's fork of `ntfs`.
+[patch.crates-io]
+ntfs = { git = "https://github.com/xodus-gaming/ntfs.git", rev = "5edc794c3ec73a2722dad24abefd05f270d3e066" }
+
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 

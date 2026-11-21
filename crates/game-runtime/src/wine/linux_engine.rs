@@ -47,6 +47,9 @@ pub(crate) const APP_NAME: &str = "OBELISK_APP_NAME";
 /// server, which then ends the game.
 const GAME: &str = "/opt/game";
 const HOME: &str = "/home/user";
+/// What a Game session shares with its game, beside the engine's own
+/// sockets in `/run/obelisk`.
+const SESSION: &str = "/run/obelisk-session";
 /// The runtime's Steam folder, where linux64 holds Valve's Linux steamclient.
 const STEAM: &str = "/opt/steam";
 /// The runtime's guest libraries.
@@ -135,6 +138,10 @@ impl Adapter for LinuxEngine {
         crate::voile::linux_runtime(voile)
     }
 
+    fn libraries(&self, config: &Config) -> PathBuf {
+        config.runtime.join(WINE_DLLS)
+    }
+
     fn prefix(&self, rosetta: &Path) -> Result<PathBuf, Error> {
         prefix(rosetta)
     }
@@ -199,6 +206,7 @@ impl Adapter for LinuxEngine {
         program: PathBuf,
         additions: Additions,
         environment: HashMap<String, String>,
+        shared: Option<&super::Shared<'_>>,
     ) -> Result<Target, Error> {
         let guest = Guest::of(config, additions.steam_client);
         let executable = guest_path(game.install, &program).ok_or(Error::NotExecutable)?;
@@ -251,6 +259,23 @@ impl Adapter for LinuxEngine {
         for (name, value) in variables {
             arguments.push("--env".to_owned());
             arguments.push(format!("{name}={value}"));
+        }
+        // The guest sees the session's folder at a place of its own, and
+        // connects to the sockets it holds: the folder is not read-only.
+        if let Some(shared) = shared {
+            arguments.push("--bind".to_owned());
+            arguments.push(format!(
+                "{SESSION}={}",
+                shared.folder.canonicalize()?.display()
+            ));
+            for (name, path) in shared.paths {
+                arguments.push("--env".to_owned());
+                arguments.push(format!("{name}={SESSION}/{}", path.display()));
+            }
+            for name in shared.installation {
+                arguments.push("--env".to_owned());
+                arguments.push(format!("{name}={GAME}"));
+            }
         }
         // The launcher hands the guest the variables the storefront's games
         // get from their session, which exist only once the game starts.

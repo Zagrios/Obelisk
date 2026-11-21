@@ -31,6 +31,7 @@ fn no_two_notes_of_the_table_name_the_same_game() {
             known.steam.map(|app_id| format!("steam {app_id}")),
             known.epic.as_ref().map(|epic| format!("epic {epic:?}")),
             known.gog.as_ref().map(|product| format!("gog {product}")),
+            known.xbox.as_ref().map(|product| format!("xbox {product}")),
         ];
         for id in ids.into_iter().flatten() {
             assert!(names.insert(id.clone()), "{id}");
@@ -47,6 +48,17 @@ fn a_note_names_its_game_by_its_storefront_s_id() {
     }));
     assert!(!known.names(Game::Steam { app_id: 43 }));
     assert!(!known.names(Game::Gog { product_id: "42" }));
+    // A product id names its game on its own storefront alone.
+    assert!(!known.names(Game::Xbox {
+        product_id: "1207658924"
+    }));
+    let known = entry_with("xbox", "BQVQTL3PCH05".into()).unwrap();
+    assert!(known.names(Game::Xbox {
+        product_id: "BQVQTL3PCH05"
+    }));
+    assert!(!known.names(Game::Gog {
+        product_id: "BQVQTL3PCH05"
+    }));
 }
 
 #[test]

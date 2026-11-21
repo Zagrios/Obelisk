@@ -15,7 +15,7 @@ use game_runtime::{
     Locations, epic, gog,
     installations::{self, Installations, Report},
     sessions::{Sessions, Storefront as _},
-    steam,
+    steam, xbox,
 };
 use obelisk_core::Platform;
 use std::sync::Arc;
@@ -82,6 +82,8 @@ pub enum GameOffer {
     },
     /// GOG picks the build as Steam does.
     Gog { product_id: String, title: String },
+    /// The Store serves an Xbox game's PC build alone.
+    Xbox { product_id: String, title: String },
 }
 
 /// A failure the player sees, and what it is about.
@@ -297,6 +299,24 @@ impl Named for gog::Gog {
         match offer {
             GameOffer::Gog { product_id, title } => Some(installations::Offer {
                 product: gog::Product { product_id },
+                name: title,
+            }),
+            _ => None,
+        }
+    }
+}
+
+impl Named for xbox::Xbox {
+    fn name(game: &String) -> String {
+        game.clone()
+    }
+    fn named(name: &str) -> Option<String> {
+        xbox_kit::client::valid_product_id(name).then(|| name.to_owned())
+    }
+    fn offer(offer: GameOffer) -> Option<installations::Offer<Self>> {
+        match offer {
+            GameOffer::Xbox { product_id, title } => Some(installations::Offer {
+                product: xbox::Product { product_id },
                 name: title,
             }),
             _ => None,
@@ -545,6 +565,7 @@ enum Account {
     Steam(Installations<steam::Steam>),
     Epic(Installations<epic::Epic>),
     Gog(Installations<gog::Gog>),
+    Xbox(Installations<xbox::Xbox>),
 }
 
 /// Runs `$body` with the account's installations as `$installations`,
@@ -555,6 +576,7 @@ macro_rules! each {
             Account::Steam($installations) => $body,
             Account::Epic($installations) => $body,
             Account::Gog($installations) => $body,
+            Account::Xbox($installations) => $body,
         }
     };
 }
@@ -644,6 +666,24 @@ impl AccountInstallations {
                     locations.clone(),
                 );
                 Account::Gog(account(
+                    content,
+                    sessions.clone(),
+                    account_id,
+                    receipts,
+                    &locations,
+                ))
+            }
+            web_account::Account::Xbox(session) => {
+                let Storefronts::Xbox(sessions) = &*sessions.sessions else {
+                    return Err(GameSessionError::new(xbox::Xbox::INVALID_SESSION));
+                };
+                let content = xbox::content::Content::new(
+                    session.client.clone(),
+                    session.persistence.waiter(session.client.clone()),
+                    language,
+                    locations.clone(),
+                );
+                Account::Xbox(account(
                     content,
                     sessions.clone(),
                     account_id,

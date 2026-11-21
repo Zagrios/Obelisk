@@ -40,6 +40,10 @@ pub fn diagnostic_files(
             storefront: SessionStorefront::Gog,
             id,
         } => Some(Game::Gog(id)),
+        DiagnosticsSubject::Game {
+            storefront: SessionStorefront::Xbox,
+            id,
+        } => Some(Game::Xbox(id)),
     };
     diagnostics::files(Path::new(&locations.home), game, now)
         .into_iter()
@@ -74,6 +78,7 @@ mod tests {
             (SessionStorefront::Steam, Game::Steam(7)),
             (SessionStorefront::Epic, Game::Epic("7")),
             (SessionStorefront::Gog, Game::Gog("7")),
+            (SessionStorefront::Xbox, Game::Xbox("7")),
         ];
         for (_, game) in games {
             let log = diagnostics::game_log(home.path(), game, Platform::Mac);

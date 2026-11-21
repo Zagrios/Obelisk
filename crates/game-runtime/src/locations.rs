@@ -13,6 +13,7 @@ pub struct Locations {
     pub steam_sessions: PathBuf,
     pub epic_sessions: PathBuf,
     pub gog_sessions: PathBuf,
+    pub xbox_sessions: PathBuf,
     /// The bundled native host every supervisor runs as.
     pub helper: PathBuf,
     pub helpers: PathBuf,
@@ -36,6 +37,7 @@ impl Locations {
             steam_sessions: library.join("SteamSessions"),
             epic_sessions: library.join("EpicSessions"),
             gog_sessions: library.join("GOGSessions"),
+            xbox_sessions: library.join("XboxSessions"),
             helper: helpers.join(crate::package::HOST),
             helpers,
             steam_runtime_package: crate::valve::payload(&steam_runtime_cache),

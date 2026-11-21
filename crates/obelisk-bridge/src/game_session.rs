@@ -6,7 +6,7 @@ use game_runtime::{
     Locations, cloud, epic, gog, protocol,
     runtimes::{self, Answer, Runtimes},
     sessions::{self, Failure, Sessions, Storefront, Supervised},
-    steam, supervisor,
+    steam, supervisor, xbox,
 };
 use std::{
     path::{Path, PathBuf},
@@ -214,6 +214,7 @@ pub enum GameAccount {
     Steam { steam_id: u64 },
     Epic { account_id: String },
     Gog { user_id: String },
+    Xbox { xuid: String },
 }
 
 /// A refused or failed session call, as a localization key.
@@ -364,12 +365,33 @@ impl Bridged for gog::Gog {
     }
 }
 
+impl Bridged for xbox::Xbox {
+    fn account(account: GameAccount) -> Option<String> {
+        match account {
+            GameAccount::Xbox { xuid } => Some(xuid),
+            _ => None,
+        }
+    }
+    fn game_account(account: &String) -> GameAccount {
+        GameAccount::Xbox {
+            xuid: account.clone(),
+        }
+    }
+    fn identity(game: &String, account: &String) -> GameIdentity {
+        GameIdentity::Xbox {
+            account_id: account.clone(),
+            product_id: game.clone(),
+        }
+    }
+}
+
 /// The storefront whose Game sessions an object holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum SessionStorefront {
     Steam,
     Epic,
     Gog,
+    Xbox,
 }
 
 /// The game and account a launch is admitted for.
@@ -385,6 +407,10 @@ pub enum GameIdentity {
         app_name: String,
     },
     Gog {
+        account_id: String,
+        product_id: String,
+    },
+    Xbox {
         account_id: String,
         product_id: String,
     },
@@ -676,6 +702,7 @@ pub(crate) enum Storefronts {
     Steam(Arc<Sessions<steam::Steam>>),
     Epic(Arc<Sessions<epic::Epic>>),
     Gog(Arc<Sessions<gog::Gog>>),
+    Xbox(Arc<Sessions<xbox::Xbox>>),
 }
 
 /// Runs `$body` with the Game sessions as `$sessions`, whichever storefront
@@ -686,6 +713,7 @@ macro_rules! each {
             Storefronts::Steam($sessions) => $body,
             Storefronts::Epic($sessions) => $body,
             Storefronts::Gog($sessions) => $body,
+            Storefronts::Xbox($sessions) => $body,
         }
     };
 }
@@ -819,6 +847,10 @@ impl StorefrontSessions {
             ))),
             SessionStorefront::Gog => Storefronts::Gog(Arc::new(Sessions::new(
                 supervisor_recovery(Path::new(&locations.gog_sessions), helper),
+                runtimes,
+            ))),
+            SessionStorefront::Xbox => Storefronts::Xbox(Arc::new(Sessions::new(
+                supervisor_recovery(Path::new(&locations.xbox_sessions), helper),
                 runtimes,
             ))),
         })

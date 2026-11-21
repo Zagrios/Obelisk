@@ -18,13 +18,14 @@ final class StorefrontIdentityTests: XCTestCase {
         Facts(section: .steam, session: .steam, id: "steam", logo: "SteamLogo", github: "Steam"),
         Facts(section: .epic, session: .epic, id: "epic", logo: "EpicGamesLogo", github: "Epic Games"),
         Facts(section: .gog, session: .gog, id: "gog", logo: "GOGLogo", github: "GOG"),
+        Facts(section: .xbox, session: .xbox, id: "xbox", logo: "XboxLogo", github: "Xbox"),
     ]
 
     func testEachStorefrontIsNamedTheSameWayByEveryLookupOfItsIdentity() async throws {
-        XCTAssertEqual(LibrarySection.storefronts, [.steam, .epic, .gog], "The sidebar's order")
-        XCTAssertEqual(LibrarySection.allCases.map(\.rawValue), ["home", "steam", "epic", "gog", "settings"],
+        XCTAssertEqual(LibrarySection.storefronts, [.steam, .epic, .gog, .xbox], "The sidebar's order")
+        XCTAssertEqual(LibrarySection.allCases.map(\.rawValue), ["home", "steam", "epic", "gog", "xbox", "settings"],
                        "The accessibility identifiers are built from the sections' raw values")
-        let fixture = StorefrontsFixture(.init(steam: [], epic: [], gog: []))
+        let fixture = StorefrontsFixture(.init(steam: [], epic: [], gog: [], xbox: []))
         defer { fixture.finish() }
         await fixture.signIn()
 
@@ -55,17 +56,22 @@ final class StorefrontIdentityTests: XCTestCase {
         XCTAssertEqual(SteamGames.storefront, .steam)
         XCTAssertEqual(EpicGames.storefront, .epic)
         XCTAssertEqual(GogGames.storefront, .gog)
+        XCTAssertEqual(XboxGames.storefront, .xbox)
         XCTAssertEqual(EpicGames.storeID, "epic", "Receipts files and achievements")
         XCTAssertEqual(GogGames.storeID, "gog")
+        XCTAssertEqual(XboxGames.storeID, "xbox")
         XCTAssertEqual(EpicGames.storeID, LibrarySection.epic.rawValue)
         XCTAssertEqual(GogGames.storeID, LibrarySection.gog.rawValue)
+        XCTAssertEqual(XboxGames.storeID, LibrarySection.xbox.rawValue)
         XCTAssertEqual(fixture.steam.achievements.storeID, "steam")
         XCTAssertEqual(fixture.epic.achievements.storeID, "epic")
         XCTAssertEqual(fixture.gog.achievements.storeID, "gog")
+        XCTAssertEqual(fixture.xbox.achievements.storeID, "xbox")
 
         XCTAssertEqual(OverlaySession(id: "a", game: .steam(appId: 1), startedAt: nil).section, .steam)
         XCTAssertEqual(OverlaySession(id: "b", game: .epic("ns:app"), startedAt: nil).section, .epic)
         XCTAssertEqual(OverlaySession(id: "c", game: .gog("1"), startedAt: nil).section, .gog)
+        XCTAssertEqual(OverlaySession(id: "d", game: .xbox("BQVQTL3PCH05"), startedAt: nil).section, .xbox)
 
         let steamStore = try XCTUnwrap(fixture.steam.friends?.store)
         XCTAssertEqual([steamStore.id, steamStore.name, steamStore.logoAssetName],

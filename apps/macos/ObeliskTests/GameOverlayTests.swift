@@ -266,6 +266,34 @@ final class GameOverlayTests: XCTestCase {
         XCTAssertFalse(fixture.hotKey.isRegistered)
     }
 
+    /// An Xbox game runs in Voile's Wine, as every Windows game does: the
+    /// overlay is its own while it runs.
+    @MainActor
+    func testAnXboxGameInVoilesWineTakesTheOverlay() async throws {
+        let fixture = OverlayFixture()
+        let overlay = fixture.overlay
+        let wine = OverlayApplication(pid: 4_444, executable: fixture.voile.appending(path: "current/bin/wine"))
+        fixture.frontmost = wine
+        fixture.xboxSessions.fake.show(GameSessionState(
+            id: "xbox", game: .xbox(accountId: "2535428504476914", productId: "BQVQTL3PCH05"), phase: .running,
+            reconnecting: false, cloud: .idle, host: nil, observed: true, runtimeInstall: nil))
+        try await eventually { overlay.session?.game == .xbox("BQVQTL3PCH05") }
+        XCTAssertTrue(fixture.hotKey.isRegistered)
+        XCTAssertNil(overlay.friends, "Xbox shows no friends yet")
+        XCTAssertNil(overlay.chat)
+
+        fixture.hotKey.press()
+        XCTAssertTrue(overlay.isPresented)
+        XCTAssertEqual(fixture.presenter.shown, [wine], "Over the game's screen")
+        XCTAssertTrue(overlay.present(.achievements))
+        XCTAssertEqual(overlay.achievements?.storeID, "xbox")
+
+        fixture.xboxSessions.fake.show(nil)
+        try await eventually { overlay.session == nil }
+        XCTAssertFalse(overlay.isPresented)
+        XCTAssertFalse(fixture.hotKey.isRegistered)
+    }
+
     @MainActor
     func testEachEnginesGameIsToldApartFromOtherApps() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "ObeliskOverlay-\(UUID().uuidString)")
@@ -384,6 +412,7 @@ final class OverlayFixture {
     let steamSessions: SteamGameSessions
     let epicSessions = EpicGameSessions()
     let gogSessions = GogGameSessions()
+    let xboxSessions = XboxGameSessions()
     let voile: URL
     /// The test's own, where the overlay keeps its shortcut.
     let defaults = isolatedDefaults()
@@ -413,6 +442,8 @@ final class OverlayFixture {
             directory: directory, defaults: defaults, steam: steam,
             epic: EpicModel(directory: directory, keychain: MemoryStore<WebAccountCredentials>(nil), gameSessions: epicSessions),
             gog: GogModel(directory: directory, keychain: MemoryStore<WebAccountCredentials>(nil), gameSessions: gogSessions),
+            xbox: XboxModel(directory: directory, keychain: MemoryStore<WebAccountCredentials>(nil),
+                            gameSessions: xboxSessions),
             overlay: GameOverlayEnvironment(hotKey: hotKey, presenter: presenter, toaster: toaster,
                                             frontmost: { front.application }, voile: voile.path,
                                             observesActivations: false)

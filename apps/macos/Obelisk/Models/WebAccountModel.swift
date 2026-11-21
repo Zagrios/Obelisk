@@ -512,7 +512,8 @@ final class WebAccountModel<Store: WebStorefront> {
         // The playtimes reload with the games: a refresh shows them loading at
         // once. The session tells them for the games it is asked about, so
         // they wait for the games.
-        let listing = Task { Store.games(try await connected.games()) }
+        let language = language
+        let listing = Task { Store.games(try await connected.games(language: language)) }
         let locale = Store.achievementLocale(language)
         library.loadPlaytimes({
             let games = try await listing.value
