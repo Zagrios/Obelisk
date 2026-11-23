@@ -200,7 +200,9 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
                 // other installed versions stand.
                 Color.clear.frame(height: Self.coverOverlap)
                     .overlay(alignment: .bottomLeading) { versionShelf(versions) }
-                GameLaunchRow(metrics: metrics, note: note, finding: finding) {
+                GameLaunchRow(metrics: metrics, note: note, finding: finding,
+                              wasStrained: !installations.sessions.isBusy
+                                  && installations.sessions.strainedGame == game.id) {
                     GamePageAction(installations: installations, gameName: name)
                     if let choice = installations.selectedBuildChoice {
                         GameBuildSwitch(choice: choice, choose: installations.chooseBuild)

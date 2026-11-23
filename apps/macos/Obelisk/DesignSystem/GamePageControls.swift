@@ -165,6 +165,8 @@ struct GameLaunchRow<Buttons: View>: View {
     let metrics: GameMetrics
     var note: String?
     var finding: GameRunFinding?
+    /// The Mac slowed down while the game last ran.
+    var wasStrained = false
     @ViewBuilder let buttons: Buttons
 
     var body: some View {
@@ -173,6 +175,11 @@ struct GameLaunchRow<Buttons: View>: View {
             GameMetricsRow(metrics: metrics)
             if let finding {
                 finding.id(finding.installation)
+            }
+            if wasStrained {
+                GameNote(text: L10n.string("ui.game.thermal"),
+                         caption: L10n.string(finding == nil ? "ui.game.finding" : "ui.game.note"),
+                         symbol: "thermometer.high", identifier: "game-thermal-note")
             }
             if let note {
                 GameNote(text: note)
@@ -291,12 +298,15 @@ extension RunFix {
 /// what does not yet: a metric's caption over a few lines.
 struct GameNote: View {
     let text: String
+    var caption = L10n.string("ui.game.note")
+    var symbol = "info.circle"
+    var identifier = "game-note"
 
     var body: some View {
         HStack(alignment: .top, spacing: 9) {
-            GameMetricSymbol(name: "info.circle")
+            GameMetricSymbol(name: symbol)
             VStack(alignment: .leading, spacing: 4) {
-                GameMetricCaption(text: L10n.string("ui.game.note"))
+                GameMetricCaption(text: caption)
                 Text(text)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
@@ -305,7 +315,7 @@ struct GameNote: View {
         }
         .frame(maxWidth: 560, alignment: .leading)
         .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("game-note")
+        .accessibilityIdentifier(identifier)
     }
 }
 

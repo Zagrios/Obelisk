@@ -23079,6 +23079,59 @@
         }
       }
     },
+    "ui.game.thermal": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Mac war heiß oder im Stromsparmodus, während das Spiel lief. Das kann die Bildrate senken."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Mac ran hot or in Low Power Mode during the game, which can lower the frame rate."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El Mac estaba caliente o en modo de bajo consumo mientras se ejecutaba el juego, lo que puede bajar la tasa de fotogramas."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le Mac chauffait ou était en mode économie d'énergie pendant la partie, ce qui peut faire baisser la fréquence d'images."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il Mac era caldo o in modalità Risparmio energetico mentre il gioco era in esecuzione: ciò può ridurre la frequenza dei fotogrammi."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ゲームの実行中、Macが高温になっていたか低電力モードでした。そのためフレームレートが下がることがあります。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Mac estava quente ou no Modo de Pouca Energia enquanto o jogo rodava, o que pode reduzir a taxa de quadros."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "游戏运行时，Mac 温度过高或处于低电量模式，这可能会降低帧率。"
+          }
+        }
+      }
+    },
     "ui.game.metric.space_required": {
       "extractionState": "manual",
       "localizations": {
