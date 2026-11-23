@@ -378,6 +378,21 @@ fn info_plist(name: &str, id: &str, game_mode: bool) -> String {
     )
 }
 
+/// winedbg printing the backtrace of every thread of every process in the
+/// prefix, with the game's `environment`.
+pub(super) fn backtrace_command(config: &Config, environment: &HashMap<String, String>) -> Command {
+    let mut command = Command::new(wine(config));
+    command
+        .args(["winedbg", "--command", "bt all"])
+        .env_clear()
+        .envs(
+            environment
+                .iter()
+                .filter(|(name, _)| *name != GAME_BUNDLE_VARIABLE),
+        );
+    command
+}
+
 /// Whether the runtime is in place.
 fn installed(config: &Config) -> bool {
     wine(config).is_file()

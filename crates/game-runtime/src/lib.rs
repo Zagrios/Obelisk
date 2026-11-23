@@ -8,6 +8,7 @@ mod easy_anti_cheat;
 pub mod epic;
 pub mod explain;
 mod files;
+mod freeze;
 pub mod games_folder;
 pub mod gog;
 mod input;
