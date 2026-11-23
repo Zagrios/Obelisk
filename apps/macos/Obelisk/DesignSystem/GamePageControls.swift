@@ -159,20 +159,131 @@ extension View {
 }
 
 /// A game page's launch row: its launch and management buttons, then its
-/// metrics, then Obelisk's note on the game, when it has one.
+/// metrics, then what its last run went wrong on and Obelisk's note on the
+/// game, when it has them.
 struct GameLaunchRow<Buttons: View>: View {
     let metrics: GameMetrics
     var note: String?
+    var finding: GameRunFinding?
     @ViewBuilder let buttons: Buttons
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) { buttons }
             GameMetricsRow(metrics: metrics)
+            if let finding {
+                finding.id(finding.installation)
+            }
             if let note {
                 GameNote(text: note)
             }
         }
+    }
+}
+
+/// What a Windows game's last run went wrong on, as its log says, in one
+/// line, with the one change that may fix it from the next launch.
+struct GameRunFinding: View {
+    let finding: RunFinding
+    /// The installation that ran; another one's finding starts afresh.
+    let installation: String
+    /// Applies the fix; true once it is kept, false when there was none left
+    /// to apply.
+    let fix: () async throws -> Bool
+    @State private var applying = false
+    @State private var applied: Bool?
+    /// Why the fix could not be kept, for another try.
+    @State private var error: String?
+    @State private var confirmsEngine = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 9) {
+            GameMetricSymbol(name: "exclamationmark.triangle", isWarning: true)
+            VStack(alignment: .leading, spacing: 6) {
+                GameMetricCaption(text: L10n.string("ui.game.finding"))
+                Text(finding.cause.message)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let applied {
+                    if applied {
+                        Text(L10n.string("ui.launch_settings.next_launch"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                } else if let change = finding.fix {
+                    if let error {
+                        Text(error)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Button(change.title) {
+                        if case .engine = change { confirmsEngine = true } else { apply() }
+                    }
+                    .obeliskButtonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(applying)
+                    .accessibilityIdentifier("game-run-fix")
+                }
+            }
+        }
+        .frame(maxWidth: 560, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("game-run-finding")
+        .alert(finding.fix?.confirmation ?? "", isPresented: $confirmsEngine) {
+            Button(L10n.string("ui.common.cancel"), role: .cancel) {}
+            Button(finding.fix?.title ?? "") { apply() }
+        } message: {
+            Text(L10n.string("ui.game.finding.engine_message"))
+        }
+    }
+
+    private func apply() {
+        applying = true
+        Task {
+            do {
+                applied = try await fix()
+                error = nil
+            } catch {
+                self.error = error.localizedDescription
+            }
+            applying = false
+        }
+    }
+}
+
+extension RunCause {
+    /// Why the run went wrong, in one line.
+    var message: String {
+        switch self {
+        case .missingDll(let dll): L10n.string("ui.game.finding.missing_dll", dll)
+        case .illegalInstruction: L10n.string("ui.game.finding.illegal_instruction")
+        case .deviceRemoved: L10n.string("ui.game.finding.device_removed")
+        case .outOfMemory: L10n.string("ui.game.finding.out_of_memory")
+        case .direct3D12: L10n.string("ui.game.finding.direct3d12")
+        }
+    }
+}
+
+extension RunFix {
+    /// The fix's button.
+    var title: String {
+        switch self {
+        case .prerequisites: L10n.string("ui.game.finding.fix.prerequisites")
+        case .graphics(let graphics):
+            L10n.string("ui.game.finding.fix.switch", LaunchSettingsSheet.name(of: graphics))
+        case .engine(let engine):
+            L10n.string("ui.game.finding.fix.switch", LaunchSettingsSheet.name(of: engine))
+        case .renderPercent(let percent):
+            L10n.string("ui.game.finding.fix.render_percent", RenderPercent.name(of: percent))
+        }
+    }
+
+    /// The question asked before the fix moves the game to another engine.
+    var confirmation: String? {
+        guard case .engine(let engine) = self else { return nil }
+        return L10n.string("ui.game.finding.engine_title", LaunchSettingsSheet.name(of: engine))
     }
 }
 

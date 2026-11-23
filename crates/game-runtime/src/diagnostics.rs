@@ -187,6 +187,22 @@ pub(crate) fn input_log(log: &Path) -> PathBuf {
     log.with_extension("input.log")
 }
 
+/// What the last run of the installation in `install`, of the game logging
+/// to `log`, went wrong on, until its next launch.
+pub(crate) fn finding(log: &Path, install: &Path) -> PathBuf {
+    of_installation(log, install, "finding.json")
+}
+
+/// The file `extension` names beside `log`, of the installation in `install`
+/// alone: one per version of the game, named after its folder as its Wine
+/// prefix is.
+fn of_installation(log: &Path, install: &Path, extension: &str) -> PathBuf {
+    let mut name = install.file_name().unwrap_or_default().to_owned();
+    name.push(".");
+    name.push(extension);
+    log.with_extension(name)
+}
+
 /// The report of Steam launch `run` of `app_id`, in `folder`.
 pub(crate) fn launch_report(folder: &Path, app_id: u32, run: uuid::Uuid) -> PathBuf {
     report(folder, REPORTS[0], app_id, run)

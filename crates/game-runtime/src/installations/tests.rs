@@ -659,6 +659,13 @@ impl Fixture {
             },
         )
     }
+    fn receipt_of(&self, platform: Platform) -> Receipt<Steam> {
+        let receipts = self.installations.state().receipts;
+        receipts
+            .into_iter()
+            .find(|receipt| receipt.platform == platform)
+            .unwrap()
+    }
     fn saved(&self) -> Vec<Receipt<Steam>> {
         load(&self.root.join("steam-installations-42.json")).unwrap()
     }
@@ -2854,6 +2861,105 @@ async fn a_move_still_waiting_goes_to_the_folder_chosen_last() {
         .join(games_folder::CHOSEN_DIRECTORY)
         .join("Steam/steam-620-macos");
     eventually(|| fixture.receipt().directory == moved.to_string_lossy()).await;
+}
+
+// MARK: What a run went wrong on
+
+#[tokio::test]
+async fn a_run_s_fix_changes_one_launch_setting_and_forgets_the_finding() {
+    use crate::wine::Graphics;
+    let fixture = Fixture::with_both_builds().await;
+    let locations = crate::Locations::new(
+        fixture.folder.library(),
+        Path::new("/Obelisk.app"),
+        &fixture.root.join("home"),
+    );
+    let installation = "620-windows";
+    let log = fixture
+        .receipt_of(Platform::Windows)
+        .wine_log(&locations.home);
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let finding = explain::Finding {
+        cause: explain::Cause::DeviceRemoved,
+        fix: Some(explain::Fix::Graphics {
+            graphics: Graphics::Dxmt,
+        }),
+    };
+    let directory = fixture.receipt_of(Platform::Windows).directory;
+    let path = crate::diagnostics::finding(&log, Path::new(&directory));
+    let found = || std::fs::write(&path, serde_json::to_vec(&finding).unwrap()).unwrap();
+    // Another version's finding is not this one's to show or to fix.
+    let other = crate::diagnostics::finding(&log, Path::new("/Games/Another version"));
+    std::fs::write(&other, serde_json::to_vec(&finding).unwrap()).unwrap();
+    assert_eq!(
+        fixture
+            .installations
+            .run_finding(installation, &locations.home),
+        None
+    );
+    assert!(
+        !fixture
+            .installations
+            .fix_run(installation, &locations)
+            .unwrap()
+    );
+    found();
+
+    // The player's own change goes before a fix meant for the run's settings.
+    let chosen = launch_settings::Choices {
+        arguments: Some("-windowed".into()),
+        ..Default::default()
+    };
+    fixture
+        .installations
+        .set_launch_settings(installation, &locations.home, chosen)
+        .unwrap();
+    assert_eq!(
+        fixture
+            .installations
+            .run_finding(installation, &locations.home),
+        None
+    );
+    found();
+
+    assert_eq!(
+        fixture
+            .installations
+            .run_finding(installation, &locations.home),
+        Some(finding)
+    );
+    assert_eq!(
+        fixture
+            .installations
+            .run_finding("620-macos", &locations.home),
+        None
+    );
+    assert!(
+        fixture
+            .installations
+            .fix_run(installation, &locations)
+            .unwrap()
+    );
+
+    let choices = fixture
+        .installations
+        .launch_settings(installation)
+        .unwrap()
+        .choices;
+    assert_eq!(choices.graphics, Some(Graphics::Dxmt));
+    assert_eq!(choices.arguments.as_deref(), Some("-windowed"));
+    assert_eq!(
+        fixture
+            .installations
+            .run_finding(installation, &locations.home),
+        None
+    );
+    assert!(
+        !fixture
+            .installations
+            .fix_run(installation, &locations)
+            .unwrap()
+    );
 }
 
 // MARK: The receipts an account keeps

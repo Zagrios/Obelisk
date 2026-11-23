@@ -313,16 +313,24 @@ fn a_transfer_lands_on_its_games_installation_of_its_platform_or_any_while_the_s
 }
 
 /// Uninstalls `windows` and `mac`, two builds of one game, whose folders are
-/// gone: the Windows build's prefix goes with it.
+/// gone: the Windows build's prefix goes with it, and so does what its last
+/// run went wrong on, which a reinstall in the same folder would show again.
 fn removes_its_prefix<S: Storefront>(windows: Receipt<S>, mac: Receipt<S>) {
     let (_directory, root) = crate::wine::tests::installation();
     let locations = crate::wine::tests::locations(&root);
     let folder = Path::new(&windows.directory).file_name().unwrap();
     let prefix = locations.wine_prefixes.join(folder);
     std::fs::create_dir_all(prefix.join("drive_c")).unwrap();
+    let finding = crate::diagnostics::finding(
+        &windows.wine_log(&locations.home),
+        Path::new(&windows.directory),
+    );
+    std::fs::create_dir_all(finding.parent().unwrap()).unwrap();
+    std::fs::write(&finding, "{}").unwrap();
 
     assert_eq!(windows.remove_prefix(&locations), Some(Ok(())));
     assert!(!prefix.exists());
+    assert!(!finding.exists());
     assert_eq!(mac.remove_prefix(&locations), None);
 }
 

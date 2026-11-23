@@ -19,6 +19,8 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
     @State private var launchSettings: LaunchSettingsModel?
     /// The Versions sheet of the build the page shows, while open.
     @State private var versions: GameVersionsModel?
+    /// What the installed Windows build's last run went wrong on.
+    @State private var runFinding: RunFinding?
     @State private var isCompact = false
     @Environment(\.gameTransition) private var transition
     @Environment(\.storefrontBar) private var bar
@@ -100,6 +102,15 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         }
         .sheet(item: $launchSettings) { LaunchSettingsSheet(model: $0, gameName: name) }
         .sheet(item: $versions) { GameVersionsSheet(model: $0, gameName: name) }
+        // Read again as a Game session ends or the launch settings close; a
+        // launch clears the last finding, and so does a change of its settings.
+        .task(id: findingSource) {
+            // Another installation's finding never shows meanwhile.
+            runFinding = nil
+            guard findingSource != nil, let receipt = installations.selectedReceipt else { return }
+            let found = await installations.runFinding(receipt)
+            if !Task.isCancelled { runFinding = found }
+        }
     }
 
     /// Opens the Versions sheet of the build the page shows: what its
@@ -148,6 +159,24 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         }
     }
 
+    /// The installed Windows build whose finding shows, none while a game of
+    /// the storefront runs or its launch settings are open.
+    private var findingSource: String? {
+        guard !installations.sessions.isBusy, launchSettings == nil,
+              let receipt = installations.selectedReceipt, receipt.platform == .windows else { return nil }
+        return receipt.id
+    }
+
+    private var finding: GameRunFinding? {
+        guard let runFinding, let receipt = installations.selectedReceipt else { return nil }
+        return GameRunFinding(finding: runFinding, installation: receipt.id) { [installations] in
+            let fixed = try await installations.fixRun(receipt)
+            // Without a fix left to apply, the finding is gone too.
+            if !fixed { self.runFinding = nil }
+            return fixed
+        }
+    }
+
     private var hero: some View {
         HeroBackdrop {
             context.heroArtwork
@@ -171,7 +200,7 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
                 // other installed versions stand.
                 Color.clear.frame(height: Self.coverOverlap)
                     .overlay(alignment: .bottomLeading) { versionShelf(versions) }
-                GameLaunchRow(metrics: metrics, note: note) {
+                GameLaunchRow(metrics: metrics, note: note, finding: finding) {
                     GamePageAction(installations: installations, gameName: name)
                     if let choice = installations.selectedBuildChoice {
                         GameBuildSwitch(choice: choice, choose: installations.chooseBuild)

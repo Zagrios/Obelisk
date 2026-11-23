@@ -16,7 +16,7 @@ mod reservation;
 mod update_watch;
 
 use crate::{
-    cloud, cloud_status,
+    cloud, cloud_status, explain,
     games_folder::{GamesFolder, Resident},
     launch_settings,
     queue::{self, DownloadQueue, Owner},
@@ -1625,18 +1625,72 @@ impl<S: Storefront> Installations<S> {
 
     /// Keeps `choices` as the player's launch settings of the Windows
     /// installation `receipt` names, without those its game's profile already
-    /// gives, and returns its launch settings from its next launch on.
+    /// gives, and returns its launch settings from its next launch on. The
+    /// last run's finding, in `home`'s diagnostics, goes: its fix was for the
+    /// settings the run had.
     pub fn set_launch_settings(
         &self,
         receipt: &str,
+        home: &Path,
         choices: launch_settings::Choices,
     ) -> std::io::Result<Option<launch_settings::View>> {
         let Some(receipt) = self.windows_receipt(receipt) else {
             return Ok(None);
         };
-        receipt
-            .choose_launch_settings(self.shared.folder.library(), choices)
-            .map(Some)
+        let view = receipt.choose_launch_settings(self.shared.folder.library(), choices)?;
+        explain::forget(&receipt.wine_log(home), Path::new(&receipt.directory));
+        Ok(Some(view))
+    }
+
+    /// What the last run of the Windows installation `receipt` names went
+    /// wrong on, until its game launches again, by its log in `home`'s
+    /// diagnostics; `None` when the log told nothing plain, for a Mac build
+    /// or an installation the account no longer has.
+    pub fn run_finding(&self, receipt: &str, home: &Path) -> Option<explain::Finding> {
+        let receipt = self.windows_receipt(receipt)?;
+        explain::read(&receipt.wine_log(home), Path::new(&receipt.directory))
+    }
+
+    /// Applies the fix that finding names, from the game's next launch, and
+    /// forgets the finding. A launch setting changes alone, the player's
+    /// other choices kept. Returns whether there was a fix to apply. It
+    /// reads the installation's folders for Easy Anti-Cheat, so it blocks on
+    /// a slow disk.
+    pub fn fix_run(&self, receipt: &str, locations: &crate::Locations) -> std::io::Result<bool> {
+        let Some(receipt) = self.windows_receipt(receipt) else {
+            return Ok(false);
+        };
+        let log = receipt.wine_log(&locations.home);
+        let install = Path::new(&receipt.directory);
+        let Some(fix) = explain::read(&log, install).and_then(|finding| finding.fix) else {
+            return Ok(false);
+        };
+        let library = self.shared.folder.library();
+        let choose = |change: &dyn Fn(&mut launch_settings::Choices)| {
+            let mut choices = receipt.launch_settings(library).choices;
+            change(&mut choices);
+            receipt.choose_launch_settings(library, choices).map(drop)
+        };
+        match fix {
+            explain::Fix::Prerequisites => {
+                crate::wine::forget_prerequisites(locations, receipt.install(), |_| true)?
+            }
+            // Compatibility mode would keep rendering through wined3d.
+            explain::Fix::Graphics { graphics } => choose(&|choices| {
+                choices.graphics = Some(graphics);
+                choices.compatibility = false;
+            })?,
+            // The other engine renders with its own default backend.
+            explain::Fix::Engine { engine } => choose(&|choices| {
+                choices.engine = Some(engine);
+                choices.graphics = None;
+            })?,
+            explain::Fix::RenderPercent { percent } => {
+                choose(&|choices| choices.render_percent = Some(percent))?
+            }
+        }
+        explain::forget(&log, install);
+        Ok(true)
     }
 
     /// The Windows installation `receipt` names; `None` for a Mac build or an
