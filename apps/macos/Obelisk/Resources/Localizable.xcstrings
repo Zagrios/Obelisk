@@ -22496,6 +22496,59 @@
         }
       }
     },
+    "ui.game.dlss_on_metalfx_stopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk hat DLSS mit MetalFX ausgeschaltet: Das Spiel ist damit innerhalb von drei Minuten abgestürzt. Sie können es in den Starteinstellungen wieder einschalten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk turned off DLSS on MetalFX: the game crashed within three minutes with it on. You can turn it on again in the launch settings."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk desactivó DLSS con MetalFX: el juego falló en menos de tres minutos con esta opción. Puedes volver a activarla en los ajustes de inicio."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk a désactivé DLSS avec MetalFX : le jeu a planté dans les trois minutes avec cette option. Vous pouvez la réactiver dans les options de lancement."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk ha disattivato DLSS con MetalFX: il gioco è andato in crash entro tre minuti con questa opzione attiva. Puoi riattivarla nelle impostazioni di avvio."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ObeliskはMetalFXでのDLSSをオフにしました。オンの状態でゲームが3分以内にクラッシュしたためです。起動設定でもう一度オンにできます。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Obelisk desativou o DLSS com MetalFX: o jogo falhou em até três minutos com isto ativado. Você pode ativar de novo nas configurações de inicialização."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk 已关闭通过 MetalFX 运行 DLSS：开启后游戏在三分钟内崩溃。你可以在启动设置中重新打开。"
+          }
+        }
+      }
+    },
     "ui.game.finding": {
       "extractionState": "manual",
       "localizations": {
@@ -52252,6 +52305,165 @@
           "stringUnit": {
             "state": "translated",
             "value": "支持 DirectX 12 光线追踪的游戏可以在自己的设置中开启。如果游戏因此崩溃或画面异常，请关闭此项。"
+          }
+        }
+      }
+    },
+    "ui.launch_settings.dlss_on_metalfx": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DLSS mit MetalFX ausführen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run DLSS on MetalFX"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ejecutar DLSS con MetalFX"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exécuter DLSS avec MetalFX"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esegui DLSS con MetalFX"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DLSSをMetalFXで実行"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Executar DLSS com MetalFX"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通过 MetalFX 运行 DLSS"
+          }
+        }
+      }
+    },
+    "ui.launch_settings.dlss_on_metalfx_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das DLSS-Upscaling des Spiels läuft mit Apples MetalFX. Aktivieren Sie DLSS auch in den Einstellungen des Spiels. Stürzt das Spiel innerhalb von drei Minuten ab, schaltet sich dies selbst aus."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The game's DLSS upscaling runs on Apple's MetalFX. Turn DLSS on in the game's own settings too. If the game crashes within three minutes, this turns itself off."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El escalado DLSS del juego se ejecuta con MetalFX de Apple. Activa también DLSS en los ajustes del propio juego. Si el juego falla en menos de tres minutos, esto se desactiva solo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La mise à l'échelle DLSS du jeu passe par MetalFX d'Apple. Activez aussi DLSS dans les réglages du jeu. Si le jeu plante dans les trois minutes, cette option se désactive d'elle-même."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L'upscaling DLSS del gioco usa MetalFX di Apple. Attiva DLSS anche nelle impostazioni del gioco. Se il gioco va in crash entro tre minuti, questa opzione si disattiva da sola."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ゲームのDLSSアップスケーリングをAppleのMetalFXで実行します。ゲーム内の設定でもDLSSをオンにしてください。ゲームが3分以内にクラッシュした場合、この設定は自動的にオフになります。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O upscaling DLSS do jogo roda com o MetalFX da Apple. Ative o DLSS também nas configurações do próprio jogo. Se o jogo falhar em até três minutos, isto se desativa sozinho."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "游戏的 DLSS 超分辨率将通过 Apple 的 MetalFX 运行。请同时在游戏自己的设置中打开 DLSS。如果游戏在三分钟内崩溃，此选项会自动关闭。"
+          }
+        }
+      }
+    },
+    "ui.launch_settings.dlss_on_metalfx_stopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ausgeschaltet, weil das Spiel damit innerhalb von drei Minuten abgestürzt ist. Schalten Sie es wieder ein, um es erneut zu versuchen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turned off because the game crashed within three minutes with it on. Turn it on again to retry."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desactivado porque el juego falló en menos de tres minutos con esta opción. Vuelve a activarla para intentarlo de nuevo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Désactivé, car le jeu a planté dans les trois minutes avec cette option. Réactivez-la pour réessayer."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disattivata perché il gioco è andato in crash entro tre minuti con questa opzione attiva. Riattivala per riprovare."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この設定がオンの状態でゲームが3分以内にクラッシュしたため、オフにしました。もう一度試すにはオンにしてください。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desativado porque o jogo falhou em até três minutos com isto ativado. Ative de novo para tentar outra vez."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "由于开启此选项后游戏在三分钟内崩溃，已将其关闭。重新打开即可再试。"
           }
         }
       }

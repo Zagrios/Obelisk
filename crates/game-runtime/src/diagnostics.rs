@@ -182,6 +182,13 @@ fn previous_log(log: &Path) -> PathBuf {
     log.with_extension("previous.log")
 }
 
+/// Left by the Game session of the installation in `install`, of the game
+/// logging to `log`, that failed early with DLSS on MetalFX, until its next
+/// launch.
+pub(crate) fn dlss_on_metalfx_stopped(log: &Path, install: &Path) -> PathBuf {
+    of_installation(log, install, "dlss-on-metalfx-stopped")
+}
+
 /// The log of the input service that serves the game logging to `log`.
 pub(crate) fn input_log(log: &Path) -> PathBuf {
     log.with_extension("input.log")

@@ -2943,7 +2943,7 @@ async fn a_run_s_fix_changes_one_launch_setting_and_forgets_the_finding() {
 
     let choices = fixture
         .installations
-        .launch_settings(installation)
+        .launch_settings(installation, &locations.home)
         .unwrap()
         .choices;
     assert_eq!(choices.graphics, Some(Graphics::Dxmt));

@@ -77,6 +77,18 @@ pub(crate) struct End {
 }
 
 impl End {
+    /// Whether the game failed by itself within `seconds`: it did not start,
+    /// or it ended on a signal or with an error. A player's quit is no
+    /// failure, however soon. `failed` counts a short clean run too, as a
+    /// finding still needs a cause to name; here nothing would back it.
+    pub(crate) fn failed_within(&self, seconds: u64) -> bool {
+        !self.ended_by_obelisk
+            && self.seconds < seconds
+            && (!self.started
+                || self.exit_signal.is_some()
+                || self.exit_code.is_some_and(|code| code != 0))
+    }
+
     /// Whether the game stopped by itself, early or not cleanly.
     fn failed(&self) -> bool {
         !self.started

@@ -8728,6 +8728,7 @@ public struct LaunchChoices: Equatable, Hashable {
     public var graphics: LaunchGraphics?
     public var rayTracing: Bool?
     public var compatibility: Bool
+    public var dlssOnMetalfx: Bool?
     public var renderPercent: UInt32?
     public var metalfxSpatial: Bool
     public var lowLatency: Bool
@@ -8745,7 +8746,7 @@ public struct LaunchChoices: Equatable, Hashable {
     public init(
         /**
          * What the player adds to the game's command line, as typed.
-         */arguments: String? = nil, engine: LaunchEngine? = nil, graphics: LaunchGraphics? = nil, rayTracing: Bool? = nil, compatibility: Bool = false, renderPercent: UInt32? = nil, metalfxSpatial: Bool = false, lowLatency: Bool = false, emulateModes: Bool = false, scrollPercent: UInt16? = nil, performanceHud: Bool = false, gameMode: Bool? = nil, 
+         */arguments: String? = nil, engine: LaunchEngine? = nil, graphics: LaunchGraphics? = nil, rayTracing: Bool? = nil, compatibility: Bool = false, dlssOnMetalfx: Bool? = nil, renderPercent: UInt32? = nil, metalfxSpatial: Bool = false, lowLatency: Bool = false, emulateModes: Bool = false, scrollPercent: UInt16? = nil, performanceHud: Bool = false, gameMode: Bool? = nil, 
         /**
          * The most frames a second, 0 for the screen's refresh rate.
          */frameCap: UInt32? = nil) {
@@ -8754,6 +8755,7 @@ public struct LaunchChoices: Equatable, Hashable {
         self.graphics = graphics
         self.rayTracing = rayTracing
         self.compatibility = compatibility
+        self.dlssOnMetalfx = dlssOnMetalfx
         self.renderPercent = renderPercent
         self.metalfxSpatial = metalfxSpatial
         self.lowLatency = lowLatency
@@ -8785,6 +8787,7 @@ public struct FfiConverterTypeLaunchChoices: FfiConverterRustBuffer {
                 graphics: FfiConverterOptionTypeLaunchGraphics.read(from: &buf), 
                 rayTracing: FfiConverterOptionBool.read(from: &buf), 
                 compatibility: FfiConverterBool.read(from: &buf), 
+                dlssOnMetalfx: FfiConverterOptionBool.read(from: &buf), 
                 renderPercent: FfiConverterOptionUInt32.read(from: &buf), 
                 metalfxSpatial: FfiConverterBool.read(from: &buf), 
                 lowLatency: FfiConverterBool.read(from: &buf), 
@@ -8802,6 +8805,7 @@ public struct FfiConverterTypeLaunchChoices: FfiConverterRustBuffer {
         FfiConverterOptionTypeLaunchGraphics.write(value.graphics, into: &buf)
         FfiConverterOptionBool.write(value.rayTracing, into: &buf)
         FfiConverterBool.write(value.compatibility, into: &buf)
+        FfiConverterOptionBool.write(value.dlssOnMetalfx, into: &buf)
         FfiConverterOptionUInt32.write(value.renderPercent, into: &buf)
         FfiConverterBool.write(value.metalfxSpatial, into: &buf)
         FfiConverterBool.write(value.lowLatency, into: &buf)
@@ -9016,6 +9020,15 @@ public struct LaunchSettings: Equatable, Hashable {
      */
     public var compatibility: Bool
     /**
+     * The game's DLSS runs on MetalFX, on D3DMetal for a game that ships
+     * DLSS in a runtime that has D3DMetal's NGX: the backend then offers it.
+     */
+    public var dlssOnMetalfx: Bool
+    /**
+     * DLSS on MetalFX went off by itself: the game failed early with it on.
+     */
+    public var dlssOnMetalfxStopped: Bool
+    /**
      * The share of the screen's pixels the game renders at, in whole percent.
      */
     public var renderPercent: UInt32
@@ -9073,6 +9086,13 @@ public struct LaunchSettings: Equatable, Hashable {
          * `graphics`.
          */compatibility: Bool = false, 
         /**
+         * The game's DLSS runs on MetalFX, on D3DMetal for a game that ships
+         * DLSS in a runtime that has D3DMetal's NGX: the backend then offers it.
+         */dlssOnMetalfx: Bool = false, 
+        /**
+         * DLSS on MetalFX went off by itself: the game failed early with it on.
+         */dlssOnMetalfxStopped: Bool = false, 
+        /**
          * The share of the screen's pixels the game renders at, in whole percent.
          */renderPercent: UInt32, 
         /**
@@ -9111,6 +9131,8 @@ public struct LaunchSettings: Equatable, Hashable {
         self.graphics = graphics
         self.rayTracing = rayTracing
         self.compatibility = compatibility
+        self.dlssOnMetalfx = dlssOnMetalfx
+        self.dlssOnMetalfxStopped = dlssOnMetalfxStopped
         self.renderPercent = renderPercent
         self.metalfxSpatial = metalfxSpatial
         self.lowLatency = lowLatency
@@ -9144,6 +9166,8 @@ public struct FfiConverterTypeLaunchSettings: FfiConverterRustBuffer {
                 graphics: FfiConverterTypeLaunchGraphics.read(from: &buf), 
                 rayTracing: FfiConverterBool.read(from: &buf), 
                 compatibility: FfiConverterBool.read(from: &buf), 
+                dlssOnMetalfx: FfiConverterBool.read(from: &buf), 
+                dlssOnMetalfxStopped: FfiConverterBool.read(from: &buf), 
                 renderPercent: FfiConverterUInt32.read(from: &buf), 
                 metalfxSpatial: FfiConverterBool.read(from: &buf), 
                 lowLatency: FfiConverterBool.read(from: &buf), 
@@ -9163,6 +9187,8 @@ public struct FfiConverterTypeLaunchSettings: FfiConverterRustBuffer {
         FfiConverterTypeLaunchGraphics.write(value.graphics, into: &buf)
         FfiConverterBool.write(value.rayTracing, into: &buf)
         FfiConverterBool.write(value.compatibility, into: &buf)
+        FfiConverterBool.write(value.dlssOnMetalfx, into: &buf)
+        FfiConverterBool.write(value.dlssOnMetalfxStopped, into: &buf)
         FfiConverterUInt32.write(value.renderPercent, into: &buf)
         FfiConverterBool.write(value.metalfxSpatial, into: &buf)
         FfiConverterBool.write(value.lowLatency, into: &buf)
@@ -14347,6 +14373,7 @@ public func FfiConverterTypeLaunchGraphics_lower(_ value: LaunchGraphics) -> Rus
 public enum LaunchGraphicsOption: Equatable, Hashable {
     
     case rayTracing
+    case dlssOnMetalFx
     case metalFxSpatial
     case lowLatency
     case frameCap
@@ -14373,11 +14400,13 @@ public struct FfiConverterTypeLaunchGraphicsOption: FfiConverterRustBuffer {
         
         case 1: return .rayTracing
         
-        case 2: return .metalFxSpatial
+        case 2: return .dlssOnMetalFx
         
-        case 3: return .lowLatency
+        case 3: return .metalFxSpatial
         
-        case 4: return .frameCap
+        case 4: return .lowLatency
+        
+        case 5: return .frameCap
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -14391,16 +14420,20 @@ public struct FfiConverterTypeLaunchGraphicsOption: FfiConverterRustBuffer {
             writeInt(&buf, Int32(1))
         
         
-        case .metalFxSpatial:
+        case .dlssOnMetalFx:
             writeInt(&buf, Int32(2))
         
         
-        case .lowLatency:
+        case .metalFxSpatial:
             writeInt(&buf, Int32(3))
         
         
-        case .frameCap:
+        case .lowLatency:
             writeInt(&buf, Int32(4))
+        
+        
+        case .frameCap:
+            writeInt(&buf, Int32(5))
         
         }
     }

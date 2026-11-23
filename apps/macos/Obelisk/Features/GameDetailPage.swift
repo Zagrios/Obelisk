@@ -21,6 +21,9 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
     @State private var versions: GameVersionsModel?
     /// What the installed Windows build's last run went wrong on.
     @State private var runFinding: RunFinding?
+    /// DLSS on MetalFX went off by itself after the installed Windows build's
+    /// last run.
+    @State private var dlssOnMetalfxStopped = false
     @State private var isCompact = false
     @Environment(\.gameTransition) private var transition
     @Environment(\.storefrontBar) private var bar
@@ -105,11 +108,15 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         // Read again as a Game session ends or the launch settings close; a
         // launch clears the last finding, and so does a change of its settings.
         .task(id: findingSource) {
-            // Another installation's finding never shows meanwhile.
+            // Another installation's finding and note never show meanwhile.
             runFinding = nil
+            dlssOnMetalfxStopped = false
             guard findingSource != nil, let receipt = installations.selectedReceipt else { return }
             let found = await installations.runFinding(receipt)
-            if !Task.isCancelled { runFinding = found }
+            let settings = try? await installations.launchSettings(receipt)
+            guard !Task.isCancelled else { return }
+            runFinding = found
+            dlssOnMetalfxStopped = settings.map { $0.dlssOnMetalfxStopped && !$0.dlssOnMetalfx } ?? false
         }
     }
 
@@ -159,8 +166,9 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         }
     }
 
-    /// The installed Windows build whose finding shows, none while a game of
-    /// the storefront runs or its launch settings are open.
+    /// The installed Windows build whose finding and launch settings the page
+    /// notes, none while a game of the storefront runs or its launch settings
+    /// are open.
     private var findingSource: String? {
         guard !installations.sessions.isBusy, launchSettings == nil,
               let receipt = installations.selectedReceipt, receipt.platform == .windows else { return nil }
@@ -309,7 +317,11 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
 
     /// Obelisk's note on the game, in Obelisk's language.
     private var note: String? {
-        gameNote(storefront: Model.Store.storefront, id: Model.Store.name(game.id), language: L10n.languageCode)
+        let notes = [
+            gameNote(storefront: Model.Store.storefront, id: Model.Store.name(game.id), language: L10n.languageCode),
+            dlssOnMetalfxStopped ? L10n.string("ui.game.dlss_on_metalfx_stopped") : nil,
+        ].compactMap { $0 }
+        return notes.isEmpty ? nil : notes.joined(separator: "\n\n")
     }
 
     private var metrics: GameMetrics {

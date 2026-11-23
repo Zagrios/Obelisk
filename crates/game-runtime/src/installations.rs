@@ -1616,11 +1616,12 @@ impl<S: Storefront> Installations<S> {
         }
     }
 
-    /// The launch settings of the Windows installation `receipt` names;
-    /// `None` for a Mac build or an installation the account no longer has.
-    pub fn launch_settings(&self, receipt: &str) -> Option<launch_settings::View> {
+    /// The launch settings of the Windows installation `receipt` names, with
+    /// the game's diagnostics in `home`; `None` for a Mac build or an
+    /// installation the account no longer has.
+    pub fn launch_settings(&self, receipt: &str, home: &Path) -> Option<launch_settings::View> {
         let receipt = self.windows_receipt(receipt)?;
-        Some(receipt.launch_settings(self.shared.folder.library()))
+        Some(receipt.launch_settings(self.shared.folder.library(), home))
     }
 
     /// Keeps `choices` as the player's launch settings of the Windows
@@ -1667,7 +1668,7 @@ impl<S: Storefront> Installations<S> {
         };
         let library = self.shared.folder.library();
         let choose = |change: &dyn Fn(&mut launch_settings::Choices)| {
-            let mut choices = receipt.launch_settings(library).choices;
+            let mut choices = receipt.launch_settings(library, &locations.home).choices;
             change(&mut choices);
             receipt.choose_launch_settings(library, choices).map(drop)
         };

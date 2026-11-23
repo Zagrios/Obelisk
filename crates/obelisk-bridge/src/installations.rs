@@ -567,9 +567,10 @@ const NOT_SAVED: &str = "backend.launchSettings.notSaved";
 async fn launch_settings<S: Named>(
     installations: Installations<S>,
     installation: String,
+    home: std::path::PathBuf,
 ) -> Result<Option<LaunchSettings>, GameSessionError> {
     let view = blocking(FAILED, move || {
-        Ok(installations.launch_settings(&installation))
+        Ok(installations.launch_settings(&installation, &home))
     })
     .await?;
     Ok(view.map(Into::into))
@@ -935,7 +936,10 @@ impl AccountInstallations {
         &self,
         installation: String,
     ) -> Result<Option<LaunchSettings>, GameSessionError> {
-        each!(self, installations => launch_settings(installations.clone(), installation).await)
+        let home = self.locations.home.clone();
+        each!(self, installations => {
+            launch_settings(installations.clone(), installation, home).await
+        })
     }
 
     /// Keeps `choices` as the player's launch settings of the Windows

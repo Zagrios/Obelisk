@@ -339,3 +339,39 @@ fn only_the_end_of_a_long_log_is_read_from_a_whole_line() {
     assert!(tail.starts_with(&filler));
     assert!(tail.ends_with("last\n"));
 }
+
+#[test]
+fn a_quick_quit_is_no_failure_but_a_crash_a_signal_or_no_start_is() {
+    let quit = End {
+        seconds: 40,
+        ..QUIT
+    };
+    // A quick quit, with or without Obelisk, is no failure.
+    assert!(!quit.failed_within(180));
+    assert!(!STOPPED.failed_within(180));
+    for failed in [
+        End {
+            exit_code: Some(1),
+            ..quit
+        },
+        End {
+            exit_code: None,
+            exit_signal: Some(11),
+            ..quit
+        },
+        End {
+            started: false,
+            ..quit
+        },
+    ] {
+        assert!(failed.failed_within(180));
+        assert!(!failed.failed_within(40));
+        assert!(
+            !End {
+                ended_by_obelisk: true,
+                ..failed
+            }
+            .failed_within(180)
+        );
+    }
+}
