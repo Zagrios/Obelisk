@@ -134,6 +134,13 @@ struct DeveloperModal: Identifiable {
                     Variant("Compatibility mode") {
                         $0.launchSettings { DeveloperModals.launchSettings(LaunchChoices(compatibility: true)) }
                     },
+                    Variant("Variables and DLL overrides") {
+                        $0.launchSettings {
+                            DeveloperModals.launchSettings(LaunchChoices(
+                                variables: ["DXMT_LOG_LEVEL": "info", "DXMT_CONFIG": "d3d11.preferredMaxFrameRate=60"],
+                                dllOverrides: ["d3dcompiler_47": "n,b"]))
+                        }
+                    },
                     Variant("Loading") {
                         $0.launchSettings {
                             try await Task.sleep(for: .seconds(3600))
@@ -502,6 +509,7 @@ final class DeveloperModals {
                               gameMode: !offer.gameMode || choices.gameMode ?? true,
                               frameCap: options.contains(.frameCap)
                                   ? choices.frameCap.map { $0 == FrameCap.display ? 120 : $0 } : nil,
+                              variables: choices.variables, dllOverrides: choices.dllOverrides,
                               choices: choices, defaultEngine: .rosetta, engines: engines)
     }
 

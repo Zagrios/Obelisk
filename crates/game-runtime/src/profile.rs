@@ -200,7 +200,7 @@ fn reserved() -> impl Iterator<Item = &'static crate::wine::Reserved> {
         .map(|offer| offer.engine.reserved())
 }
 
-fn variable_allowed(name: &str) -> bool {
+pub(crate) fn variable_allowed(name: &str) -> bool {
     let mut characters = name.chars();
     characters
         .next()
@@ -210,7 +210,7 @@ fn variable_allowed(name: &str) -> bool {
         && reserved().all(|own| !own.variables.contains(&name))
 }
 
-fn dll_allowed(dll: &str, mode: &str) -> bool {
+pub(crate) fn dll_allowed(dll: &str, mode: &str) -> bool {
     let name = dll.to_ascii_lowercase();
     !dll.is_empty()
         && !dll.contains([',', '=', ';'])

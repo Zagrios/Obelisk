@@ -126,6 +126,8 @@ fn every_kind_of_choices() -> [Choices; 5] {
             low_latency: false,
             emulate_modes: false,
             scroll_percent: Some(100),
+            variables: BTreeMap::new(),
+            dll_overrides: BTreeMap::new(),
         },
         Choices {
             arguments: Some("-dx11 \"+exec autoexec.cfg\"".into()),
@@ -635,6 +637,194 @@ fn the_profile_s_variables_and_dll_overrides_and_the_player_s_hud_are_carried() 
         ..Choices::default()
     };
     assert!(chosen(OTHER, hud).settings.performance_hud);
+}
+
+/// `entries` as a map of names to values.
+fn map(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
+    entries
+        .iter()
+        .map(|&(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
+}
+
+#[test]
+fn a_player_s_dll_override_replaces_the_profile_s_however_its_dll_is_spelled() {
+    let view = chosen(
+        MINDSEYE,
+        Choices {
+            dll_overrides: map(&[("VCRuntime140_1.DLL", "b"), ("Dinput8.dll", "n")]),
+            ..Choices::default()
+        },
+    );
+
+    assert_eq!(
+        view.choices.dll_overrides,
+        map(&[("dinput8", "n"), ("vcruntime140_1", "b")])
+    );
+    assert_eq!(
+        view.settings.dll_overrides,
+        map(&[
+            ("dinput8", "n"),
+            ("msvcp140_2", "n,b"),
+            ("vcruntime140_1", "b")
+        ])
+    );
+}
+
+#[test]
+fn the_player_s_variables_and_dll_overrides_apply_over_the_profile_s_and_only_new_ones_are_kept() {
+    let choices = Choices {
+        variables: map(&[("SteamDeck", "0"), ("DXMT_LOG_LEVEL", "info")]),
+        dll_overrides: map(&[("xinput1_3", "n,b")]),
+        ..Choices::default()
+    };
+
+    let view = chosen(GOW_RAGNAROK, choices.clone());
+
+    assert_eq!(view.choices, choices);
+    assert_eq!(
+        view.settings.variables,
+        map(&[("SteamDeck", "0"), ("DXMT_LOG_LEVEL", "info")])
+    );
+    assert_eq!(view.settings.dll_overrides, map(&[("xinput1_3", "n,b")]));
+
+    // What the profile already gives is not kept, and adds nothing.
+    let view = chosen(
+        MINDSEYE,
+        Choices {
+            variables: map(&[("SteamDeck", "1")]),
+            dll_overrides: map(&[("vcruntime140_1", "n,b"), ("dinput8", "n")]),
+            ..Choices::default()
+        },
+    );
+    assert_eq!(
+        view.choices,
+        Choices {
+            variables: map(&[("SteamDeck", "1")]),
+            dll_overrides: map(&[("dinput8", "n")]),
+            ..Choices::default()
+        }
+    );
+    assert_eq!(
+        view.settings.dll_overrides,
+        map(&[
+            ("dinput8", "n"),
+            ("msvcp140_2", "n,b"),
+            ("vcruntime140_1", "n,b")
+        ])
+    );
+    let view = chosen(
+        GOW_RAGNAROK,
+        Choices {
+            variables: map(&[("SteamDeck", "1")]),
+            ..Choices::default()
+        },
+    );
+    assert_eq!(view.choices, Choices::default());
+}
+
+/// Variables and DLL overrides a profile may not set either: Obelisk's own
+/// on either engine, those that load code, malformed ones.
+fn refused() -> Choices {
+    Choices {
+        variables: map(&[
+            ("WINEPREFIX", "/tmp/elsewhere"),
+            ("WINEDLLOVERRIDES", "d3d11=b"),
+            ("HOME", "/tmp"),
+            ("DYLD_INSERT_LIBRARIES", "/tmp/a.dylib"),
+            ("LD_PRELOAD", "/tmp/a.so"),
+            ("1ST", "x"),
+            ("WITH SPACE", "x"),
+            ("", "x"),
+            ("MULTILINE", "a\nb"),
+            ("NUL", "a\0b"),
+        ]),
+        dll_overrides: map(&[
+            ("mscoree", "n"),
+            ("MSHTML", "n"),
+            ("d3d11.dll", "b"),
+            ("DXGI.DLL", "b"),
+            ("winemenubuilder.exe", "n"),
+            ("a,b", "n"),
+            ("xinput1_3", "native"),
+            ("", "n"),
+        ]),
+        ..Choices::default()
+    }
+}
+
+#[test]
+fn variables_and_dll_overrides_a_profile_may_not_set_are_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let library = directory.path();
+    let install = Path::new("/library/Games/game");
+    for game in [OTHER, ELDEN_RING] {
+        let view = choose(library, game, Install::new(install), None, None, refused()).unwrap();
+
+        assert_eq!(view.choices, Choices::default(), "{game:?}");
+        assert_eq!(view.settings.variables, BTreeMap::new());
+        assert_eq!(view.settings.dll_overrides, BTreeMap::new());
+        assert!(!library.join("LaunchSettings/game.json").exists());
+    }
+}
+
+#[test]
+fn refused_variables_and_dll_overrides_written_in_the_file_still_do_not_apply() {
+    let directory = tempfile::tempdir().unwrap();
+    let library = directory.path();
+    let mut choices = refused();
+    choices
+        .variables
+        .insert("DXMT_LOG_LEVEL".into(), "info".into());
+    choices.dll_overrides.insert("dinput8".into(), "n".into());
+    write_choices_file(library, &serde_json::to_string(&choices).unwrap());
+
+    let view = of(
+        library,
+        OTHER,
+        Install::new(Path::new("/games/game")),
+        None,
+        None,
+    );
+
+    assert_eq!(view.choices, choices);
+    assert_eq!(view.settings.variables, map(&[("DXMT_LOG_LEVEL", "info")]));
+    assert_eq!(view.settings.dll_overrides, map(&[("dinput8", "n")]));
+}
+
+#[test]
+fn a_file_from_before_variables_and_dll_overrides_keeps_its_choices_and_saves_none() {
+    let directory = tempfile::tempdir().unwrap();
+    let library = directory.path();
+    let install = Path::new("/games/game");
+    write_choices_file(library, r#"{"arguments": "-windowed", "engine": "Linux"}"#);
+
+    let view = of(library, OTHER, Install::new(install), None, None);
+
+    assert_eq!(
+        view.choices,
+        Choices {
+            arguments: Some("-windowed".into()),
+            engine: Some(Engine::Linux),
+            ..Choices::default()
+        }
+    );
+    choose(
+        library,
+        OTHER,
+        Install::new(install),
+        None,
+        None,
+        view.choices,
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(
+            &fs::read(library.join("LaunchSettings/game.json")).unwrap()
+        )
+        .unwrap(),
+        serde_json::json!({"arguments": "-windowed", "engine": "Linux"})
+    );
 }
 
 #[test]
@@ -1158,6 +1348,8 @@ fn every_choice() -> Choices {
         low_latency: true,
         emulate_modes: true,
         scroll_percent: Some(150),
+        variables: map(&[("DXMT_LOG_LEVEL", "info")]),
+        dll_overrides: map(&[("dinput8", "n")]),
     }
 }
 

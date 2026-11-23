@@ -530,7 +530,8 @@ fn mono(config: &Config) -> Option<String> {
 
 /// No Gecko installer prompt and no menu entries. .NET games run on the Wine
 /// Mono a runtime carries; without it, mscoree stays off so that no Mono
-/// installer prompt appears either. The profile's overrides follow.
+/// installer prompt appears either. The profile's and the player's overrides
+/// follow.
 fn overrides(config: &Config) -> String {
     let own = if mono(config).is_some() {
         "mshtml=;winemenubuilder.exe=d"
@@ -635,11 +636,11 @@ fn environment(config: &Config) -> HashMap<String, String> {
     if let Some(cap) = config.settings.frame_cap {
         environment.insert("D3DM_MAX_FPS".into(), cap.to_string());
     }
-    // The profile's variables come last, so that they may replace Obelisk's
-    // own for their game.
+    // The profile's variables, then the player's, come last. Neither may set
+    // one of Obelisk's own, save DXMT_CONFIG, whose options follow Obelisk's.
     environment.extend(config.settings.variables.clone());
-    let profile = config.settings.variables.get(DXMT_CONFIG);
-    if let Some(options) = dxmt_config(&dxmt_options(config), profile.map(String::as_str)) {
+    let given = config.settings.variables.get(DXMT_CONFIG);
+    if let Some(options) = dxmt_config(&dxmt_options(config), given.map(String::as_str)) {
         environment.insert(DXMT_CONFIG.into(), options);
     }
     environment
@@ -659,14 +660,15 @@ fn dxmt_options(config: &Config) -> Vec<String> {
     options
 }
 
-/// One `DXMT_CONFIG` of Obelisk's `own` options and the `profile`'s: DXMT
-/// reads them in order and keeps the last value of a key, so the profile's
-/// replaces Obelisk's own key by key rather than all of them.
-fn dxmt_config(own: &[String], profile: Option<&str>) -> Option<String> {
+/// One `DXMT_CONFIG` of Obelisk's `own` options and the `given` ones: the
+/// profile's, or the player's, which replace the profile's whole. DXMT reads
+/// them in order and keeps the last value of a key, so the given ones replace
+/// Obelisk's own key by key rather than all of them.
+fn dxmt_config(own: &[String], given: Option<&str>) -> Option<String> {
     let options: Vec<&str> = own
         .iter()
         .map(String::as_str)
-        .chain(profile)
+        .chain(given)
         .filter(|options| !options.is_empty())
         .collect();
     (!options.is_empty()).then(|| options.join(";"))

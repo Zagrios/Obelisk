@@ -53634,6 +53634,324 @@
         }
       }
     },
+    "ui.launch_settings.advanced": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erweitert"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Advanced"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avanzado"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avancé"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avanzate"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "詳細設定"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avançado"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "高级"
+          }
+        }
+      }
+    },
+    "ui.launch_settings.variables": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Umgebungsvariablen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Environment variables"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Variables de entorno"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Variables d'environnement"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Variabili d'ambiente"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "環境変数"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Variáveis de ambiente"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "环境变量"
+          }
+        }
+      }
+    },
+    "ui.launch_settings.variables_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eine pro Zeile, als NAME=Wert. Wine erhält sie bei jedem Start des Spiels, mit Vorrang vor dem, was Obelisk über das Spiel weiß."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One per line, as NAME=value. Wine gets them each time the game starts, over what Obelisk knows of the game."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una por línea, con el formato NOMBRE=valor. Wine las recibe cada vez que se inicia el juego, por encima de lo que Obelisk sabe del juego."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Une par ligne, sous la forme NOM=valeur. Wine les reçoit à chaque lancement du jeu, par-dessus ce qu'Obelisk sait du jeu."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una per riga, nella forma NOME=valore. Wine le riceve a ogni avvio del gioco, sopra ciò che Obelisk sa del gioco."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1行に1つ、NAME=valueの形式で入力します。ゲームを起動するたびに、Obeliskがゲームについて把握している設定より優先してWineに渡されます。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uma por linha, no formato NOME=valor. O Wine as recebe sempre que o jogo inicia, por cima do que o Obelisk sabe do jogo."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每行一个，格式为 NAME=value。每次启动游戏时，Wine 都会获得这些变量，并覆盖 Obelisk 对该游戏的已知设置。"
+          }
+        }
+      }
+    },
+    "ui.launch_settings.dll_overrides": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DLL-Overrides"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DLL overrides"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sustituciones de DLL"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remplacements de DLL"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Override delle DLL"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DLLオーバーライド"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Substituições de DLL"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DLL 覆盖"
+          }
+        }
+      }
+    },
+    "ui.launch_settings.dll_overrides_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eines pro Zeile, als Name=Modus: n lädt die Kopie des Spiels, b die von Wine, n,b zuerst die des Spiels, und ohne Modus wird sie nie geladen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One per line, as name=mode: n loads the game's own copy, b Wine's, n,b the game's first, and an empty mode never loads it."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una por línea, con el formato nombre=modo: n carga la copia del juego, b la de Wine, n,b primero la del juego, y sin modo no se carga nunca."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un par ligne, sous la forme nom=mode : n charge la copie du jeu, b celle de Wine, n,b celle du jeu d'abord, et sans mode elle n'est jamais chargée."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uno per riga, nella forma nome=modalità: n carica la copia del gioco, b quella di Wine, n,b prima quella del gioco, e senza modalità non viene mai caricata."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1行に1つ、name=modeの形式で入力します。nはゲーム自身のコピー、bはWineのものを読み込み、n,bはゲームのものを優先します。何も指定しないと読み込みません。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uma por linha, no formato nome=modo: n carrega a cópia do jogo, b a do Wine, n,b a do jogo primeiro, e sem modo ela nunca é carregada."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每行一个，格式为 name=mode：n 加载游戏自带的副本，b 加载 Wine 的，n,b 优先加载游戏的，留空则从不加载。"
+          }
+        }
+      }
+    },
+    "ui.launch_settings.refused": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ausgelassen: %@. Obelisk setzt diese selbst, oder sie sind ungültig."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Left out: %@. Obelisk sets these itself, or they are not valid."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Omitidos: %@. Obelisk los define por su cuenta, o no son válidos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignorés : %@. Obelisk les définit lui-même, ou ils ne sont pas valides."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esclusi: %@. Obelisk li imposta da sé, oppure non sono validi."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "除外: %@。これらはObelisk自身が設定するか、有効ではありません。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deixados de fora: %@. O Obelisk os define por conta própria, ou eles não são válidos."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已忽略：%@。这些由 Obelisk 自行设置，或者无效。"
+          }
+        }
+      }
+    },
     "ui.launch_settings.next_launch": {
       "extractionState": "manual",
       "localizations": {

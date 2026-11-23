@@ -217,7 +217,7 @@ impl Config {
             .map(|path| self.runtime.join(path))
     }
 
-    /// Wine's `own` DLL overrides, then the profile's.
+    /// Wine's `own` DLL overrides, then the profile's and the player's.
     fn with_profile_overrides(&self, own: &str) -> String {
         std::iter::once(own.to_owned())
             .chain(self.profile_overrides())
@@ -225,7 +225,8 @@ impl Config {
             .join(";")
     }
 
-    /// The profile's DLL overrides, each as `WINEDLLOVERRIDES` spells it.
+    /// The profile's and the player's DLL overrides, each as
+    /// `WINEDLLOVERRIDES` spells it.
     fn profile_overrides(&self) -> impl Iterator<Item = String> + '_ {
         self.settings
             .dll_overrides

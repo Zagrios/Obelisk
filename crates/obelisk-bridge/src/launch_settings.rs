@@ -7,6 +7,7 @@ use game_runtime::{
     },
     wine::{Engine, Graphics},
 };
+use std::collections::HashMap;
 
 /// How a Windows game runs from its next launch, and what its player can
 /// change.
@@ -49,6 +50,14 @@ pub struct LaunchSettings {
     /// None when uncapped.
     #[uniffi(default = None)]
     pub frame_cap: Option<u32>,
+    /// The environment variables the game's Wine gets: its profile's, then
+    /// the player's.
+    #[uniffi(default)]
+    pub variables: HashMap<String, String>,
+    /// How its Wine loads some DLLs, by DLL: its profile's, then the
+    /// player's.
+    #[uniffi(default)]
+    pub dll_overrides: HashMap<String, String>,
     /// What the player changed from what Obelisk knows of the game.
     pub choices: LaunchChoices,
     /// The engine the game runs on without choices.
@@ -91,6 +100,14 @@ pub struct LaunchChoices {
     /// The most frames a second, 0 for the screen's refresh rate.
     #[uniffi(default = None)]
     pub frame_cap: Option<u32>,
+    /// Environment variables the game's Wine gets over its profile's. One
+    /// Obelisk sets itself is refused.
+    #[uniffi(default)]
+    pub variables: HashMap<String, String>,
+    /// How Wine loads the DLLs named, as `WINEDLLOVERRIDES` spells it, such
+    /// as `n,b`. One Obelisk sets itself is refused.
+    #[uniffi(default)]
+    pub dll_overrides: HashMap<String, String>,
 }
 
 /// What runs a Windows game's Wine.
@@ -170,6 +187,8 @@ impl From<View> for LaunchSettings {
             performance_hud: view.settings.performance_hud,
             game_mode: view.settings.game_mode,
             frame_cap: view.settings.frame_cap,
+            variables: view.settings.variables.into_iter().collect(),
+            dll_overrides: view.settings.dll_overrides.into_iter().collect(),
             choices: view.choices.into(),
             default_engine: view.default_engine.into(),
             engines: ENGINES
@@ -239,6 +258,8 @@ impl From<Choices> for LaunchChoices {
             performance_hud: choices.performance_hud,
             game_mode: choices.game_mode,
             frame_cap: choices.frame_cap,
+            variables: choices.variables.into_iter().collect(),
+            dll_overrides: choices.dll_overrides.into_iter().collect(),
         }
     }
 }
@@ -260,6 +281,8 @@ impl From<LaunchChoices> for launch_settings::Choices {
             performance_hud: choices.performance_hud,
             game_mode: choices.game_mode,
             frame_cap: choices.frame_cap,
+            variables: choices.variables.into_iter().collect(),
+            dll_overrides: choices.dll_overrides.into_iter().collect(),
         }
     }
 }
@@ -587,5 +610,40 @@ mod tests {
                 .iter()
                 .all(|offer| !offer.options.contains(&LaunchGraphicsOption::DlssOnMetalFx))
         );
+    }
+
+    #[test]
+    fn the_player_s_variables_and_dll_overrides_cross_both_ways_and_reserved_ones_stay_out() {
+        let library = tempfile::tempdir().unwrap();
+        let entries = |entries: &[(&str, &str)]| -> HashMap<String, String> {
+            entries
+                .iter()
+                .map(|&(name, value)| (name.to_owned(), value.to_owned()))
+                .collect()
+        };
+
+        let view = launch_settings::choose(
+            library.path(),
+            profile::Game::Steam { app_id: 42 },
+            game_runtime::wine::Install::new(std::path::Path::new("/nowhere")),
+            None,
+            None,
+            LaunchChoices {
+                variables: entries(&[("DXMT_LOG_LEVEL", "info"), ("WINEPREFIX", "/tmp")]),
+                dll_overrides: entries(&[("dinput8", "n"), ("mscoree", "n")]),
+                ..LaunchChoices::default()
+            }
+            .into(),
+        )
+        .unwrap();
+        let settings = LaunchSettings::from(view);
+
+        assert_eq!(
+            settings.choices.variables,
+            entries(&[("DXMT_LOG_LEVEL", "info")])
+        );
+        assert_eq!(settings.choices.dll_overrides, entries(&[("dinput8", "n")]));
+        assert_eq!(settings.variables, settings.choices.variables);
+        assert_eq!(settings.dll_overrides, settings.choices.dll_overrides);
     }
 }
