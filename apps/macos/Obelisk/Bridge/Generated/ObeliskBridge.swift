@@ -8734,6 +8734,16 @@ public struct LaunchChoices: Equatable, Hashable {
      * The most frames a second, 0 for the screen's refresh rate.
      */
     public var frameCap: UInt32?
+    /**
+     * Environment variables the game's Wine gets over its profile's. One
+     * Obelisk sets itself is refused.
+     */
+    public var variables: [String: String]
+    /**
+     * How Wine loads the DLLs named, as `WINEDLLOVERRIDES` spells it, such
+     * as `n,b`. One Obelisk sets itself is refused.
+     */
+    public var dllOverrides: [String: String]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8743,7 +8753,15 @@ public struct LaunchChoices: Equatable, Hashable {
          */arguments: String? = nil, engine: LaunchEngine? = nil, graphics: LaunchGraphics? = nil, rayTracing: Bool? = nil, compatibility: Bool = false, dlssOnMetalfx: Bool? = nil, renderPercent: UInt32? = nil, metalfxSpatial: Bool = false, lowLatency: Bool = false, emulateModes: Bool = false, scrollPercent: UInt16? = nil, performanceHud: Bool = false, gameMode: Bool? = nil, 
         /**
          * The most frames a second, 0 for the screen's refresh rate.
-         */frameCap: UInt32? = nil) {
+         */frameCap: UInt32? = nil, 
+        /**
+         * Environment variables the game's Wine gets over its profile's. One
+         * Obelisk sets itself is refused.
+         */variables: [String: String] = [:], 
+        /**
+         * How Wine loads the DLLs named, as `WINEDLLOVERRIDES` spells it, such
+         * as `n,b`. One Obelisk sets itself is refused.
+         */dllOverrides: [String: String] = [:]) {
         self.arguments = arguments
         self.engine = engine
         self.graphics = graphics
@@ -8758,6 +8776,8 @@ public struct LaunchChoices: Equatable, Hashable {
         self.performanceHud = performanceHud
         self.gameMode = gameMode
         self.frameCap = frameCap
+        self.variables = variables
+        self.dllOverrides = dllOverrides
     }
 
     
@@ -8789,7 +8809,9 @@ public struct FfiConverterTypeLaunchChoices: FfiConverterRustBuffer {
                 scrollPercent: FfiConverterOptionUInt16.read(from: &buf), 
                 performanceHud: FfiConverterBool.read(from: &buf), 
                 gameMode: FfiConverterOptionBool.read(from: &buf), 
-                frameCap: FfiConverterOptionUInt32.read(from: &buf)
+                frameCap: FfiConverterOptionUInt32.read(from: &buf), 
+                variables: FfiConverterDictionaryStringString.read(from: &buf), 
+                dllOverrides: FfiConverterDictionaryStringString.read(from: &buf)
         )
     }
 
@@ -8808,6 +8830,8 @@ public struct FfiConverterTypeLaunchChoices: FfiConverterRustBuffer {
         FfiConverterBool.write(value.performanceHud, into: &buf)
         FfiConverterOptionBool.write(value.gameMode, into: &buf)
         FfiConverterOptionUInt32.write(value.frameCap, into: &buf)
+        FfiConverterDictionaryStringString.write(value.variables, into: &buf)
+        FfiConverterDictionaryStringString.write(value.dllOverrides, into: &buf)
     }
 }
 
@@ -9056,6 +9080,16 @@ public struct LaunchSettings: Equatable, Hashable {
      */
     public var frameCap: UInt32?
     /**
+     * The environment variables the game's Wine gets: its profile's, then
+     * the player's.
+     */
+    public var variables: [String: String]
+    /**
+     * How its Wine loads some DLLs, by DLL: its profile's, then the
+     * player's.
+     */
+    public var dllOverrides: [String: String]
+    /**
      * What the player changed from what Obelisk knows of the game.
      */
     public var choices: LaunchChoices
@@ -9116,6 +9150,14 @@ public struct LaunchSettings: Equatable, Hashable {
          * None when uncapped.
          */frameCap: UInt32? = nil, 
         /**
+         * The environment variables the game's Wine gets: its profile's, then
+         * the player's.
+         */variables: [String: String] = [:], 
+        /**
+         * How its Wine loads some DLLs, by DLL: its profile's, then the
+         * player's.
+         */dllOverrides: [String: String] = [:], 
+        /**
          * What the player changed from what Obelisk knows of the game.
          */choices: LaunchChoices, 
         /**
@@ -9142,6 +9184,8 @@ public struct LaunchSettings: Equatable, Hashable {
         self.performanceHud = performanceHud
         self.gameMode = gameMode
         self.frameCap = frameCap
+        self.variables = variables
+        self.dllOverrides = dllOverrides
         self.choices = choices
         self.defaultEngine = defaultEngine
         self.engines = engines
@@ -9178,6 +9222,8 @@ public struct FfiConverterTypeLaunchSettings: FfiConverterRustBuffer {
                 performanceHud: FfiConverterBool.read(from: &buf), 
                 gameMode: FfiConverterBool.read(from: &buf), 
                 frameCap: FfiConverterOptionUInt32.read(from: &buf), 
+                variables: FfiConverterDictionaryStringString.read(from: &buf), 
+                dllOverrides: FfiConverterDictionaryStringString.read(from: &buf), 
                 choices: FfiConverterTypeLaunchChoices.read(from: &buf), 
                 defaultEngine: FfiConverterTypeLaunchEngine.read(from: &buf), 
                 engines: FfiConverterSequenceTypeLaunchEngineOffer.read(from: &buf),
@@ -9200,6 +9246,8 @@ public struct FfiConverterTypeLaunchSettings: FfiConverterRustBuffer {
         FfiConverterBool.write(value.performanceHud, into: &buf)
         FfiConverterBool.write(value.gameMode, into: &buf)
         FfiConverterOptionUInt32.write(value.frameCap, into: &buf)
+        FfiConverterDictionaryStringString.write(value.variables, into: &buf)
+        FfiConverterDictionaryStringString.write(value.dllOverrides, into: &buf)
         FfiConverterTypeLaunchChoices.write(value.choices, into: &buf)
         FfiConverterTypeLaunchEngine.write(value.defaultEngine, into: &buf)
         FfiConverterSequenceTypeLaunchEngineOffer.write(value.engines, into: &buf)

@@ -4,8 +4,9 @@
 //! translator that engine has, then the graphics backend that renders its
 //! Direct3D there and that backend's options, each offered as the engine
 //! allows, the render resolution on the engines that offer one, Metal's
-//! Performance HUD over the game, and whether macOS's Game Mode comes on for
-//! it, on the engines that can keep it off. Only what differs from the
+//! Performance HUD over the game, whether macOS's Game Mode comes on for it,
+//! on the engines that can keep it off, and the environment variables and
+//! DLL overrides its Wine gets over its profile's. Only what differs from the
 //! profile is kept, one file per installation in Obelisk's library, named
 //! as its Wine prefix is. It goes when the
 //! installation is uninstalled, and a change applies from the game's next
@@ -180,6 +181,9 @@ impl Settings {
             performance_hud: self.performance_hud,
             game_mode: Some(self.game_mode),
             frame_cap: self.frame_cap,
+            // Free text, as the command line is: it stays on this Mac.
+            variables: BTreeMap::new(),
+            dll_overrides: BTreeMap::new(),
         }
     }
 
@@ -493,6 +497,15 @@ pub struct Choices {
     /// the game starts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame_cap: Option<u32>,
+    /// Environment variables the player gives the game's Wine, over its
+    /// profile's. One Obelisk sets itself, or that loads code, is refused
+    /// as it is in a profile.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub variables: BTreeMap<String, String>,
+    /// How Wine loads the DLLs the player names, over its profile's, as
+    /// `WINEDLLOVERRIDES` spells it. A DLL Obelisk sets itself is refused.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub dll_overrides: BTreeMap<String, String>,
 }
 
 /// What translates a game's x86 code on one engine.
@@ -667,8 +680,8 @@ impl Choices {
             hide_avx: profile.hide_avx && engine == Engine::Rosetta,
             processes: profile.processes.and_then(|rules| rules.for_engine(engine)),
             arguments: crate::wine::command_line(self.arguments.as_deref().unwrap_or_default()),
-            variables: profile.variables.clone(),
-            dll_overrides: profile.dll_overrides.clone(),
+            variables: over(profile.variables, self.allowed_variables()),
+            dll_overrides: over(profile.dll_overrides, self.allowed_overrides()),
             performance_hud: self.performance_hud,
             render_percent: self
                 .render_percent
@@ -699,7 +712,8 @@ impl Choices {
         settings
     }
 
-    /// Preview only the reset the player can accept. Never copy their command line.
+    /// Preview only the reset the player can accept. Never copy their command
+    /// line, variables or DLL overrides.
     fn preview(
         &self,
         profile: &Profile,
@@ -717,6 +731,8 @@ impl Choices {
             graphics: None,
             compatibility: false,
             arguments: None,
+            variables: Default::default(),
+            dll_overrides: Default::default(),
             ..*self
         };
         Some(restored.for_display(profile, display_rate).rating_options())
@@ -753,13 +769,58 @@ impl Choices {
             game_mode: (applied.game_mode != default_game_mode(profile, applied.engine))
                 .then_some(applied.game_mode),
             frame_cap: self.frame_cap,
+            variables: changed(profile.variables, self.allowed_variables()),
+            dll_overrides: changed(profile.dll_overrides, self.allowed_overrides()),
         }
+    }
+
+    /// The player's variables a profile could set too, with a value that
+    /// fits on one line of the game's log and in an environment.
+    fn allowed_variables(&self) -> impl Iterator<Item = (String, String)> {
+        self.variables
+            .iter()
+            .filter(|(name, value)| {
+                profile::variable_allowed(name) && !value.contains(['\0', '\n', '\r'])
+            })
+            .map(|(name, value)| (name.clone(), value.clone()))
+    }
+
+    /// The player's DLL overrides a profile could set too, each DLL named as
+    /// a profile names it: in lower case and without `.dll`, which Wine finds
+    /// it by either way. So none names one of Obelisk's, and one replaces the
+    /// profile's override of its DLL however it is spelled.
+    fn allowed_overrides(&self) -> impl Iterator<Item = (String, String)> {
+        self.dll_overrides.iter().filter_map(|(dll, mode)| {
+            let lowered = dll.to_ascii_lowercase();
+            let bare = lowered.strip_suffix(".dll").unwrap_or(&lowered);
+            profile::dll_allowed(bare, mode).then(|| (bare.to_owned(), mode.clone()))
+        })
     }
 
     /// Whether the player changed nothing.
     fn is_empty(&self) -> bool {
         *self == Self::default()
     }
+}
+
+/// The profile's `own` entries with the player's `chosen` over them.
+fn over(
+    own: &BTreeMap<String, String>,
+    chosen: impl Iterator<Item = (String, String)>,
+) -> BTreeMap<String, String> {
+    let mut entries = own.clone();
+    entries.extend(chosen);
+    entries
+}
+
+/// The player's `chosen` entries the profile's `own` does not already give.
+fn changed(
+    own: &BTreeMap<String, String>,
+    chosen: impl Iterator<Item = (String, String)>,
+) -> BTreeMap<String, String> {
+    chosen
+        .filter(|(name, value)| own.get(name) != Some(value))
+        .collect()
 }
 
 /// What renders `profile`'s game on `engine` without choices: what its
