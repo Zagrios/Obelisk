@@ -79,6 +79,40 @@ impl<'a> Selection<'a> {
         language: &str,
         branch: Option<&'a str>,
     ) -> Self {
+        Self::licensed(app, owned, platform, language, branch, false)
+    }
+
+    /// As `of`, as if the account owned every DLC of the game: the depots
+    /// each DLC would add to the build, which its DLC list weighs.
+    pub(super) fn with_every_dlc(
+        app: &'a AppInfo,
+        owned: &ContentLicenses,
+        platform: Platform,
+        language: &str,
+    ) -> Self {
+        Self::licensed(app, owned, platform, language, None, true)
+    }
+
+    /// The depots of each DLC the selection holds, by DLC.
+    pub(super) fn dlc_depots(&self) -> HashMap<u32, Vec<&'a DepotInfo>> {
+        let mut by_dlc: HashMap<u32, Vec<&DepotInfo>> = HashMap::new();
+        for depot in &self.depots {
+            if let Some(dlc) = depot.dlc_app_id {
+                by_dlc.entry(dlc).or_default().push(depot);
+            }
+        }
+        by_dlc
+    }
+
+    /// `every_dlc` takes a DLC's depots without the account's rights to it.
+    fn licensed(
+        app: &'a AppInfo,
+        owned: &ContentLicenses,
+        platform: Platform,
+        language: &str,
+        branch: Option<&'a str>,
+        every_dlc: bool,
+    ) -> Self {
         let selected = |depots| Self {
             app,
             depots,
@@ -92,12 +126,17 @@ impl<'a> Selection<'a> {
             .iter()
             .filter(|depot| {
                 let redistributable = is_redistributable(depot);
+                // A DLC's package may grant its depot as an app of the same
+                // ID rather than as a depot, as ELDEN RING NIGHTREIGN's grant
+                // The Forsaken Hollows: Steam installs it all the same.
+                let licensed = (app.free_to_download
+                    || owned.depots.contains(&depot.depot_id)
+                    || owned.apps.contains(&depot.depot_id)
+                    || redistributable)
+                    && depot.dlc_app_id.is_none_or(|dlc| owned.apps.contains(&dlc));
                 supports_platform(&depot.os_list, platform)
                     && !(redistributable && SKIPPED_REDISTRIBUTABLES.contains(&depot.depot_id))
-                    && (app.free_to_download
-                        || owned.depots.contains(&depot.depot_id)
-                        || redistributable)
-                    && depot.dlc_app_id.is_none_or(|dlc| owned.apps.contains(&dlc))
+                    && (licensed || (every_dlc && depot.dlc_app_id.is_some()))
                     && (depot.manifest_on(branch).is_some() || depot.shared_from_app.is_some())
             })
             .collect();

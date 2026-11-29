@@ -301,6 +301,39 @@ pub struct SteamGameDetails {
     pub windows_bytes: u64,
     pub macos_bytes: u64,
 }
+/// One DLC of a Steam game, as its page lists it.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct SteamDlc {
+    pub app_id: u32,
+    /// Empty when Steam withholds the DLC's own metadata.
+    pub name: String,
+    pub owned: bool,
+    /// Whether it adds files to the game: one without only unlocks what the
+    /// game's own files hold.
+    pub has_content: bool,
+    /// What its files weigh, as Steam states it.
+    pub size_bytes: u64,
+    /// Whether the installation holds its files. An owned DLC whose files it
+    /// lacks comes with the game's next update.
+    pub installed: bool,
+    /// A soundtrack, which Steam installs apart from its game.
+    pub soundtrack: bool,
+}
+
+impl From<client::Dlc> for SteamDlc {
+    fn from(dlc: client::Dlc) -> Self {
+        Self {
+            app_id: dlc.app_id,
+            name: dlc.name,
+            owned: dlc.owned,
+            has_content: dlc.has_content,
+            size_bytes: dlc.size_bytes,
+            installed: dlc.installed,
+            soundtrack: dlc.soundtrack,
+        }
+    }
+}
+
 #[derive(uniffi::Object)]
 pub struct SteamSession {
     /// Shared with the account's installations for the whole sign-in.
@@ -557,6 +590,27 @@ impl SteamSession {
                 })
             })
             .collect())
+    }
+
+    /// The game's DLC for its `platform` build in `language`, with whether
+    /// the installation in `directory`, if any, holds each.
+    pub async fn dlc(
+        &self,
+        app_id: u32,
+        platform: GamePlatform,
+        language: String,
+        directory: Option<String>,
+    ) -> Result<Vec<SteamDlc>, SteamError> {
+        let dlc = self
+            .client()
+            .dlc(
+                app_id,
+                platform.into(),
+                &language,
+                directory.as_deref().map(Path::new),
+            )
+            .await?;
+        Ok(dlc.into_iter().map(Into::into).collect())
     }
 }
 

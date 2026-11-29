@@ -134,6 +134,24 @@ fn depot_rights_do_not_grant_dlc_app_ownership() {
 }
 
 #[test]
+fn a_dlc_package_may_grant_its_depot_as_an_app_of_the_same_id() {
+    // ELDEN RING NIGHTREIGN's DLC depots bear their DLC's app ID, which the
+    // DLC's package lists under appids only.
+    let app = app(vec![
+        depot(2, "windows", None, None),
+        depot(3_515_600, "windows", None, Some(3_515_600)),
+    ]);
+    let selected = |owned: &ContentLicenses| -> Vec<u32> {
+        selected_depots(&app, owned, Platform::Windows, "english")
+            .iter()
+            .map(|depot| depot.depot_id)
+            .collect()
+    };
+    assert_eq!(selected(&licenses([1], [2])), [2]);
+    assert_eq!(selected(&licenses([1, 3_515_600], [2])), [2, 3_515_600]);
+}
+
+#[test]
 fn free_to_download_depots_do_not_require_package_membership() {
     let mut app = app(vec![depot(2, "macos", None, None)]);
     assert!(selected_depots(&app, &licenses([1], []), Platform::Mac, "english").is_empty());

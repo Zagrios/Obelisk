@@ -475,6 +475,57 @@ mod update_check {
     }
 
     #[tokio::test]
+    async fn a_dlc_bought_after_its_game_installed_makes_an_update() {
+        let mut world = world();
+        world.apps.push(AppSpec::new(DLC, "Expansion"));
+        let (client, mut steam) = Steam::account(world).await;
+        let folder = installed(
+            GAME,
+            Platform::Windows,
+            ENGLISH,
+            &[(101, 1001), (103, 1003)],
+        );
+        let dlc = steam.during(client.dlc(GAME, Platform::Windows, ENGLISH, Some(folder.path())));
+        let listed = dlc.await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "Expansion");
+        assert!(!listed[0].owned && listed[0].has_content && !listed[0].installed);
+        assert_eq!(listed[0].size_bytes, 7);
+        let update = update_available(
+            &client,
+            &mut steam,
+            GAME,
+            Platform::Windows,
+            ENGLISH,
+            folder.path(),
+        );
+        assert!(!update.await.unwrap());
+
+        let before = client.cm.license_list();
+        steam.buy(PackageSpec::new(90, &[DLC], &[106])).await;
+        // The pushed list reaches the connection before it is read again.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while client.cm.license_list() == before {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("Steam's license list never reached the connection");
+        let update = update_available(
+            &client,
+            &mut steam,
+            GAME,
+            Platform::Windows,
+            ENGLISH,
+            folder.path(),
+        );
+        assert!(update.await.unwrap());
+        let dlc = steam.during(client.dlc(GAME, Platform::Windows, ENGLISH, Some(folder.path())));
+        let listed = dlc.await.unwrap();
+        assert!(listed[0].owned && !listed[0].installed);
+    }
+
+    #[tokio::test]
     async fn depots_the_account_does_not_hold_do_not_count() {
         // Depot 106 needs a DLC the account lacks, 107 has no public manifest.
         let (client, mut steam) = account().await;

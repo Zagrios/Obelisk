@@ -103,6 +103,7 @@ Obelisk is signed and notarized by Apple, so it opens without a security warning
 - Each store has its own library with cover art, sorted by last played, name or playtime, and filtered to installed games, games compatible with macOS or games you have already played.
 - A game's page shows your playtime, when you last played, its size, its achievements, its news on Steam and its details on Epic Games, GOG and Xbox.
 - It also shows the game's **Expected FPS** on your Mac: see [How games run](#how-games-run).
+- A Steam game's page lists its **DLC**: which ones you own, what each adds to download and whether it is installed. A DLC you own installs with its game. One you buy after the game is installed comes with its next update, or right away with **Download** next to it. A DLC you do not own links to its store page.
 
 ### Downloads and updates
 
@@ -150,6 +151,7 @@ Some controllers, such as the Steam Controller, get full support once Obelisk is
 | Windows games             |  ✅   |     ✅     | ✅  | ✅ (see [Known limitations](#known-limitations)) |
 | PC Game Pass              |       |            |     |  ✅  |
 | Automatic updates         |  ✅   |     ✅     | ✅  |  ✅  |
+| DLC list on a game's page |  ✅   |     ❌     | ❌  |  ❌  |
 | Cloud saves               |  ✅   |     ✅     | ❌  |  ❌  |
 | Achievements              |  ✅   |     ✅     | ✅  |  ❌  |
 | Friends list              |  ✅   |     ✅     | ❌  |  ❌  |

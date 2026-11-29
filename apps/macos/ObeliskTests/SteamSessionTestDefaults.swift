@@ -7,6 +7,7 @@ extension SteamSessionProtocol {
     func achievements(appId: UInt32, language: String, fresh: Bool) async throws -> [LibraryAchievement] { [] }
     func achievementShares(appIds: [UInt32], language: String) async throws -> [UInt32: Double] { [:] }
     func platforms(appIds: [UInt32], language: String) async throws -> [SteamGamePlatforms] { [] }
+    func dlc(appId: UInt32, platform: GamePlatform, language: String, directory: String?) async throws -> [SteamDlc] { [] }
     func acquisitions() async throws -> [UInt32: UInt64] { [:] }
     func versions(appId: UInt32, language: String, platform: GamePlatform) async throws -> [OfferedVersion] { [] }
     func webCookies() async throws -> [SteamWebCookie] { [] }

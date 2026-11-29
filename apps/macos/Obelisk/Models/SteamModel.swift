@@ -50,6 +50,10 @@ final class SteamModel {
     private(set) var isLoadingNews = false
     private(set) var detailsError: String?
     private(set) var newsError: String?
+    /// The DLC of the game on screen, for the build it shows.
+    private(set) var dlc: [SteamDlc] = []
+    private(set) var isLoadingDlc = false
+    private(set) var dlcError: String?
     var platform: GamePlatform {
         if let details, details.appId == selectedGame?.appId { return details.platform ?? .windows }
         // Installation receipts are available before remote details. Never use
@@ -113,6 +117,7 @@ final class SteamModel {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var detailGeneration = 0
     @ObservationIgnored private var detailsRequestGeneration = 0
+    @ObservationIgnored private var dlcRequestGeneration = 0
     @ObservationIgnored private var loginTask: Task<Void, Never>?
     @ObservationIgnored private var profileTask: Task<Void, Never>?
     @ObservationIgnored private var friendsTask: Task<Void, Never>?
@@ -881,6 +886,7 @@ final class SteamModel {
         selectedGame = nil
         details = nil
         news = []
+        dlc = []
         challenge = nil
         errorMessage = nil
         storageWarning = nil
@@ -911,6 +917,8 @@ final class SteamModel {
         selectedGame = game
         details = nil
         news = []
+        dlc = []
+        dlcError = nil
         detailsError = nil
         newsError = nil
         isLoadingNews = true
@@ -978,10 +986,12 @@ final class SteamModel {
                 }
                 details = loaded
                 isLoadingDetails = false
+                reloadDlc()
             } catch {
                 guard current == generation && self.transport == transport && selection == detailGeneration && detailsRequest == detailsRequestGeneration else { return }
                 if !installed { detailsError = Self.message(error) }
                 isLoadingDetails = false
+                if installed { reloadDlc() }
             }
         }
     }
@@ -1006,6 +1016,47 @@ final class SteamModel {
         selectedGame = nil
         details = nil
         news = []
+        dlc = []
+    }
+
+    /// Reads the DLC of the game on screen again, for the build its page
+    /// shows: the installed one's tells which DLC its files hold. Its details
+    /// tell the build of a game not installed, so they load first.
+    func reloadDlc() {
+        let transport = self.transport
+        guard let game = selectedGame, let session, transport != nil else { return }
+        dlcRequestGeneration += 1
+        let request = dlcRequestGeneration
+        let selection = detailGeneration
+        let current = generation
+        let requestedLanguage = language
+        let receipt = installations.selectedReceipt
+        let platform = receipt?.platform ?? self.platform
+        dlcError = nil
+        isLoadingDlc = dlc.isEmpty
+        Task {
+            let result: Result<[SteamDlc], Error>
+            do {
+                result = .success(try await session.dlc(appId: game.appId, platform: platform,
+                                                        language: requestedLanguage, directory: receipt?.directory))
+            } catch {
+                result = .failure(error)
+            }
+            guard current == generation && self.transport == transport && selection == detailGeneration
+                && request == dlcRequestGeneration else { return }
+            switch result {
+            case .success(let loaded): dlc = loaded
+            case .failure(let error): dlcError = Self.message(error)
+            }
+            isLoadingDlc = false
+        }
+    }
+
+    /// Installs the files of the owned DLC the installation on screen lacks:
+    /// its Transfer updates it in place, as its next update would.
+    func installMissingDlc() {
+        guard let receipt = installations.selectedReceipt else { return }
+        installations.verify(receipt)
     }
 
     /// Cookies that sign Steam's sites in as the connected account, as the

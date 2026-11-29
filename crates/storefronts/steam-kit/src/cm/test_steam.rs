@@ -356,7 +356,20 @@ impl Steam {
             world,
             requests: Vec::new(),
         };
-        let licenses = steam
+        steam.push_licenses().await;
+        (Client::with_test_cdn(connection, cdn), steam)
+    }
+
+    /// The account buys `package`: Steam pushes its license list again, as
+    /// it does after a purchase.
+    pub(crate) async fn buy(&mut self, package: PackageSpec) {
+        self.world.packages.push(package);
+        self.push_licenses().await;
+    }
+
+    /// Pushes the license list of the packages of the world.
+    async fn push_licenses(&mut self) {
+        let licenses = self
             .world
             .packages
             .iter()
@@ -369,15 +382,13 @@ impl Steam {
             result: Some(1),
             licenses,
         };
-        steam
-            .server
+        self.server
             .send(
                 LICENSE_LIST,
                 proto::Header::default(),
                 &list.encode_to_vec(),
             )
             .await;
-        (Client::with_test_cdn(connection, cdn), steam)
     }
 
     /// Runs `work`, which asks Steam, while Steam answers.
