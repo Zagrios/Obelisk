@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
+import notify
 @testable import Obelisk
 
 final class GameOverlayTests: XCTestCase {
@@ -30,6 +31,61 @@ final class GameOverlayTests: XCTestCase {
         // A letter reads as its key cap on the Mac's own layout: M on QWERTY, a comma on AZERTY.
         let controlM = try pressed(46, .control, "m")
         XCTAssertEqual(OverlayShortcut(controlM)?.key, controlM.characters(byApplyingModifiers: [])?.uppercased())
+
+        // The open overlay tells its own shortcut among the keys it gets.
+        XCTAssertTrue(OverlayShortcut.shiftTab.isPressed(by: try pressed(48, .shift, "\t")))
+        XCTAssertFalse(OverlayShortcut.shiftTab.isPressed(by: try pressed(48, [], "\t")), "Tab alone")
+        XCTAssertFalse(OverlayShortcut.shiftTab.isPressed(by: try pressed(48, [.shift, .option], "\t")))
+        XCTAssertTrue(controlShiftReturn.isPressed(by: try pressed(36, [.control, .shift], "\r")))
+    }
+
+    @MainActor
+    func testTheCoverTellsVoilesDriversWhichGameTheOverlayIsOver() async throws {
+        let name = "com.zagrios.obelisk.tests.overlay.\(UUID().uuidString)"
+        var token: Int32 = NOTIFY_TOKEN_INVALID
+        XCTAssertEqual(notify_register_check(name, &token), UInt32(NOTIFY_STATUS_OK))
+        defer { notify_cancel(token) }
+        func state() -> UInt64 {
+            var value: UInt64 = 0
+            notify_get_state(token, &value)
+            return value
+        }
+        // A check tells of the posts since the one before it.
+        var heard = false
+        func posted() -> Bool {
+            var check: Int32 = 0
+            notify_check(token, &check)
+            heard = heard || check != 0
+            return heard
+        }
+        let obelisk = UInt64(ProcessInfo.processInfo.processIdentifier) << 32
+
+        var cover: OverlayCover? = OverlayCover(name: name)
+        XCTAssertEqual(state(), obelisk, "Obelisk runs, its overlay over no game")
+        cover?.cover(4_242)
+        XCTAssertEqual(state(), obelisk | 4_242)
+        _ = posted() // The first check always tells of one.
+        heard = false
+        cover?.cover(nil)
+        XCTAssertEqual(state(), obelisk)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertFalse(posted(), "A game that comes back in front is told nothing")
+
+        cover?.cover(4_242)
+        cover?.leaveBehind()
+        XCTAssertEqual(state(), obelisk)
+        try await eventually { posted() }
+        cover = nil
+        XCTAssertEqual(state(), 0, "No Obelisk to show an overlay")
+    }
+
+    @MainActor
+    func testThePanelTakesTheKeyboardWithoutObeliskBeingTheActiveApp() {
+        // macOS keeps a game that captured the displays in front: only a
+        // panel of this kind gets the keys over it.
+        let panel = GameOverlayPanel(overlay: OverlayFixture().overlay)
+        XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
+        XCTAssertTrue(panel.canBecomeKey)
     }
 
     @MainActor

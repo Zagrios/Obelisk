@@ -51,14 +51,24 @@ extension OverlayShortcut {
     /// overlay's: a key alone, which its game would lose, unless it is a
     /// function key.
     init?(_ event: NSEvent) {
-        let modifiers = Self.modifierKeys.reduce(UInt32(0)) { bits, modifier in
-            event.modifierFlags.contains(modifier.flag) ? bits | UInt32(modifier.bit) : bits
-        }
+        let modifiers = Self.modifiers(of: event)
         let named = Self.named[Int(event.keyCode)]
         guard modifiers != 0 || named?.hasPrefix("F") == true,
               let key = named ?? event.characters(byApplyingModifiers: [])?.uppercased(), !key.isEmpty
         else { return nil }
         self.init(keyCode: UInt32(event.keyCode), modifiers: modifiers, key: key)
+    }
+
+    /// Whether `event` presses these keys.
+    func isPressed(by event: NSEvent) -> Bool {
+        UInt32(event.keyCode) == keyCode && Self.modifiers(of: event) == modifiers
+    }
+
+    /// The modifiers held with `event`'s key, as Carbon's bits.
+    private static func modifiers(of event: NSEvent) -> UInt32 {
+        modifierKeys.reduce(UInt32(0)) { bits, modifier in
+            event.modifierFlags.contains(modifier.flag) ? bits | UInt32(modifier.bit) : bits
+        }
     }
 
     /// The shortcut `defaults` keeps, else Shift-Tab.

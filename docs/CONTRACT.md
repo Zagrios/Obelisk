@@ -70,6 +70,13 @@ In the Linux engine's guest:
 - `steam.exe` starts the game, which gets `SteamAppId`, `SteamGameId` and `SteamOS`.
 - In the Linux engine, `~/.steam/sdk64` leads to `/opt/steam/linux64`.
 
+### The game overlay
+
+- Voile's Wine posts the distributed notification `com.zagrios.obelisk.overlayKey`, with its `pid`, for a Shift-Tab it gets while its game has the displays captured.
+- Obelisk keeps the state of the Darwin notification `com.zagrios.obelisk.overlay` while it runs: its own process in the high 32 bits and, in the low 32 bits, the process of the game's application its overlay covers, zero for none. Voile's window drivers read it as their game loses the keyboard: they leave a covered game in the foreground and in view, and `obelisk-input` shows it its gamepads at rest. Obelisk posts the notification when the overlay closes and its game stays behind another application.
+
+Neither side needs the other's part, so both keep the contract. A runtime that predates the state puts the game in the background, as for any application. A runtime that finds no state gives the captured displays back before it tells of Shift-Tab, as an Obelisk that predates it has to become the active application.
+
 ## Releasing across a change
 
 1. In Voile, raise `CONTRACT`, then run the Release workflow and publish the release. The Feed workflow offers it, and Obelisk builds of the old contract ignore it.
