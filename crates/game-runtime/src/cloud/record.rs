@@ -126,6 +126,24 @@ pub(crate) fn fence<R: Record>(record: &mut R) {
     record.set_work(work);
 }
 
+/// Deletes the game's record. The caller holds the game's vault, and the
+/// record holds nothing that vault or a later sync needs.
+pub(crate) fn forget<R: Record>(
+    configuration: &R::Configuration,
+    account: &R::Account,
+) -> Result<(), R::Failure> {
+    let path = R::scope(configuration, account)?
+        .directory(configuration.root())?
+        .join(R::FILE);
+    safe_storage_path(&path)?;
+    match fs::remove_file(&path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(cloud_vault::Error::from(error).into())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The game's vault, which holds its storefront's lock, and its record.
 pub(crate) fn locked<R: Record>(
     configuration: &R::Configuration,

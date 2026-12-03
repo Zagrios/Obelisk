@@ -647,11 +647,34 @@ impl<S: Storefront> CloudSync<S> {
             self.control.show(Phase::Disabled, None);
             return Ok(());
         }
+        if reason == UnavailableReason::NoCloud {
+            self.forget_empty_record()?;
+        }
         // Pending work must not pass for a game without Cloud.
         if record::holds_saves(&self.vault, self.work().is_some()) {
             return Err(S::Failure::unsupported());
         }
         self.control.show(Phase::Unsupported, None);
+        Ok(())
+    }
+
+    /// A game without Cloud keeps no record that holds nothing: no work, no
+    /// upload to settle, and no save in the vault. Obelisk 0.6.4 saved one
+    /// for Steam games whose Cloud is off: kept, it would pass for saves
+    /// without Cloud and refuse every launch. A record that holds anything
+    /// stays.
+    fn forget_empty_record(&mut self) -> Outcome<S> {
+        let Some(saved) = self.store.record() else {
+            return Ok(());
+        };
+        if saved.work().pending.is_some()
+            || saved.uncertain()
+            || record::holds_saves(&self.vault, false)
+        {
+            return Ok(());
+        }
+        record::forget::<S::Record>(self.store.configuration(), self.store.account())?;
+        *self.store.record_mut() = None;
         Ok(())
     }
 

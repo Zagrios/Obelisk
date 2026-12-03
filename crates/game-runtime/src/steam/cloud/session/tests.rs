@@ -663,10 +663,12 @@ async fn maintenance_of_an_uninstalled_game_without_a_record_has_nothing_to_sync
 #[tokio::test]
 async fn launching_anyway_past_rules_obelisk_cannot_follow_starts_the_game() {
     let game = SteamGame::game();
-    game.cloud.set_metadata(Some(CloudMetadata::Object(vec![(
-        "quota".into(),
-        CloudMetadata::Value("1000000".into()),
-    )])));
+    // Two quotas: Obelisk cannot tell which one the game's SDK saves get.
+    game.cloud.set_metadata(Some(rules(&[
+        ("quota", "1000000"),
+        ("QUOTA", "2000000"),
+        ("maxnumfiles", "1000"),
+    ])));
     let answering = answer(&game.control, Choice::LaunchAnyway);
 
     game.open().prepare(&no_other_session).await.unwrap();
@@ -675,6 +677,140 @@ async fn launching_anyway_past_rules_obelisk_cannot_follow_starts_the_game() {
     let status = game.control.status();
     assert_eq!(status.phase, Phase::Pending);
     assert_eq!(status.error.as_deref(), Some(Failure::Unsupported.key()));
+}
+
+/// Steam's top-level Cloud rules for a game, each value as text.
+fn rules(fields: &[(&str, &str)]) -> CloudMetadata {
+    CloudMetadata::Object(
+        fields
+            .iter()
+            .map(|(key, value)| ((*key).into(), CloudMetadata::Value((*value).into())))
+            .collect(),
+    )
+}
+
+/// Rules of games whose Steam Cloud is off: no Auto-Cloud rule, and no SDK
+/// storage a file fits in. The first are The Sims 2 Legacy Collection's.
+const CLOUD_OFF: [&[(&str, &str)]; 4] = [
+    &[("quota", "0"), ("maxnumfiles", "0")],
+    &[("quota", "1000000")],
+    &[("quota", "unlimited"), ("maxnumfiles", "1000")],
+    &[],
+];
+
+/// A launch check that must not ask anything.
+async fn prepared_without_a_question(sync: &mut Session<FakeSteamCloud>) {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        sync.prepare(&no_other_session),
+    )
+    .await
+    .expect("no question before the launch")
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_game_whose_steam_cloud_is_off_launches_and_uninstalls_without_a_question() {
+    for fields in CLOUD_OFF {
+        let game = SteamGame::game();
+        game.cloud.set_metadata(Some(rules(fields)));
+
+        // A second launch finds no exit save the first one left.
+        for _ in 0..2 {
+            let mut sync = game.open();
+            prepared_without_a_question(&mut sync).await;
+            assert_eq!(
+                game.control.status().phase,
+                Phase::Unsupported,
+                "{fields:?}"
+            );
+            assert_eq!(game.unavailable(), Some(UnavailableReason::NoCloud));
+            assert!(sync.store().native_storage().unwrap().is_none());
+            sync.started().unwrap();
+            sync.finished(true).await;
+            assert_eq!(work(&game), None, "no record is made");
+        }
+        assert!(!listed(&game));
+
+        uninstall(&game).await;
+
+        assert!(!game.config.install.exists());
+        assert_eq!(work(&game), None);
+    }
+}
+
+#[tokio::test]
+async fn a_record_an_older_version_saved_for_a_game_whose_steam_cloud_is_off_is_dropped() {
+    for uninstalled_first in [false, true] {
+        let game = SteamGame::game();
+        let off = rules(CLOUD_OFF[0]);
+        game.cloud.set_metadata(Some(off.clone()));
+        // As Obelisk 0.6.4 left it once its launch failed: the rules and
+        // Steam's listing, and no work.
+        let mut stale = Context::new(&game.config, ACCOUNT, off);
+        stale.listing.change_number = 1;
+        stale.save().unwrap();
+        if uninstalled_first {
+            uninstall(&game).await;
+            assert!(work(&game).unwrap().installation_removed);
+            fs::create_dir_all(&game.config.install).unwrap();
+        }
+        let mut sync = game.open();
+
+        prepared_without_a_question(&mut sync).await;
+
+        assert_eq!(game.control.status().phase, Phase::Unsupported);
+        assert_eq!(game.unavailable(), Some(UnavailableReason::NoCloud));
+        assert!(!record_file(&game).exists());
+        assert!(sync.store().native_storage().unwrap().is_none());
+        sync.started().unwrap();
+        sync.finished(true).await;
+        drop(sync);
+        assert_eq!(work(&game), None);
+        prepared_without_a_question(&mut game.open()).await;
+        uninstall(&game).await;
+    }
+}
+
+#[tokio::test]
+async fn saves_obelisk_holds_keep_their_record_once_steam_turns_the_games_cloud_off() {
+    let game = SteamGame::game();
+    synced(&game, b"progress").await;
+    game.cloud.set_metadata(Some(rules(CLOUD_OFF[0])));
+    let answering = answer(&game.control, Choice::LaunchAnyway);
+
+    game.open().prepare(&no_other_session).await.unwrap();
+
+    answering.join().unwrap();
+    let status = game.control.status();
+    assert_eq!(status.phase, Phase::Pending);
+    assert_eq!(status.error.as_deref(), Some(Failure::Unsupported.key()));
+    assert!(record_file(&game).exists());
+    let vault = cloud_tests::vault(&game);
+    let archived = vault.local().unwrap();
+    assert_eq!(vault.read_content(&archived.0[SLOT]).unwrap(), b"progress");
+}
+
+#[tokio::test]
+async fn rules_that_keep_saves_are_followed_and_recorded_whatever_their_sdk_quota() {
+    let mut zero_quota = save_rule();
+    if let CloudMetadata::Object(fields) = &mut zero_quota {
+        fields.push(("quota".into(), CloudMetadata::Value("0".into())));
+        fields.push(("maxnumfiles".into(), CloudMetadata::Value("0".into())));
+    }
+    let sdk = rules(&[("quota", "1000000"), ("maxnumfiles", "1000")]);
+    for metadata in [zero_quota, sdk] {
+        let game = SteamGame::game();
+        game.cloud.set_metadata(Some(metadata.clone()));
+        let (mut adapter, mut vault) = game.adapter();
+        let mut cm = adapter.connect(&game.control).await.unwrap();
+
+        let availability = adapter.rules(&mut cm, &mut vault, true).await.unwrap();
+
+        assert_eq!(availability, Availability::Available, "{metadata:?}");
+        let saved = Context::load(&game.config, &ACCOUNT).unwrap().unwrap();
+        assert_eq!(saved.metadata, metadata);
+    }
 }
 
 #[test]

@@ -204,6 +204,11 @@ impl<R: CloudRemote> Storefront for Adapter<R> {
         if !store::follows(&metadata, &self.config, self.credentials.steam_id)? {
             return Ok(Availability::Unavailable(UnavailableReason::Unsupported));
         }
+        // Cloud is off for the game: there is nothing to sync, so no context
+        // is made or saved for it.
+        if paths::keeps_no_saves(&metadata) {
+            return Ok(Availability::Unavailable(UnavailableReason::NoCloud));
+        }
         match &mut self.context {
             // A captured save can only be sent under the rules it was
             // captured with. A reinstall compares it under the new ones.
