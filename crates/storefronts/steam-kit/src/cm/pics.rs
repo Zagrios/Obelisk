@@ -161,8 +161,9 @@ pub struct LaunchConfig {
     pub launch_type: String,
     pub os_list: Vec<String>,
     pub os_arch: Option<String>,
-    /// The branch whose builds alone have this option, such as a
-    /// development build's program; none for an option of every branch.
+    /// The branches whose builds alone have this option, comma- or
+    /// space-separated, such as a development build's program; none for an
+    /// option of every branch.
     pub beta_key: Option<String>,
 }
 
