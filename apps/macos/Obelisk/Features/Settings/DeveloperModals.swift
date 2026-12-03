@@ -112,6 +112,28 @@ struct DeveloperModal: Identifiable {
                 symbol: "slider.horizontal.3",
                 variants: [
                     Variant("Loaded") { $0.launchSettings { DeveloperModals.launchSettings() } },
+                    Variant("MetalFX upscaling") {
+                        $0.launchSettings {
+                            DeveloperModals.launchSettings(LaunchChoices(graphics: .dxmt, metalfxSpatial: true))
+                        }
+                    },
+                    Variant("Low input delay") {
+                        $0.launchSettings {
+                            DeveloperModals.launchSettings(LaunchChoices(engine: .linux, lowLatency: true))
+                        }
+                    },
+                    Variant("Emulated display modes") {
+                        $0.launchSettings { DeveloperModals.launchSettings(LaunchChoices(emulateModes: true)) }
+                    },
+                    Variant("Scroll speed") {
+                        $0.launchSettings { DeveloperModals.launchSettings(LaunchChoices(scrollPercent: 200)) }
+                    },
+                    Variant("Frame cap") {
+                        $0.launchSettings { DeveloperModals.launchSettings(LaunchChoices(frameCap: 60)) }
+                    },
+                    Variant("Compatibility mode") {
+                        $0.launchSettings { DeveloperModals.launchSettings(LaunchChoices(compatibility: true)) }
+                    },
                     Variant("Loading") {
                         $0.launchSettings {
                             try await Task.sleep(for: .seconds(3600))
@@ -360,22 +382,33 @@ final class DeveloperModals {
     nonisolated static func launchSettings(_ choices: LaunchChoices = LaunchChoices()) -> LaunchSettings {
         let engines = [
             LaunchEngineOffer(engine: .rosetta, translator: .rosetta, defaultGraphics: .d3dMetal, graphics: [
-                LaunchGraphicsOffer(graphics: .d3dMetal, options: [.rayTracing]),
-                LaunchGraphicsOffer(graphics: .dxmt, options: []),
-            ], lowestRenderPercent: nil, gameMode: false),
+                LaunchGraphicsOffer(graphics: .d3dMetal, options: [.rayTracing, .frameCap]),
+                LaunchGraphicsOffer(graphics: .dxmt, options: [.metalFxSpatial, .lowLatency, .frameCap]),
+            ], lowestRenderPercent: nil, gameMode: true, compatibility: true, emulateModes: true),
             LaunchEngineOffer(engine: .linux, translator: .fex, defaultGraphics: .dxmt,
-                              graphics: [LaunchGraphicsOffer(graphics: .dxmt, options: [])],
+                              graphics: [LaunchGraphicsOffer(graphics: .dxmt, options: [.lowLatency, .frameCap])],
                               lowestRenderPercent: 1, gameMode: true),
         ]
         let engine = choices.engine ?? .rosetta
         let offer = engines.first { $0.engine == engine } ?? engines[0]
         let graphics = choices.graphics.flatMap { chosen in offer.graphics.contains { $0.graphics == chosen } ? chosen : nil }
             ?? offer.defaultGraphics
+        let compatibility = offer.compatibility && choices.compatibility
+        // Wine's own Direct3D takes none of the backend's options.
+        let options = compatibility ? [] : offer.graphics.first { $0.graphics == graphics }?.options ?? []
         let renderPercent = offer.lowestRenderPercent == nil
             ? RenderPercent.native : (choices.renderPercent ?? RenderPercent.native)
         return LaunchSettings(engine: engine, graphics: graphics, rayTracing: choices.rayTracing ?? false,
-                              renderPercent: renderPercent, performanceHud: choices.performanceHud,
+                              compatibility: compatibility,
+                              renderPercent: renderPercent,
+                              metalfxSpatial: options.contains(.metalFxSpatial) && choices.metalfxSpatial,
+                              lowLatency: options.contains(.lowLatency) && choices.lowLatency,
+                              emulateModes: offer.emulateModes && choices.emulateModes,
+                              scrollPercent: choices.scrollPercent ?? ScrollPercent.normal,
+                              performanceHud: choices.performanceHud,
                               gameMode: !offer.gameMode || choices.gameMode ?? true,
+                              frameCap: options.contains(.frameCap)
+                                  ? choices.frameCap.map { $0 == FrameCap.display ? 120 : $0 } : nil,
                               choices: choices, defaultEngine: .rosetta, engines: engines)
     }
 
