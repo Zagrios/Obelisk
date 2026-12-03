@@ -311,8 +311,8 @@ pub struct Choices {
     pub ray_tracing: Option<bool>,
     /// Wine's own Direct3D over OpenGL instead of the backend. Apart from
     /// `graphics`, so a file that keeps it still opens in an older build.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub compatibility: Option<bool>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub compatibility: bool,
     /// A plain integer, so an older build still reads the file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub render_percent: Option<u32>,
@@ -358,6 +358,8 @@ pub enum GraphicsOption {
     MetalFxSpatial,
     /// Its swapchain queues at most one frame ahead of the screen.
     LowLatency,
+    /// Its frame rate holds to a cap.
+    FrameCap,
 }
 
 /// What one engine offers, in the order the player sees it.
@@ -374,8 +376,6 @@ pub struct EngineOffer {
     /// Whether Wine's own Direct3D can render a game instead of a backend,
     /// through OpenGL.
     pub compatibility: bool,
-    /// Whether it can cap a game's frame rate.
-    pub frame_cap: bool,
     /// Whether its Wine can list display modes the screen lacks.
     pub emulate_modes: bool,
 }
@@ -390,8 +390,8 @@ pub struct GraphicsOffer {
 /// Every engine, the translator it has and the backends it renders with.
 /// Rosetta's Wine takes D3DMetal's and DXMT's options and no render
 /// resolution, and its Wine renders through OpenGL too; the Linux engine's
-/// render servers take low input delay alone, and its Wine has Neptune's
-/// Direct3D alone.
+/// render servers take low input delay and a frame cap, and its Wine has
+/// Neptune's Direct3D alone.
 pub const ENGINES: [EngineOffer; 2] = [
     EngineOffer {
         engine: Engine::Rosetta,
@@ -399,17 +399,20 @@ pub const ENGINES: [EngineOffer; 2] = [
         graphics: &[
             GraphicsOffer {
                 graphics: Graphics::D3DMetal,
-                options: &[GraphicsOption::RayTracing],
+                options: &[GraphicsOption::RayTracing, GraphicsOption::FrameCap],
             },
             GraphicsOffer {
                 graphics: Graphics::Dxmt,
-                options: &[GraphicsOption::MetalFxSpatial, GraphicsOption::LowLatency],
+                options: &[
+                    GraphicsOption::MetalFxSpatial,
+                    GraphicsOption::LowLatency,
+                    GraphicsOption::FrameCap,
+                ],
             },
         ],
         lowest_render_percent: None,
         game_mode: true,
         compatibility: true,
-        frame_cap: true,
         emulate_modes: true,
     },
     EngineOffer {
@@ -418,18 +421,17 @@ pub const ENGINES: [EngineOffer; 2] = [
         graphics: &[
             GraphicsOffer {
                 graphics: Graphics::Dxmt,
-                options: &[GraphicsOption::LowLatency],
+                options: &[GraphicsOption::LowLatency, GraphicsOption::FrameCap],
             },
             GraphicsOffer {
                 graphics: Graphics::D3DMetal,
-                options: &[GraphicsOption::LowLatency],
+                options: &[GraphicsOption::LowLatency, GraphicsOption::FrameCap],
             },
         ],
         // wsd keeps the desktop at 640x480 pixels or more: on a Retina MacBook, below about 25 gives the same one.
         lowest_render_percent: Some(1),
         game_mode: true,
         compatibility: false,
-        frame_cap: true,
         emulate_modes: false,
     },
 ];
@@ -476,7 +478,7 @@ impl Choices {
             options: GraphicsOptions {
                 ray_tracing: self.ray_tracing.unwrap_or(options.ray_tracing),
             },
-            compatibility: self.compatibility == Some(true) && offered.compatibility,
+            compatibility: self.compatibility && offered.compatibility,
             metalfx_spatial: false,
             low_latency: false,
             emulate_modes: self.emulate_modes && offered.emulate_modes,
@@ -525,7 +527,7 @@ impl Choices {
             graphics: (applied.graphics != graphics).then_some(applied.graphics),
             ray_tracing: (applied.options.ray_tracing != options.ray_tracing)
                 .then_some(applied.options.ray_tracing),
-            compatibility: applied.compatibility.then_some(true),
+            compatibility: applied.compatibility,
             render_percent: (applied.render_percent != FULL_RENDER_PERCENT)
                 .then_some(applied.render_percent),
             metalfx_spatial: applied.metalfx_spatial,
@@ -638,8 +640,8 @@ pub struct View {
 impl View {
     /// The launch settings of `game`, whose profile is `profile`, with
     /// `choices`, for a player whose locale is `locale`, on a screen that
-    /// refreshes at `display_rate`. Wine's own Direct3D has no frame cap,
-    /// and the player's stays for an engine that has one.
+    /// refreshes at `display_rate`. The player's frame cap stays for a
+    /// backend that takes one.
     fn new(
         game: profile::Game<'_>,
         profile: &Profile,
@@ -651,7 +653,7 @@ impl View {
         settings.locale = locale.map(str::to_owned);
         settings.frame_cap = choices
             .frame_cap
-            .filter(|_| offer(settings.engine).frame_cap && !settings.compatibility)
+            .filter(|_| settings.takes(GraphicsOption::FrameCap))
             .and_then(|cap| frame_cap(cap, display_rate));
         let language =
             locale.and_then(|locale| language_argument(game, &settings.arguments, locale));

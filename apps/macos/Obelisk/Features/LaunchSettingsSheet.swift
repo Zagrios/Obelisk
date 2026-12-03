@@ -151,7 +151,7 @@ final class LaunchSettingsModel: Identifiable {
             switch renderer {
             case .backend(let graphics):
                 choices.graphics = graphics
-                choices.compatibility = nil
+                choices.compatibility = false
             case .compatibility:
                 choices.compatibility = true
             }
@@ -241,7 +241,7 @@ struct LaunchSettingsSheet: View {
                                 ObeliskCardDivider()
                                 emulateModesRow(settings)
                             }
-                            if model.engineOffer?.frameCap == true, !settings.compatibility {
+                            if model.graphicsOffer?.options.contains(.frameCap) == true {
                                 ObeliskCardDivider()
                                 frameCapRow(settings)
                             }
@@ -256,6 +256,23 @@ struct LaunchSettingsSheet: View {
             .scrollBounceBehavior(.basedOnSize)
             Divider()
             footer
+        }
+    }
+
+    /// A row whose switch turns one of the player's choices on or off.
+    private func toggleRow(title: String, detail: String, symbol: String, colors: [Color],
+                           identifier: String, isOn: Bool,
+                           choose: @escaping (inout LaunchChoices, Bool) -> Void) -> some View {
+        ObeliskRow(title: title) {
+            SymbolTile(name: symbol, colors: colors)
+        } detail: {
+            Text(detail)
+        } accessory: {
+            Toggle(title, isOn: Binding(get: { isOn }, set: { on in model.choose { choose(&$0, on) } }))
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .pointerCursor()
+                .accessibilityIdentifier(identifier)
         }
     }
 
@@ -317,19 +334,10 @@ struct LaunchSettingsSheet: View {
     }
 
     private func gameModeRow(_ settings: LaunchSettings) -> some View {
-        ObeliskRow(title: L10n.string("ui.launch_settings.game_mode")) {
-            SymbolTile(name: "gamecontroller.fill", colors: TileColors.green)
-        } detail: {
-            Text(L10n.string("ui.launch_settings.game_mode_detail"))
-        } accessory: {
-            Toggle(L10n.string("ui.launch_settings.game_mode"),
-                   isOn: Binding(get: { settings.gameMode },
-                                 set: { allowed in model.choose { $0.gameMode = allowed } }))
-                .toggleStyle(.switch)
-                .labelsHidden()
-                .pointerCursor()
-                .accessibilityIdentifier("launch-settings-game-mode")
-        }
+        toggleRow(title: L10n.string("ui.launch_settings.game_mode"),
+                  detail: L10n.string("ui.launch_settings.game_mode_detail"),
+                  symbol: "gamecontroller.fill", colors: TileColors.green,
+                  identifier: "launch-settings-game-mode", isOn: settings.gameMode) { $0.gameMode = $1 }
     }
 
     @ViewBuilder
@@ -373,35 +381,17 @@ struct LaunchSettingsSheet: View {
     }
 
     private func rayTracingRow(_ settings: LaunchSettings) -> some View {
-        ObeliskRow(title: L10n.string("ui.launch_settings.ray_tracing")) {
-            SymbolTile(name: "sparkles", colors: TileColors.gold)
-        } detail: {
-            Text(L10n.string("ui.launch_settings.ray_tracing_detail"))
-        } accessory: {
-            Toggle(L10n.string("ui.launch_settings.ray_tracing"),
-                   isOn: Binding(get: { settings.rayTracing },
-                                 set: { rayTracing in model.choose { $0.rayTracing = rayTracing } }))
-                .toggleStyle(.switch)
-                .labelsHidden()
-                .pointerCursor()
-                .accessibilityIdentifier("launch-settings-ray-tracing")
-        }
+        toggleRow(title: L10n.string("ui.launch_settings.ray_tracing"),
+                  detail: L10n.string("ui.launch_settings.ray_tracing_detail"),
+                  symbol: "sparkles", colors: TileColors.gold,
+                  identifier: "launch-settings-ray-tracing", isOn: settings.rayTracing) { $0.rayTracing = $1 }
     }
 
     private func metalfxSpatialRow(_ settings: LaunchSettings) -> some View {
-        ObeliskRow(title: L10n.string("ui.launch_settings.metalfx_spatial")) {
-            SymbolTile(name: "arrow.up.left.and.arrow.down.right", colors: TileColors.blue)
-        } detail: {
-            Text(L10n.string("ui.launch_settings.metalfx_spatial_detail"))
-        } accessory: {
-            Toggle(L10n.string("ui.launch_settings.metalfx_spatial"),
-                   isOn: Binding(get: { settings.metalfxSpatial },
-                                 set: { metalfxSpatial in model.choose { $0.metalfxSpatial = metalfxSpatial } }))
-                .toggleStyle(.switch)
-                .labelsHidden()
-                .pointerCursor()
-                .accessibilityIdentifier("launch-settings-metalfx-spatial")
-        }
+        toggleRow(title: L10n.string("ui.launch_settings.metalfx_spatial"),
+                  detail: L10n.string("ui.launch_settings.metalfx_spatial_detail"),
+                  symbol: "arrow.up.left.and.arrow.down.right", colors: TileColors.blue,
+                  identifier: "launch-settings-metalfx-spatial", isOn: settings.metalfxSpatial) { $0.metalfxSpatial = $1 }
     }
 
     private func scrollPercentRow(_ settings: LaunchSettings) -> some View {
@@ -413,11 +403,7 @@ struct LaunchSettingsSheet: View {
             GlassMenuPicker(title: L10n.string("ui.launch_settings.scroll_percent"),
                             value: ScrollPercent.name(of: settings.scrollPercent),
                             selection: Binding(get: { settings.scrollPercent },
-                                               set: { percent in
-                                                   model.choose {
-                                                       $0.scrollPercent = percent == ScrollPercent.normal ? nil : percent
-                                                   }
-                                               }),
+                                               set: { percent in model.choose { $0.scrollPercent = percent } }),
                             identifier: "launch-settings-scroll-percent") {
                 ForEach(ScrollPercent.steps, id: \.self) { percent in
                     Text(ScrollPercent.name(of: percent)).tag(percent)
@@ -427,35 +413,17 @@ struct LaunchSettingsSheet: View {
     }
 
     private func emulateModesRow(_ settings: LaunchSettings) -> some View {
-        ObeliskRow(title: L10n.string("ui.launch_settings.emulate_modes")) {
-            SymbolTile(name: "rectangle.on.rectangle", colors: TileColors.violet)
-        } detail: {
-            Text(L10n.string("ui.launch_settings.emulate_modes_detail"))
-        } accessory: {
-            Toggle(L10n.string("ui.launch_settings.emulate_modes"),
-                   isOn: Binding(get: { settings.emulateModes },
-                                 set: { emulateModes in model.choose { $0.emulateModes = emulateModes } }))
-                .toggleStyle(.switch)
-                .labelsHidden()
-                .pointerCursor()
-                .accessibilityIdentifier("launch-settings-emulate-modes")
-        }
+        toggleRow(title: L10n.string("ui.launch_settings.emulate_modes"),
+                  detail: L10n.string("ui.launch_settings.emulate_modes_detail"),
+                  symbol: "rectangle.on.rectangle", colors: TileColors.violet,
+                  identifier: "launch-settings-emulate-modes", isOn: settings.emulateModes) { $0.emulateModes = $1 }
     }
 
     private func lowLatencyRow(_ settings: LaunchSettings) -> some View {
-        ObeliskRow(title: L10n.string("ui.launch_settings.low_latency")) {
-            SymbolTile(name: "hand.tap", colors: TileColors.green)
-        } detail: {
-            Text(L10n.string("ui.launch_settings.low_latency_detail"))
-        } accessory: {
-            Toggle(L10n.string("ui.launch_settings.low_latency"),
-                   isOn: Binding(get: { settings.lowLatency },
-                                 set: { lowLatency in model.choose { $0.lowLatency = lowLatency } }))
-                .toggleStyle(.switch)
-                .labelsHidden()
-                .pointerCursor()
-                .accessibilityIdentifier("launch-settings-low-latency")
-        }
+        toggleRow(title: L10n.string("ui.launch_settings.low_latency"),
+                  detail: L10n.string("ui.launch_settings.low_latency_detail"),
+                  symbol: "hand.tap", colors: TileColors.green,
+                  identifier: "launch-settings-low-latency", isOn: settings.lowLatency) { $0.lowLatency = $1 }
     }
 
     private func renderPercentRow(_ settings: LaunchSettings, lowest: UInt32) -> some View {
@@ -496,19 +464,10 @@ struct LaunchSettingsSheet: View {
     }
 
     private func performanceHudRow(_ settings: LaunchSettings) -> some View {
-        ObeliskRow(title: L10n.string("ui.launch_settings.performance_hud")) {
-            SymbolTile(name: "gauge.with.needle.fill", colors: TileColors.violet)
-        } detail: {
-            Text(L10n.string("ui.launch_settings.performance_hud_detail"))
-        } accessory: {
-            Toggle(L10n.string("ui.launch_settings.performance_hud"),
-                   isOn: Binding(get: { settings.performanceHud },
-                                 set: { shown in model.choose { $0.performanceHud = shown } }))
-                .toggleStyle(.switch)
-                .labelsHidden()
-                .pointerCursor()
-                .accessibilityIdentifier("launch-settings-performance-hud")
-        }
+        toggleRow(title: L10n.string("ui.launch_settings.performance_hud"),
+                  detail: L10n.string("ui.launch_settings.performance_hud_detail"),
+                  symbol: "gauge.with.needle.fill", colors: TileColors.violet,
+                  identifier: "launch-settings-performance-hud", isOn: settings.performanceHud) { $0.performanceHud = $1 }
     }
 
     /// When the choices apply, how to forget them, and why the last could not

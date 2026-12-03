@@ -63,8 +63,8 @@ pub struct LaunchChoices {
     pub graphics: Option<LaunchGraphics>,
     #[uniffi(default = None)]
     pub ray_tracing: Option<bool>,
-    #[uniffi(default = None)]
-    pub compatibility: Option<bool>,
+    #[uniffi(default = false)]
+    pub compatibility: bool,
     #[uniffi(default = None)]
     pub render_percent: Option<u32>,
     #[uniffi(default = false)]
@@ -112,6 +112,7 @@ pub enum LaunchGraphicsOption {
     RayTracing,
     MetalFxSpatial,
     LowLatency,
+    FrameCap,
 }
 
 /// One engine's offer.
@@ -130,9 +131,6 @@ pub struct LaunchEngineOffer {
     /// Whether Wine's own Direct3D can render a game there, through OpenGL.
     #[uniffi(default = false)]
     pub compatibility: bool,
-    /// Whether it can cap a game's frame rate.
-    #[uniffi(default = false)]
-    pub frame_cap: bool,
     /// Whether its Wine can list display modes the screen lacks.
     #[uniffi(default = false)]
     pub emulate_modes: bool,
@@ -183,7 +181,6 @@ fn engine_offer(offer: &EngineOffer, default: Graphics) -> LaunchEngineOffer {
         lowest_render_percent: offer.lowest_render_percent,
         game_mode: offer.game_mode,
         compatibility: offer.compatibility,
-        frame_cap: offer.frame_cap,
         emulate_modes: offer.emulate_modes,
     }
 }
@@ -198,6 +195,7 @@ fn graphics_offer(offer: &GraphicsOffer) -> LaunchGraphicsOffer {
                 GraphicsOption::RayTracing => LaunchGraphicsOption::RayTracing,
                 GraphicsOption::MetalFxSpatial => LaunchGraphicsOption::MetalFxSpatial,
                 GraphicsOption::LowLatency => LaunchGraphicsOption::LowLatency,
+                GraphicsOption::FrameCap => LaunchGraphicsOption::FrameCap,
             })
             .collect(),
     }
@@ -331,7 +329,10 @@ mod tests {
         );
         assert_eq!(
             settings.engines[0].graphics[0].options,
-            [LaunchGraphicsOption::RayTracing]
+            [
+                LaunchGraphicsOption::RayTracing,
+                LaunchGraphicsOption::FrameCap
+            ]
         );
         let lowest: Vec<_> = settings
             .engines
@@ -341,76 +342,9 @@ mod tests {
         assert_eq!(lowest, [None, Some(1)]);
     }
 
-    #[test]
-    fn compatibility_mode_crosses_both_ways_on_rosetta_alone() {
-        let library = tempfile::tempdir().unwrap();
-        let choose = |engine| {
-            let view = launch_settings::choose(
-                library.path(),
-                profile::Game::Steam { app_id: 42 },
-                std::path::Path::new("/nowhere"),
-                None,
-                None,
-                LaunchChoices {
-                    engine,
-                    compatibility: Some(true),
-                    ..LaunchChoices::default()
-                }
-                .into(),
-            )
-            .unwrap();
-            LaunchSettings::from(view)
-        };
-
-        let rosetta = choose(None);
-        assert!(rosetta.compatibility);
-        assert_eq!(rosetta.choices.compatibility, Some(true));
-        assert!(rosetta.engines[0].compatibility);
-        let linux = choose(Some(LaunchEngine::Linux));
-        assert!(!linux.compatibility);
-        assert_eq!(linux.choices.compatibility, None);
-        assert!(!linux.engines[1].compatibility);
-    }
-
-    #[test]
-    fn metalfx_spatial_crosses_both_ways_behind_rosetta_s_dxmt_alone() {
-        let library = tempfile::tempdir().unwrap();
-        let choose = |engine, graphics| {
-            LaunchSettings::from(
-                launch_settings::choose(
-                    library.path(),
-                    profile::Game::Steam { app_id: 42 },
-                    std::path::Path::new("/nowhere"),
-                    None,
-                    None,
-                    LaunchChoices {
-                        engine: Some(engine),
-                        graphics: Some(graphics),
-                        metalfx_spatial: true,
-                        ..LaunchChoices::default()
-                    }
-                    .into(),
-                )
-                .unwrap(),
-            )
-        };
-
-        let dxmt = choose(LaunchEngine::Rosetta, LaunchGraphics::Dxmt);
-        assert!(dxmt.metalfx_spatial);
-        assert!(dxmt.choices.metalfx_spatial);
-        assert_eq!(
-            dxmt.engines[0].graphics[1].options,
-            [
-                LaunchGraphicsOption::MetalFxSpatial,
-                LaunchGraphicsOption::LowLatency
-            ]
-        );
-        assert!(!choose(LaunchEngine::Rosetta, LaunchGraphics::D3dMetal).metalfx_spatial);
-        assert!(!choose(LaunchEngine::Linux, LaunchGraphics::Dxmt).metalfx_spatial);
-    }
-
-    #[test]
-    fn emulated_display_modes_cross_both_ways_on_rosetta_alone() {
+    /// The settings `choices` give a game without a profile, kept in an
+    /// empty library.
+    fn chosen(choices: LaunchChoices) -> LaunchSettings {
         let library = tempfile::tempdir().unwrap();
         let view = launch_settings::choose(
             library.path(),
@@ -418,15 +352,60 @@ mod tests {
             std::path::Path::new("/nowhere"),
             None,
             None,
-            LaunchChoices {
-                emulate_modes: true,
-                ..LaunchChoices::default()
-            }
-            .into(),
+            choices.into(),
         )
         .unwrap();
+        LaunchSettings::from(view)
+    }
 
-        let settings = LaunchSettings::from(view);
+    #[test]
+    fn compatibility_mode_crosses_both_ways_on_rosetta_alone() {
+        let with = |engine| LaunchChoices {
+            engine,
+            compatibility: true,
+            ..LaunchChoices::default()
+        };
+
+        let rosetta = chosen(with(None));
+        assert!(rosetta.compatibility);
+        assert!(rosetta.choices.compatibility);
+        assert!(rosetta.engines[0].compatibility);
+        let linux = chosen(with(Some(LaunchEngine::Linux)));
+        assert!(!linux.compatibility);
+        assert!(!linux.choices.compatibility);
+        assert!(!linux.engines[1].compatibility);
+    }
+
+    #[test]
+    fn metalfx_spatial_crosses_both_ways_behind_rosetta_s_dxmt_alone() {
+        let with = |engine, graphics| LaunchChoices {
+            engine: Some(engine),
+            graphics: Some(graphics),
+            metalfx_spatial: true,
+            ..LaunchChoices::default()
+        };
+
+        let dxmt = chosen(with(LaunchEngine::Rosetta, LaunchGraphics::Dxmt));
+        assert!(dxmt.metalfx_spatial);
+        assert!(dxmt.choices.metalfx_spatial);
+        assert_eq!(
+            dxmt.engines[0].graphics[1].options,
+            [
+                LaunchGraphicsOption::MetalFxSpatial,
+                LaunchGraphicsOption::LowLatency,
+                LaunchGraphicsOption::FrameCap,
+            ]
+        );
+        assert!(!chosen(with(LaunchEngine::Rosetta, LaunchGraphics::D3dMetal)).metalfx_spatial);
+        assert!(!chosen(with(LaunchEngine::Linux, LaunchGraphics::Dxmt)).metalfx_spatial);
+    }
+
+    #[test]
+    fn emulated_display_modes_cross_both_ways_on_rosetta_alone() {
+        let settings = chosen(LaunchChoices {
+            emulate_modes: true,
+            ..LaunchChoices::default()
+        });
 
         assert!(settings.emulate_modes);
         assert!(settings.choices.emulate_modes);
@@ -440,22 +419,10 @@ mod tests {
 
     #[test]
     fn a_scroll_speed_crosses_both_ways() {
-        let library = tempfile::tempdir().unwrap();
-        let view = launch_settings::choose(
-            library.path(),
-            profile::Game::Steam { app_id: 42 },
-            std::path::Path::new("/nowhere"),
-            None,
-            None,
-            LaunchChoices {
-                scroll_percent: Some(200),
-                ..LaunchChoices::default()
-            }
-            .into(),
-        )
-        .unwrap();
-
-        let settings = LaunchSettings::from(view);
+        let settings = chosen(LaunchChoices {
+            scroll_percent: Some(200),
+            ..LaunchChoices::default()
+        });
 
         assert_eq!(settings.scroll_percent, 200);
         assert_eq!(settings.choices.scroll_percent, Some(200));
@@ -463,29 +430,20 @@ mod tests {
 
     #[test]
     fn low_input_delay_crosses_both_ways() {
-        let library = tempfile::tempdir().unwrap();
-        let view = launch_settings::choose(
-            library.path(),
-            profile::Game::Steam { app_id: 42 },
-            std::path::Path::new("/nowhere"),
-            None,
-            None,
-            LaunchChoices {
-                engine: Some(LaunchEngine::Linux),
-                low_latency: true,
-                ..LaunchChoices::default()
-            }
-            .into(),
-        )
-        .unwrap();
-
-        let settings = LaunchSettings::from(view);
+        let settings = chosen(LaunchChoices {
+            engine: Some(LaunchEngine::Linux),
+            low_latency: true,
+            ..LaunchChoices::default()
+        });
 
         assert!(settings.low_latency);
         assert!(settings.choices.low_latency);
         assert_eq!(
             settings.engines[1].graphics[0].options,
-            [LaunchGraphicsOption::LowLatency]
+            [
+                LaunchGraphicsOption::LowLatency,
+                LaunchGraphicsOption::FrameCap
+            ]
         );
     }
 
@@ -510,7 +468,13 @@ mod tests {
 
         assert_eq!(settings.frame_cap, Some(48));
         assert_eq!(settings.choices.frame_cap, Some(60));
-        assert!(settings.engines.iter().all(|offer| offer.frame_cap));
+        assert!(
+            settings
+                .engines
+                .iter()
+                .flat_map(|offer| &offer.graphics)
+                .all(|offer| offer.options.contains(&LaunchGraphicsOption::FrameCap))
+        );
     }
 
     #[test]

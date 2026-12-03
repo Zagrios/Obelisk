@@ -154,13 +154,7 @@ impl Adapter for RosettaWine {
         arguments.extend(launched.arguments.iter().cloned());
         let mut environment = environment;
         environment.extend(self::environment(config));
-        let name = match (
-            super::linux_engine::app_name(game.title),
-            Path::new(&launched.executable).file_stem(),
-        ) {
-            (name, Some(stem)) if name.is_empty() => stem.to_string_lossy().into_owned(),
-            (name, _) => name,
-        };
+        let name = super::app_name(game.title, &launched.executable);
         if let Some(bundle) = game_bundle(config, &name) {
             environment.insert(
                 GAME_BUNDLE_VARIABLE.into(),
@@ -298,7 +292,7 @@ fn game_bundle(config: &Config, name: &str) -> Option<PathBuf> {
     let plist = info_plist(name, &id, config.settings.game_mode);
     let info = contents.join("Info.plist");
     if fs::read(&info).ok().as_deref() != Some(plist.as_bytes()) {
-        fs::write(&info, plist).ok()?;
+        obelisk_core::write_atomic(&info, plist.as_bytes()).ok()?;
         // macOS reads a bundle's Info.plist again only once its folder is
         // newer than what it read.
         fs::File::open(&bundle)
@@ -507,9 +501,7 @@ fn environment(config: &Config) -> HashMap<String, String> {
     if config.settings.emulate_modes {
         environment.insert("WINE_OBELISK_EMULATE_MODES".into(), "1".into());
     }
-    if let Some((name, value)) = super::scroll_percent(config) {
-        environment.insert(name, value);
-    }
+    environment.extend(super::scroll_percent(config));
     // DXMT keeps the game's compiled shaders in its prefix, which goes with
     // the game, instead of beside every other game's under one name.
     environment.insert(

@@ -825,6 +825,23 @@ fn typed(arguments: &[String]) -> String {
         .join(" ")
 }
 
+/// The name a game's app shows in the menu bar, the Dock and Cmd-Tab: its
+/// store `title` without the trademark signs stores add ("Rocket League®"),
+/// which Mac apps leave out, or the file name of its program, `executable`,
+/// when the title leaves none.
+fn app_name(title: &str, executable: &str) -> String {
+    let name = title
+        .chars()
+        .filter(|c| !matches!(c, '®' | '™' | '©'))
+        .collect::<String>()
+        .trim()
+        .to_owned();
+    match Path::new(executable).file_stem() {
+        Some(stem) if name.is_empty() => stem.to_string_lossy().into_owned(),
+        _ => name,
+    }
+}
+
 /// How far Wine scrolls a mouse wheel's notch, in whole percent, on either
 /// engine.
 const SCROLL_PERCENT: &str = "WINE_OBELISK_SCROLL_PERCENT";

@@ -7105,7 +7105,7 @@ public struct LaunchChoices: Equatable, Hashable {
     public var engine: LaunchEngine?
     public var graphics: LaunchGraphics?
     public var rayTracing: Bool?
-    public var compatibility: Bool?
+    public var compatibility: Bool
     public var renderPercent: UInt32?
     public var metalfxSpatial: Bool
     public var lowLatency: Bool
@@ -7123,7 +7123,7 @@ public struct LaunchChoices: Equatable, Hashable {
     public init(
         /**
          * What the player adds to the game's command line, as typed.
-         */arguments: String? = nil, engine: LaunchEngine? = nil, graphics: LaunchGraphics? = nil, rayTracing: Bool? = nil, compatibility: Bool? = nil, renderPercent: UInt32? = nil, metalfxSpatial: Bool = false, lowLatency: Bool = false, emulateModes: Bool = false, scrollPercent: UInt16? = nil, performanceHud: Bool = false, gameMode: Bool? = nil, 
+         */arguments: String? = nil, engine: LaunchEngine? = nil, graphics: LaunchGraphics? = nil, rayTracing: Bool? = nil, compatibility: Bool = false, renderPercent: UInt32? = nil, metalfxSpatial: Bool = false, lowLatency: Bool = false, emulateModes: Bool = false, scrollPercent: UInt16? = nil, performanceHud: Bool = false, gameMode: Bool? = nil, 
         /**
          * The most frames a second, 0 for the screen's refresh rate.
          */frameCap: UInt32? = nil) {
@@ -7162,7 +7162,7 @@ public struct FfiConverterTypeLaunchChoices: FfiConverterRustBuffer {
                 engine: FfiConverterOptionTypeLaunchEngine.read(from: &buf), 
                 graphics: FfiConverterOptionTypeLaunchGraphics.read(from: &buf), 
                 rayTracing: FfiConverterOptionBool.read(from: &buf), 
-                compatibility: FfiConverterOptionBool.read(from: &buf), 
+                compatibility: FfiConverterBool.read(from: &buf), 
                 renderPercent: FfiConverterOptionUInt32.read(from: &buf), 
                 metalfxSpatial: FfiConverterBool.read(from: &buf), 
                 lowLatency: FfiConverterBool.read(from: &buf), 
@@ -7179,7 +7179,7 @@ public struct FfiConverterTypeLaunchChoices: FfiConverterRustBuffer {
         FfiConverterOptionTypeLaunchEngine.write(value.engine, into: &buf)
         FfiConverterOptionTypeLaunchGraphics.write(value.graphics, into: &buf)
         FfiConverterOptionBool.write(value.rayTracing, into: &buf)
-        FfiConverterOptionBool.write(value.compatibility, into: &buf)
+        FfiConverterBool.write(value.compatibility, into: &buf)
         FfiConverterOptionUInt32.write(value.renderPercent, into: &buf)
         FfiConverterBool.write(value.metalfxSpatial, into: &buf)
         FfiConverterBool.write(value.lowLatency, into: &buf)
@@ -7232,10 +7232,6 @@ public struct LaunchEngineOffer: Equatable, Hashable {
      */
     public var compatibility: Bool
     /**
-     * Whether it can cap a game's frame rate.
-     */
-    public var frameCap: Bool
-    /**
      * Whether its Wine can list display modes the screen lacks.
      */
     public var emulateModes: Bool
@@ -7257,9 +7253,6 @@ public struct LaunchEngineOffer: Equatable, Hashable {
          * Whether Wine's own Direct3D can render a game there, through OpenGL.
          */compatibility: Bool = false, 
         /**
-         * Whether it can cap a game's frame rate.
-         */frameCap: Bool = false, 
-        /**
          * Whether its Wine can list display modes the screen lacks.
          */emulateModes: Bool = false) {
         self.engine = engine
@@ -7269,7 +7262,6 @@ public struct LaunchEngineOffer: Equatable, Hashable {
         self.lowestRenderPercent = lowestRenderPercent
         self.gameMode = gameMode
         self.compatibility = compatibility
-        self.frameCap = frameCap
         self.emulateModes = emulateModes
     }
 
@@ -7296,7 +7288,6 @@ public struct FfiConverterTypeLaunchEngineOffer: FfiConverterRustBuffer {
                 lowestRenderPercent: FfiConverterOptionUInt32.read(from: &buf), 
                 gameMode: FfiConverterBool.read(from: &buf), 
                 compatibility: FfiConverterBool.read(from: &buf), 
-                frameCap: FfiConverterBool.read(from: &buf), 
                 emulateModes: FfiConverterBool.read(from: &buf)
         )
     }
@@ -7309,7 +7300,6 @@ public struct FfiConverterTypeLaunchEngineOffer: FfiConverterRustBuffer {
         FfiConverterOptionUInt32.write(value.lowestRenderPercent, into: &buf)
         FfiConverterBool.write(value.gameMode, into: &buf)
         FfiConverterBool.write(value.compatibility, into: &buf)
-        FfiConverterBool.write(value.frameCap, into: &buf)
         FfiConverterBool.write(value.emulateModes, into: &buf)
     }
 }
@@ -11940,6 +11930,7 @@ public enum LaunchGraphicsOption: Equatable, Hashable {
     case rayTracing
     case metalFxSpatial
     case lowLatency
+    case frameCap
 
 
 
@@ -11967,6 +11958,8 @@ public struct FfiConverterTypeLaunchGraphicsOption: FfiConverterRustBuffer {
         
         case 3: return .lowLatency
         
+        case 4: return .frameCap
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -11985,6 +11978,10 @@ public struct FfiConverterTypeLaunchGraphicsOption: FfiConverterRustBuffer {
         
         case .lowLatency:
             writeInt(&buf, Int32(3))
+        
+        
+        case .frameCap:
+            writeInt(&buf, Int32(4))
         
         }
     }

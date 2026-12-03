@@ -116,7 +116,7 @@ fn every_kind_of_choices() -> [Choices; 5] {
             engine: Some(Engine::Rosetta),
             graphics: Some(Graphics::D3DMetal),
             ray_tracing: Some(true),
-            compatibility: Some(false),
+            compatibility: false,
             render_percent: Some(100),
             performance_hud: false,
             game_mode: Some(true),
@@ -454,11 +454,15 @@ fn each_engine_has_its_translator_and_each_backend_its_options() {
         for graphics in [Graphics::D3DMetal, Graphics::Dxmt] {
             let options = offer(engine).graphics(graphics).unwrap().options;
             let expected: &[GraphicsOption] = match (engine, graphics) {
-                (Engine::Rosetta, Graphics::D3DMetal) => &[GraphicsOption::RayTracing],
-                (Engine::Rosetta, Graphics::Dxmt) => {
-                    &[GraphicsOption::MetalFxSpatial, GraphicsOption::LowLatency]
+                (Engine::Rosetta, Graphics::D3DMetal) => {
+                    &[GraphicsOption::RayTracing, GraphicsOption::FrameCap]
                 }
-                (Engine::Linux, _) => &[GraphicsOption::LowLatency],
+                (Engine::Rosetta, Graphics::Dxmt) => &[
+                    GraphicsOption::MetalFxSpatial,
+                    GraphicsOption::LowLatency,
+                    GraphicsOption::FrameCap,
+                ],
+                (Engine::Linux, _) => &[GraphicsOption::LowLatency, GraphicsOption::FrameCap],
             };
             assert_eq!(options, expected, "{engine:?} {graphics:?}");
         }
@@ -830,42 +834,35 @@ fn only_rosetta_s_wine_renders_in_compatibility_mode_and_only_on_is_kept() {
         ..Choices::default()
     };
 
-    let rosetta = chosen(OTHER, with(Engine::Rosetta, Some(true)));
+    let rosetta = chosen(OTHER, with(Engine::Rosetta, true));
     assert!(rosetta.settings.compatibility);
     assert_eq!(rosetta.settings.graphics, Graphics::D3DMetal);
-    assert_eq!(rosetta.choices.compatibility, Some(true));
+    assert!(rosetta.choices.compatibility);
 
     // The backend chosen beside it is kept for when it is turned off.
     let dxmt = Choices {
         graphics: Some(Graphics::Dxmt),
-        ..with(Engine::Rosetta, Some(true))
+        ..with(Engine::Rosetta, true)
     };
     assert_eq!(
         chosen(OTHER, dxmt.clone()).choices.graphics,
         Some(Graphics::Dxmt)
     );
 
-    let linux = chosen(OTHER, with(Engine::Linux, Some(true)));
+    let linux = chosen(OTHER, with(Engine::Linux, true));
     assert!(!linux.settings.compatibility);
-    assert_eq!(linux.choices.compatibility, None);
+    assert!(!linux.choices.compatibility);
 
-    let off = chosen(OTHER, with(Engine::Rosetta, Some(false)));
+    let off = chosen(OTHER, with(Engine::Rosetta, false));
     assert!(!off.settings.compatibility);
     assert_eq!(off.choices, Choices::default());
 }
 
 #[test]
 fn only_rosetta_s_dxmt_upscales_through_metalfx_spatial_and_only_on_is_kept() {
-    let directory = tempfile::tempdir().unwrap();
-    let library = directory.path();
-    let install = Path::new("/library/Games/game");
-    let chosen = |engine, graphics, compatibility| {
-        choose(
-            library,
+    let upscaled = |engine, graphics, compatibility| {
+        chosen(
             OTHER,
-            install,
-            None,
-            None,
             Choices {
                 engine: Some(engine),
                 graphics: Some(graphics),
@@ -874,18 +871,17 @@ fn only_rosetta_s_dxmt_upscales_through_metalfx_spatial_and_only_on_is_kept() {
                 ..Choices::default()
             },
         )
-        .unwrap()
     };
 
-    let view = chosen(Engine::Rosetta, Graphics::Dxmt, None);
+    let view = upscaled(Engine::Rosetta, Graphics::Dxmt, false);
     assert!(view.settings.metalfx_spatial);
     assert!(view.choices.metalfx_spatial);
     for (engine, graphics, compatibility) in [
-        (Engine::Rosetta, Graphics::D3DMetal, None),
-        (Engine::Rosetta, Graphics::Dxmt, Some(true)),
-        (Engine::Linux, Graphics::Dxmt, None),
+        (Engine::Rosetta, Graphics::D3DMetal, false),
+        (Engine::Rosetta, Graphics::Dxmt, true),
+        (Engine::Linux, Graphics::Dxmt, false),
     ] {
-        let view = chosen(engine, graphics, compatibility);
+        let view = upscaled(engine, graphics, compatibility);
         assert!(!view.settings.metalfx_spatial, "{engine:?} {graphics:?}");
         assert!(!view.choices.metalfx_spatial, "{engine:?} {graphics:?}");
     }
@@ -893,15 +889,12 @@ fn only_rosetta_s_dxmt_upscales_through_metalfx_spatial_and_only_on_is_kept() {
 
 #[test]
 fn low_input_delay_is_kept_where_its_backend_takes_it() {
-    let directory = tempfile::tempdir().unwrap();
-    let library = directory.path();
-    let install = Path::new("/library/Games/game");
     for (engine, graphics, compatibility, taken) in [
-        (Engine::Rosetta, Graphics::Dxmt, None, true),
-        (Engine::Linux, Graphics::Dxmt, None, true),
-        (Engine::Linux, Graphics::D3DMetal, None, true),
-        (Engine::Rosetta, Graphics::D3DMetal, None, false),
-        (Engine::Rosetta, Graphics::Dxmt, Some(true), false),
+        (Engine::Rosetta, Graphics::Dxmt, false, true),
+        (Engine::Linux, Graphics::Dxmt, false, true),
+        (Engine::Linux, Graphics::D3DMetal, false, true),
+        (Engine::Rosetta, Graphics::D3DMetal, false, false),
+        (Engine::Rosetta, Graphics::Dxmt, true, false),
     ] {
         let choices = Choices {
             engine: Some(engine),
@@ -910,7 +903,7 @@ fn low_input_delay_is_kept_where_its_backend_takes_it() {
             low_latency: true,
             ..Choices::default()
         };
-        let view = choose(library, OTHER, install, None, None, choices).unwrap();
+        let view = chosen(OTHER, choices);
         assert_eq!(view.settings.low_latency, taken, "{engine:?} {graphics:?}");
         assert_eq!(view.choices.low_latency, taken, "{engine:?} {graphics:?}");
     }
@@ -918,16 +911,13 @@ fn low_input_delay_is_kept_where_its_backend_takes_it() {
 
 #[test]
 fn only_rosetta_s_wine_emulates_display_modes_and_only_on_is_kept() {
-    let directory = tempfile::tempdir().unwrap();
-    let library = directory.path();
-    let install = Path::new("/library/Games/game");
     for (engine, taken) in [(Engine::Rosetta, true), (Engine::Linux, false)] {
         let choices = Choices {
             engine: Some(engine),
             emulate_modes: true,
             ..Choices::default()
         };
-        let view = choose(library, OTHER, install, None, None, choices).unwrap();
+        let view = chosen(OTHER, choices);
         assert_eq!(view.settings.emulate_modes, taken, "{engine:?}");
         assert_eq!(view.choices.emulate_modes, taken, "{engine:?}");
     }
@@ -935,9 +925,6 @@ fn only_rosetta_s_wine_emulates_display_modes_and_only_on_is_kept() {
 
 #[test]
 fn a_scroll_speed_outside_the_steps_scrolls_as_wine_does_and_wine_s_own_is_not_kept() {
-    let directory = tempfile::tempdir().unwrap();
-    let library = directory.path();
-    let install = Path::new("/library/Games/game");
     for (percent, applied, kept) in [
         (Some(150), 150, Some(150)),
         (Some(25), 25, Some(25)),
@@ -951,7 +938,7 @@ fn a_scroll_speed_outside_the_steps_scrolls_as_wine_does_and_wine_s_own_is_not_k
             scroll_percent: percent,
             ..Choices::default()
         };
-        let view = choose(library, OTHER, install, None, None, choices).unwrap();
+        let view = chosen(OTHER, choices);
         assert_eq!(view.settings.scroll_percent, applied, "{percent:?}");
         assert_eq!(view.choices.scroll_percent, kept, "{percent:?}");
     }
@@ -992,7 +979,7 @@ fn a_frame_cap_is_kept_as_chosen_and_applies_as_the_screen_allows() {
         ..Choices::default()
     };
 
-    let view = choose(library, OTHER, install, None, Some(144), capped(60, None)).unwrap();
+    let view = choose(library, OTHER, install, None, Some(144), capped(60, false)).unwrap();
     assert_eq!(view.settings.frame_cap, Some(48));
     assert_eq!(view.choices.frame_cap, Some(60));
     assert_eq!(view, of(library, OTHER, install, None, Some(144)));
@@ -1009,7 +996,7 @@ fn a_frame_cap_is_kept_as_chosen_and_applies_as_the_screen_allows() {
         install,
         None,
         Some(120),
-        capped(DISPLAY_FRAME_CAP, None),
+        capped(DISPLAY_FRAME_CAP, false),
     )
     .unwrap();
     assert_eq!(view.settings.frame_cap, Some(120));
@@ -1017,22 +1004,14 @@ fn a_frame_cap_is_kept_as_chosen_and_applies_as_the_screen_allows() {
 
     let linux = Choices {
         engine: Some(Engine::Linux),
-        ..capped(60, None)
+        ..capped(60, false)
     };
     let view = choose(library, OTHER, install, None, Some(120), linux).unwrap();
     assert_eq!(view.settings.frame_cap, Some(60));
     assert_eq!(view.choices.frame_cap, Some(60));
 
     // Wine's own Direct3D has none, and the cap waits for the backend.
-    let view = choose(
-        library,
-        OTHER,
-        install,
-        None,
-        Some(120),
-        capped(60, Some(true)),
-    )
-    .unwrap();
+    let view = choose(library, OTHER, install, None, Some(120), capped(60, true)).unwrap();
     assert_eq!(view.settings.frame_cap, None);
     assert_eq!(view.choices.frame_cap, Some(60));
 }
@@ -1057,7 +1036,7 @@ fn every_choice() -> Choices {
         engine: Some(Engine::Rosetta),
         graphics: Some(Graphics::Dxmt),
         ray_tracing: Some(false),
-        compatibility: Some(true),
+        compatibility: true,
         render_percent: Some(50),
         performance_hud: true,
         game_mode: Some(false),

@@ -39,16 +39,6 @@ fn window_server(environment: &HashMap<String, String>, pid: u32) -> PathBuf {
 /// The launcher's variable that names the game in the menu bar, the Dock and
 /// Cmd-Tab: its name in the store, or its program's file name without one.
 pub(crate) const APP_NAME: &str = "OBELISK_APP_NAME";
-/// A store title as an application name: without the trademark signs stores
-/// add ("Rocket League®"), which Mac apps leave out.
-pub(super) fn app_name(title: &str) -> String {
-    title
-        .chars()
-        .filter(|c| !matches!(c, '®' | '™' | '©'))
-        .collect::<String>()
-        .trim()
-        .to_owned()
-}
 
 /// The guest sees the installation here, and the prefix in its home. Every
 /// folder above a mount must exist in the engine's root: Wine's CreateProcess
@@ -212,15 +202,11 @@ impl Adapter for LinuxEngine {
     ) -> Result<Target, Error> {
         let guest = Guest::of(config, additions.steam_client);
         let executable = guest_path(game.install, &program).ok_or(Error::NotExecutable)?;
-        let name = match (
-            app_name(game.title),
-            Path::new(&launched.executable).file_stem(),
-        ) {
-            (name, Some(stem)) if name.is_empty() => stem.to_string_lossy().into_owned(),
-            (name, _) => name,
-        };
         let mut environment = environment;
-        environment.insert(APP_NAME.to_owned(), name);
+        environment.insert(
+            APP_NAME.to_owned(),
+            super::app_name(game.title, &launched.executable),
+        );
         let install = game.install.canonicalize()?;
         let working_directory = guest_path(&install, Path::new(&launched.working_directory))
             .unwrap_or_else(|| GAME.to_owned());

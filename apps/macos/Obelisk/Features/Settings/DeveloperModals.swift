@@ -382,30 +382,33 @@ final class DeveloperModals {
     nonisolated static func launchSettings(_ choices: LaunchChoices = LaunchChoices()) -> LaunchSettings {
         let engines = [
             LaunchEngineOffer(engine: .rosetta, translator: .rosetta, defaultGraphics: .d3dMetal, graphics: [
-                LaunchGraphicsOffer(graphics: .d3dMetal, options: [.rayTracing]),
-                LaunchGraphicsOffer(graphics: .dxmt, options: [.metalFxSpatial, .lowLatency]),
-            ], lowestRenderPercent: nil, gameMode: true, compatibility: true, frameCap: true,
-               emulateModes: true),
+                LaunchGraphicsOffer(graphics: .d3dMetal, options: [.rayTracing, .frameCap]),
+                LaunchGraphicsOffer(graphics: .dxmt, options: [.metalFxSpatial, .lowLatency, .frameCap]),
+            ], lowestRenderPercent: nil, gameMode: true, compatibility: true, emulateModes: true),
             LaunchEngineOffer(engine: .linux, translator: .fex, defaultGraphics: .dxmt,
-                              graphics: [LaunchGraphicsOffer(graphics: .dxmt, options: [.lowLatency])],
-                              lowestRenderPercent: 1, gameMode: true, frameCap: true),
+                              graphics: [LaunchGraphicsOffer(graphics: .dxmt, options: [.lowLatency, .frameCap])],
+                              lowestRenderPercent: 1, gameMode: true),
         ]
         let engine = choices.engine ?? .rosetta
         let offer = engines.first { $0.engine == engine } ?? engines[0]
         let graphics = choices.graphics.flatMap { chosen in offer.graphics.contains { $0.graphics == chosen } ? chosen : nil }
             ?? offer.defaultGraphics
+        let compatibility = offer.compatibility && choices.compatibility
+        // Wine's own Direct3D takes none of the backend's options.
+        let options = compatibility ? [] : offer.graphics.first { $0.graphics == graphics }?.options ?? []
         let renderPercent = offer.lowestRenderPercent == nil
             ? RenderPercent.native : (choices.renderPercent ?? RenderPercent.native)
         return LaunchSettings(engine: engine, graphics: graphics, rayTracing: choices.rayTracing ?? false,
-                              compatibility: offer.compatibility && choices.compatibility == true,
+                              compatibility: compatibility,
                               renderPercent: renderPercent,
-                              metalfxSpatial: engine == .rosetta && graphics == .dxmt && choices.metalfxSpatial,
-                              lowLatency: (engine == .linux || graphics == .dxmt) && choices.lowLatency,
+                              metalfxSpatial: options.contains(.metalFxSpatial) && choices.metalfxSpatial,
+                              lowLatency: options.contains(.lowLatency) && choices.lowLatency,
                               emulateModes: offer.emulateModes && choices.emulateModes,
                               scrollPercent: choices.scrollPercent ?? ScrollPercent.normal,
                               performanceHud: choices.performanceHud,
                               gameMode: !offer.gameMode || choices.gameMode ?? true,
-                              frameCap: offer.frameCap ? choices.frameCap.map { $0 == FrameCap.display ? 120 : $0 } : nil,
+                              frameCap: options.contains(.frameCap)
+                                  ? choices.frameCap.map { $0 == FrameCap.display ? 120 : $0 } : nil,
                               choices: choices, defaultEngine: .rosetta, engines: engines)
     }
 

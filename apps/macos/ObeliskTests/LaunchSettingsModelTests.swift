@@ -6,7 +6,7 @@ final class LaunchSettingsModelTests: XCTestCase {
                                  engine: LaunchEngine = .rosetta) -> LaunchSettings {
         LaunchSettings(
             engine: engine, graphics: engine == .rosetta ? choices.graphics ?? .d3dMetal : .dxmt, rayTracing: true,
-            compatibility: engine == .rosetta && choices.compatibility == true,
+            compatibility: engine == .rosetta && choices.compatibility,
             renderPercent: engine == .linux ? choices.renderPercent ?? RenderPercent.native : RenderPercent.native,
             metalfxSpatial: engine == .rosetta && choices.graphics == .dxmt && choices.metalfxSpatial,
             performanceHud: choices.performanceHud, gameMode: choices.gameMode ?? true,
@@ -15,8 +15,8 @@ final class LaunchSettingsModelTests: XCTestCase {
                 LaunchEngineOffer(
                     engine: .rosetta, translator: .rosetta, defaultGraphics: .d3dMetal,
                     graphics: [
-                        LaunchGraphicsOffer(graphics: .d3dMetal, options: [.rayTracing]),
-                        LaunchGraphicsOffer(graphics: .dxmt, options: [.metalFxSpatial, .lowLatency]),
+                        LaunchGraphicsOffer(graphics: .d3dMetal, options: [.rayTracing, .frameCap]),
+                        LaunchGraphicsOffer(graphics: .dxmt, options: [.metalFxSpatial, .lowLatency, .frameCap]),
                     ],
                     lowestRenderPercent: nil, gameMode: true, compatibility: true
                 ),
@@ -43,7 +43,7 @@ final class LaunchSettingsModelTests: XCTestCase {
         )
         await model.appear()
         XCTAssertFalse(model.isCustomized)
-        XCTAssertEqual(model.graphicsOffer?.options, [.rayTracing])
+        XCTAssertEqual(model.graphicsOffer?.options, [.rayTracing, .frameCap])
 
         model.choose { $0.engine = .linux }
         await fulfillment(of: [saving], timeout: 2)
@@ -91,7 +91,7 @@ final class LaunchSettingsModelTests: XCTestCase {
             }
         )
         await model.appear()
-        XCTAssertEqual(model.graphicsOffer?.options, [.metalFxSpatial, .lowLatency])
+        XCTAssertEqual(model.graphicsOffer?.options, [.metalFxSpatial, .lowLatency, .frameCap])
 
         model.choose { $0.metalfxSpatial = true }
         try await waitUntil { model.settings?.metalfxSpatial == true }
