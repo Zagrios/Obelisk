@@ -121,6 +121,7 @@ impl Fixture {
             platform: None,
             chosen: None,
             directory: self.locations.library.join("Games/Xbox"),
+            version: Default::default(),
         }
     }
 }
@@ -196,6 +197,7 @@ fn a_game_session_of_a_build_runs_in_its_prefix_from_xbox_s_session_folder() {
         platform: Platform::Windows,
         total_bytes: 100,
         needs_verification: false,
+        version: Default::default(),
     };
     let prefix = PathBuf::from("/library/Prefixes/xbox-BQVQTL3PCH05-windows");
     let configuration = fixture

@@ -11,6 +11,7 @@ use crate::{
     steam::{Product, Steam, Store},
     supervisor::{FailureReason, Phase},
 };
+use obelisk_core::Version;
 use std::{
     collections::VecDeque,
     sync::{
@@ -207,6 +208,7 @@ impl super::Content<Steam> for Content {
                     .join(steam_kit::client::installation_directory_name(
                         transfer.game(),
                         platform,
+                        &transfer.version,
                     ));
             std::fs::create_dir_all(&directory).unwrap();
             self.0.with(|script| {
@@ -223,6 +225,7 @@ impl super::Content<Steam> for Content {
                 platform,
                 total_bytes: 100,
                 needs_verification: false,
+                version: transfer.version.clone(),
             })
         })
     }
@@ -296,7 +299,11 @@ impl super::Content<Steam> for Content {
         (!without_cloud).then(|| Box::new(Content(self.0.clone())) as _)
     }
     fn directory_name(&self, receipt: &Receipt<Steam>) -> String {
-        steam_kit::client::installation_directory_name(receipt.game(), receipt.platform)
+        steam_kit::client::installation_directory_name(
+            receipt.game(),
+            receipt.platform,
+            &receipt.version,
+        )
     }
     fn relocated(&self, receipt: &Receipt<Steam>, from: &Path) -> Result<(), String> {
         let mut script = self.0.script.lock().unwrap();
@@ -562,7 +569,9 @@ impl Fixture {
                 .iter()
                 .map(|platform| {
                     let installation = games.join(steam_kit::client::installation_directory_name(
-                        620, *platform,
+                        620,
+                        *platform,
+                        &obelisk_core::Version::current(),
                     ));
                     std::fs::create_dir_all(&installation).unwrap();
                     receipt(&installation, *platform)
@@ -610,12 +619,14 @@ impl Fixture {
             platform: Some(platform),
             chosen: None,
             directory: self.root.join("Games/Steam"),
+            version: Default::default(),
         }
     }
     fn offer(&self) -> Offer<Steam> {
         Offer {
             product: portal(),
             name: "Portal 2".into(),
+            version: Default::default(),
         }
     }
     fn receipt(&self) -> Receipt<Steam> {
@@ -688,6 +699,7 @@ fn receipt(directory: &Path, platform: Platform) -> Receipt<Steam> {
         platform,
         total_bytes: 100,
         needs_verification: false,
+        version: Default::default(),
     }
 }
 
@@ -1462,7 +1474,8 @@ async fn a_launch_that_needs_a_transfer_keeps_the_queued_install_of_the_game_s_o
         fixture.installations.state().queued,
         [QueuedTransfer {
             game: 620,
-            build: Some(Platform::Windows)
+            build: Some(Platform::Windows),
+            version: Default::default(),
         }]
     );
 
@@ -2246,6 +2259,113 @@ async fn an_install_of_the_other_build_leaves_the_installed_one_beside_it() {
 }
 
 #[tokio::test]
+async fn a_version_installs_beside_the_current_one_in_a_folder_of_its_own() {
+    let fixture = Fixture::new(true).await;
+    let beta = Offer {
+        version: Version::branch("beta"),
+        ..fixture.offer()
+    };
+    fixture.installations.install(beta.clone());
+    idle(&fixture.installations).await;
+    let receipts = fixture.installations.state().receipts;
+    assert_eq!(ids(&receipts), ["620-macos", "620-macos@beta"]);
+    assert!(receipts[1].directory.ends_with("steam-620-macos-beta"));
+    assert_eq!(receipts[1].version, Version::branch("beta"));
+    assert_eq!(fixture.saved()[1].version, Version::branch("beta"));
+    // The queue names the version beside its game.
+    assert_eq!(receipts[1].transfer().shown_name(), "Portal 2 (beta)");
+
+    // Asked again, the version goes over its own installation in place.
+    fixture.installations.install(beta);
+    idle(&fixture.installations).await;
+    assert_eq!(fixture.installations.state().receipts.len(), 2);
+    let transfers = fixture.fake.with(|script| script.transfers.clone());
+    assert_eq!(transfers.len(), 2);
+    assert_eq!(transfers[1].platform, Some(Platform::Mac));
+    assert_eq!(transfers[1].version, Version::branch("beta"));
+}
+
+#[tokio::test]
+async fn a_stopped_download_of_one_version_never_resumes_as_another() {
+    let fixture = Fixture::new(false).await;
+    fixture.fake.with(|script| {
+        script
+            .downloads
+            .push_back(Err(Failure::Failed("backend.steam.content.network".into())))
+    });
+    let beta = Offer {
+        version: Version::branch("beta"),
+        ..fixture.offer()
+    };
+    fixture.installations.install(beta);
+    idle(&fixture.installations).await;
+    let stopped = fixture.installations.state().last_download.unwrap();
+    assert_eq!(stopped.version, Version::branch("beta"));
+
+    fixture.installations.install(fixture.offer());
+    idle(&fixture.installations).await;
+    let receipts = fixture.installations.state().receipts;
+    assert_eq!(ids(&receipts), ["620-macos"]);
+    // The beta's files wait to be resumed or deleted.
+    let incomplete = fixture.installations.state().incomplete;
+    assert_eq!(ids(&incomplete), ["620-macos@beta"]);
+}
+
+/// A past build of Portal 2, which Steam never serves.
+fn past_build() -> Version {
+    Version {
+        branch: None,
+        build: Some(obelisk_core::version::PastBuild {
+            id: "17867434".into(),
+            name: "1.2".into(),
+        }),
+    }
+}
+
+#[tokio::test]
+async fn a_version_the_storefront_does_not_serve_fails_before_its_transfer_begins() {
+    let fixture = Fixture::new(false).await;
+    fixture.installations.install(Offer {
+        version: past_build(),
+        ..fixture.offer()
+    });
+    idle(&fixture.installations).await;
+    let state = fixture.installations.state();
+    assert!(state.receipts.is_empty());
+    assert_eq!(
+        state.report,
+        Some(Report::Storefront(
+            obelisk_core::version::VERSION_UNAVAILABLE.into()
+        ))
+    );
+    assert_eq!(state.transfer.unwrap().state, TransferState::Failed);
+    assert!(fixture.fake.with(|script| script.transfers.is_empty()));
+}
+
+#[tokio::test]
+async fn a_past_build_is_never_asked_for_a_newer_one() {
+    let fixture = Fixture::new(true).await;
+    let directory = fixture
+        .root
+        .join("Games/Steam/steam-620-macos-build-17867434");
+    std::fs::create_dir_all(&directory).unwrap();
+    let past = Receipt {
+        version: past_build(),
+        ..receipt(&directory, Platform::Mac)
+    };
+    let file = fixture.root.join("steam-installations-42.json");
+    save(&file, &[fixture.receipt(), past]).unwrap();
+    let installations = fixture.reload_through(file, fixture.fake.clone());
+    fixture.fake.with(|script| script.newer.push(620));
+    installations.check_updates();
+    eventually(|| fixture.fake.with(|script| !script.checks.is_empty())).await;
+    idle(&installations).await;
+    // Only the current version was asked about, and only it updates.
+    assert_eq!(fixture.fake.with(|script| script.checks.clone()), [620]);
+    eventually(|| installations.state().updates == ["620-macos"]).await;
+}
+
+#[tokio::test]
 async fn an_install_of_the_mac_build_beside_the_windows_one_is_steams_pick() {
     let fixture = Fixture::new(false).await;
     fixture
@@ -2486,6 +2606,7 @@ impl Fixture {
             .join(steam_kit::client::installation_directory_name(
                 620,
                 Platform::Mac,
+                &obelisk_core::Version::current(),
             ));
         (chosen, installation)
     }
@@ -2537,6 +2658,7 @@ async fn choosing_another_games_folder_moves_each_installation_there_through_the
             language: "french".into(),
         },
         name: "Dota 2".into(),
+        version: Default::default(),
     });
     idle(&fixture.installations).await;
     let receipts = fixture.installations.state().receipts;
@@ -2625,6 +2747,7 @@ async fn a_new_installation_still_waiting_goes_to_the_chosen_folder() {
             language: "french".into(),
         },
         name: "Dota 2".into(),
+        version: Default::default(),
     });
     eventually(|| fixture.installations.state().downloading).await;
     fixture.installations.install(fixture.offer());

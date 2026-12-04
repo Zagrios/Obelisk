@@ -22,11 +22,16 @@ fn portal(platform: Platform) -> Receipt<Steam> {
         name: "Portal 2".into(),
         directory: format!(
             "{PREVIOUS}/{}",
-            steam_kit::client::installation_directory_name(620, platform)
+            steam_kit::client::installation_directory_name(
+                620,
+                platform,
+                &obelisk_core::Version::current()
+            )
         ),
         platform,
         total_bytes: 7,
         needs_verification: false,
+        version: Default::default(),
     }
 }
 
@@ -46,6 +51,7 @@ fn sandbox_game(platform: Platform) -> Receipt<Epic> {
         platform,
         total_bytes: 7,
         needs_verification: false,
+        version: Default::default(),
     }
 }
 
@@ -58,11 +64,16 @@ fn witcher(platform: Platform) -> Receipt<Gog> {
         name: "The Witcher".into(),
         directory: format!(
             "{PREVIOUS}/{}",
-            gog_kit::client::installation_directory_name("1207658924", platform)
+            gog_kit::client::installation_directory_name(
+                "1207658924",
+                platform,
+                &obelisk_core::Version::current()
+            )
         ),
         platform,
         total_bytes: 7,
         needs_verification: false,
+        version: Default::default(),
     }
 }
 
@@ -236,6 +247,7 @@ fn an_update_goes_over_its_installation_in_the_folder_it_sits_in() {
             platform: Some(Platform::Mac),
             chosen: None,
             directory: PREVIOUS.into(),
+            version: Default::default(),
         },
     );
     updates(
@@ -250,6 +262,7 @@ fn an_update_goes_over_its_installation_in_the_folder_it_sits_in() {
             platform: Some(Platform::Windows),
             chosen: None,
             directory: PREVIOUS.into(),
+            version: Default::default(),
         },
     );
     updates(
@@ -262,6 +275,7 @@ fn an_update_goes_over_its_installation_in_the_folder_it_sits_in() {
             platform: Some(Platform::Windows),
             chosen: None,
             directory: PREVIOUS.into(),
+            version: Default::default(),
         },
     );
 }
@@ -292,6 +306,7 @@ fn a_transfer_lands_on_its_games_installation_of_its_platform_or_any_while_the_s
     let picked = Offer::<Steam> {
         product: portal(Platform::Mac).product,
         name: "Portal 2".into(),
+        version: Default::default(),
     }
     .transfer("/library/Games/Steam".into());
     assert!(picked.lands_on(&portal(Platform::Mac)) && picked.lands_on(&portal(Platform::Windows)));

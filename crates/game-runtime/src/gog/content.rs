@@ -9,7 +9,7 @@ use crate::{
     sessions::{Admission, Failure, Storefront as _, failed},
 };
 use gog_kit::{GogError, client::Client as GogClient};
-use obelisk_core::{Platform, installation::TransferProgress};
+use obelisk_core::{Platform, Version, installation::TransferProgress};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -22,14 +22,16 @@ pub trait Network: Send + Sync + 'static {
     fn prepare(&self) -> BoxFuture<'_, Result<(), Failure>>;
     /// The account the session is signed in to now.
     fn account_id(&self) -> BoxFuture<'_, Result<String, Failure>>;
-    /// The build a Transfer without a platform installs, with the depots of
-    /// `language`: the one its player `chosen`, else the Mac build when its
-    /// game runs natively on Apple silicon, else the Windows build.
+    /// The build of `version` a Transfer without a platform installs, with
+    /// the depots of `language`: the one its player `chosen`, else the Mac
+    /// build when its game runs natively on Apple silicon, else the Windows
+    /// build.
     fn platform<'a>(
         &'a self,
         product: &'a Product,
         language: &'a str,
         chosen: Option<Platform>,
+        version: &'a Version,
     ) -> BoxFuture<'a, Result<Platform, Failure>>;
     /// Runs `transfer` into the folder it names, with the depots of `language`.
     fn download<'a>(
@@ -39,7 +41,8 @@ pub trait Network: Send + Sync + 'static {
     ) -> BoxFuture<'a, Result<gog_kit::client::Installation, Failure>>;
     fn progress(&self) -> Option<TransferProgress>;
     fn cancel(&self);
-    /// Whether GOG's current build differs from the one `receipt` installed.
+    /// Whether GOG's build of `receipt`'s version differs from the one it
+    /// installed.
     fn update_available<'a>(
         &'a self,
         receipt: &'a Receipt<Gog>,
@@ -63,9 +66,10 @@ impl Network for GogClient {
         product: &'a Product,
         language: &'a str,
         chosen: Option<Platform>,
+        version: &'a Version,
     ) -> BoxFuture<'a, Result<Platform, Failure>> {
         Box::pin(async move {
-            GogClient::platform(self, &product.product_id, language, chosen)
+            GogClient::platform(self, &product.product_id, language, chosen, version)
                 .await
                 .map_err(failed)
         })
@@ -86,6 +90,7 @@ impl Network for GogClient {
                 &transfer.product.product_id,
                 platform,
                 language,
+                &transfer.version,
                 &transfer.directory,
             )
             .await
@@ -107,6 +112,7 @@ impl Network for GogClient {
                 self,
                 &receipt.product.product_id,
                 receipt.platform,
+                &receipt.version,
                 Path::new(&receipt.directory),
             )
             .await
@@ -168,7 +174,12 @@ impl<N: Network> installations::Content<Gog> for Content<N> {
                 None => {
                     let platform = self
                         .network
-                        .platform(&transfer.product, &self.language, transfer.chosen)
+                        .platform(
+                            &transfer.product,
+                            &self.language,
+                            transfer.chosen,
+                            &transfer.version,
+                        )
                         .await;
                     self.credentials.save_later();
                     platform
@@ -193,6 +204,7 @@ impl<N: Network> installations::Content<Gog> for Content<N> {
                 platform: installed.platform,
                 total_bytes: installed.total_bytes,
                 needs_verification: false,
+                version: transfer.version.clone(),
             })
         })
     }
@@ -228,7 +240,11 @@ impl<N: Network> installations::Content<Gog> for Content<N> {
         })
     }
     fn directory_name(&self, receipt: &Receipt<Gog>) -> String {
-        gog_kit::client::installation_directory_name(&receipt.product.product_id, receipt.platform)
+        gog_kit::client::installation_directory_name(
+            &receipt.product.product_id,
+            receipt.platform,
+            &receipt.version,
+        )
     }
     /// Its installer scripts ran with the old folder: they run again with
     /// the new one at the next launch.

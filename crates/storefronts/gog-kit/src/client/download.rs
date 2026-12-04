@@ -12,6 +12,7 @@ use obelisk_core::{
     installation::{self, Destination, InstallFailure, InstalledFiles, TransferError},
     platform::Platform,
     transfer::{TransferBusy, TransferContext, Transfers},
+    version::{PastBuild, Version},
 };
 use serde::{Deserialize, Serialize};
 
@@ -135,14 +136,15 @@ struct Prepared {
     user_id: String,
 }
 
-/// The build Obelisk installs of `product_id` for `platform` (`osx` or
-/// `windows`), and its manifest.
-async fn current_build(
+/// The build of `version` Obelisk installs of `product_id` for `platform`
+/// (`osx` or `windows`), and its manifest.
+async fn version_build(
     api: &Api,
     product_id: &str,
     platform: &str,
+    version: &Version,
 ) -> Result<(BuildManifest, String), GogError> {
-    let build = listed_build(api, product_id, platform).await?;
+    let build = listed_build(api, product_id, platform, version).await?;
     Ok((
         build_manifest(api, product_id, &build).await?,
         build.version_name,
@@ -162,9 +164,23 @@ async fn build_manifest(
     Ok(manifest)
 }
 
-/// The build Obelisk installs of `product_id` for `platform`, as GOG lists
-/// it, before its manifest is read.
-async fn listed_build(api: &Api, product_id: &str, platform: &str) -> Result<Build, GogError> {
+/// The build of `version` Obelisk installs of `product_id` for `platform`, as
+/// GOG lists it, before its manifest is read.
+async fn listed_build(
+    api: &Api,
+    product_id: &str,
+    platform: &str,
+    version: &Version,
+) -> Result<Build, GogError> {
+    listed_builds(api, product_id, platform)
+        .await?
+        .of(version)
+        .ok_or(GogError::NoBuild)
+}
+
+/// Every build GOG lists of `product_id` for `platform` without a
+/// password, the newest first. None is a product GOG has no build of.
+async fn listed_builds(api: &Api, product_id: &str, platform: &str) -> Result<Builds, GogError> {
     let mut url = endpoint(
         &api.content,
         &["products", product_id, "os", platform, "builds"],
@@ -180,8 +196,7 @@ async fn listed_build(api: &Api, product_id: &str, platform: &str) -> Result<Bui
         return Err(GogError::NoBuild);
     }
     check_status(response.status())?;
-    let builds: Builds = crate::http::bounded_json(response, 16 * 1024 * 1024).await?;
-    builds.current().ok_or(GogError::NoBuild)
+    crate::http::bounded_json(response, 16 * 1024 * 1024).await
 }
 
 /// `listed_build`, none when GOG has no such build.
@@ -189,8 +204,9 @@ async fn present_build(
     api: &Api,
     product_id: &str,
     platform: &str,
+    version: &Version,
 ) -> Result<Option<Build>, GogError> {
-    match listed_build(api, product_id, platform).await {
+    match listed_build(api, product_id, platform, version).await {
         Ok(build) => Ok(Some(build)),
         Err(GogError::NoBuild) => Ok(None),
         Err(error) => Err(error),
@@ -342,6 +358,7 @@ impl Client {
         product_id: &str,
         language: &str,
         chosen: Option<Platform>,
+        version: &Version,
     ) -> Result<Platform, GogError> {
         self.build_choice
             .pick(async |pick| {
@@ -352,6 +369,7 @@ impl Client {
                     client: self,
                     product_id,
                     language,
+                    version,
                 };
                 pick.of_choice(&game, chosen).await
             })
@@ -369,10 +387,12 @@ impl Client {
         product_id: &str,
         language: &str,
     ) -> Result<GameDetails, GogError> {
+        let current = Version::current();
         let game = CurrentBuilds {
             client: self,
             product_id,
             language,
+            version: &current,
         };
         let offered = game.builds().await?;
         let both_builds = offered.both();
@@ -413,13 +433,35 @@ impl Client {
         Ok(depots.iter().map(|depot| depot.size).sum())
     }
 
-    /// Whether GOG's current build of the game differs from the one installed
-    /// in `directory`. An installation whose receipt is gone needs its
-    /// Transfer too. It reads GOG's public build list only.
+    /// Every build GOG lists of the game for `platform` that Obelisk may
+    /// install, the newest first: generation 2 builds of the default branch
+    /// and of the branches open without a password.
+    pub async fn builds(
+        &self,
+        product_id: &str,
+        platform: Platform,
+    ) -> Result<Vec<ListedBuild>, GogError> {
+        if !valid_product_id(product_id) {
+            return Err(GogError::Protocol);
+        }
+        let listed =
+            match listed_builds(&self.tokens.api, product_id, content_platform(platform)).await {
+                Ok(listed) => listed,
+                Err(GogError::NoBuild) => return Ok(Vec::new()),
+                Err(error) => return Err(error),
+            };
+        Ok(ListedBuild::of(listed))
+    }
+
+    /// Whether GOG's build of the game's `version` differs from the one
+    /// installed in `directory`. An installation
+    /// whose receipt is gone needs its Transfer too. It reads GOG's public
+    /// build list only.
     pub async fn update_available(
         &self,
         product_id: &str,
         platform: Platform,
+        version: &Version,
         directory: &Path,
     ) -> Result<bool, GogError> {
         if !valid_product_id(product_id) {
@@ -430,28 +472,34 @@ impl Client {
         else {
             return Ok(true);
         };
-        let current =
-            listed_build(&self.tokens.api, product_id, content_platform(platform)).await?;
+        let current = listed_build(
+            &self.tokens.api,
+            product_id,
+            content_platform(platform),
+            version,
+        )
+        .await?;
         // A build without its identity cannot be compared.
         Ok(!current.build_id.is_empty()
             && !installed.build_id.is_empty()
             && current.build_id != installed.build_id)
     }
 
-    /// Installs `product_id`'s current build for `platform`, with the depots
-    /// of `language`, in its dedicated folder under `parent`, or updates and
-    /// repairs the installation there.
+    /// Installs `product_id`'s build of `version` for `platform`, with the
+    /// depots of `language`, in its dedicated folder under `parent`, or
+    /// updates and repairs the installation there.
     pub async fn download(
         &self,
         product_id: &str,
         platform: Platform,
         language: &str,
+        version: &Version,
         parent: &Path,
     ) -> Result<Installation, GogError> {
         if !valid_product_id(product_id) || language.is_empty() || language.len() > 32 {
             return Err(GogError::Protocol);
         }
-        let directory = installation_directory_name(product_id, platform);
+        let directory = installation_directory_name(product_id, platform, version);
         installation::install(
             &self.downloads,
             product_id,
@@ -461,7 +509,7 @@ impl Client {
             },
             |_, cancel| async move {
                 let prepared = cancel
-                    .race(self.prepare_download(product_id, platform, language))
+                    .race(self.prepare_download(product_id, platform, language, version))
                     .await??;
                 // A revoked account withdraws nothing: the receipt stays until
                 // the installation lock is taken.
@@ -488,11 +536,12 @@ impl Client {
         product_id: &str,
         platform: Platform,
         language: &str,
+        version: &Version,
     ) -> Result<Prepared, GogError> {
         let user_id = self.credentials().await?.user_id;
         let api = &self.tokens.api;
         let ((manifest, version_name), owned) = tokio::try_join!(
-            current_build(api, product_id, content_platform(platform)),
+            version_build(api, product_id, content_platform(platform), version),
             self.with_access_token(|token| async move { owned(api, &token).await }),
         )?;
         let (products, depots) = owned_depots(&manifest, &owned, language)?;
@@ -680,8 +729,108 @@ impl Client {
     }
 }
 
-/// The dedicated directory name for one GOG installation. The host relies on
-/// this exact scheme to recognise and remove installations it created.
-pub fn installation_directory_name(product_id: &str, platform: Platform) -> String {
-    format!("gog-{product_id}-{}", PLATFORM.name(platform))
+/// The dedicated directory name for one GOG installation of `version`. The
+/// host relies on this exact scheme to recognise and remove installations it
+/// created.
+pub fn installation_directory_name(
+    product_id: &str,
+    platform: Platform,
+    version: &Version,
+) -> String {
+    format!(
+        "gog-{product_id}-{}{}",
+        PLATFORM.name(platform),
+        version.folder_suffix()
+    )
+}
+
+/// One build GOG lists of a game for a platform, which a player may install.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedBuild {
+    /// What installs it: the current version for the newest build of the
+    /// default branch, the branch for the newest of another, else the past
+    /// build itself.
+    pub version: Version,
+    /// What its publisher calls it, such as `2.31a`.
+    pub version_name: String,
+    /// When GOG published it, in seconds since 1970.
+    pub published_at: Option<u64>,
+}
+
+impl ListedBuild {
+    /// The builds of `listed` Obelisk may install, in GOG's order, the
+    /// newest first. A branch is followed from its newest build, as
+    /// `Builds::of` takes it; one whose newest build is of generation 1
+    /// offers its older builds alone.
+    fn of(listed: Builds) -> Vec<Self> {
+        let mut heads: Vec<Option<String>> = Vec::new();
+        listed
+            .items
+            .into_iter()
+            .filter_map(|build| {
+                let newest = !heads.contains(&build.branch);
+                if newest {
+                    heads.push(build.branch.clone());
+                }
+                if build.generation != 2 || build.build_id.is_empty() {
+                    return None;
+                }
+                Some(ListedBuild {
+                    version: Version {
+                        build: (!newest).then(|| PastBuild {
+                            id: build.build_id,
+                            name: build.version_name.clone(),
+                        }),
+                        branch: build.branch,
+                    },
+                    published_at: build
+                        .date_published
+                        .as_deref()
+                        .and_then(obelisk_core::date::unix_seconds),
+                    version_name: build.version_name,
+                })
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod listing_tests {
+    use super::*;
+
+    #[test]
+    fn the_newest_build_of_each_branch_follows_it_and_the_older_ones_stay_as_they_are() {
+        let listed: Builds = serde_json::from_value(serde_json::json!({"items": [
+            {"build_id": "6", "branch": null, "generation": 2, "version_name": "2.5",
+             "date_published": "2026-10-22T15:28:42+0000"},
+            {"build_id": "5", "branch": "legacy", "generation": 1, "version_name": "1.7"},
+            {"build_id": "4", "branch": null, "generation": 2, "version_name": "2.31a"},
+            {"build_id": "3", "branch": "legacy", "generation": 2, "version_name": "1.63"},
+            {"build_id": "2", "branch": "Next-gen", "generation": 2, "version_name": "4.04b"},
+            {"build_id": "1", "branch": null, "generation": 1, "version_name": "1.0"},
+        ]}))
+        .unwrap();
+        let builds = ListedBuild::of(listed);
+        let past = |id: &str, name: &str, branch: Option<&str>| Version {
+            branch: branch.map(str::to_owned),
+            build: Some(PastBuild {
+                id: id.into(),
+                name: name.into(),
+            }),
+        };
+        let versions: Vec<_> = builds.iter().map(|build| build.version.clone()).collect();
+        assert_eq!(
+            versions,
+            [
+                Version::current(),
+                past("4", "2.31a", None),
+                // The legacy branch's newest build is of generation 1.
+                past("3", "1.63", Some("legacy")),
+                Version::branch("Next-gen"),
+            ]
+        );
+        assert_eq!(builds[0].version_name, "2.5");
+        assert_eq!(builds[0].published_at, Some(1_792_682_922));
+        assert_eq!(builds[1].published_at, None);
+    }
 }

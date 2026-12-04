@@ -12,6 +12,7 @@ use std::{
 
 use md5::{Digest as _, Md5};
 use obelisk_core::{
+    Version,
     install::hex,
     testing::{Cdn, Reply as CdnReply, reaching},
 };
@@ -371,7 +372,10 @@ async fn a_mac_build_whose_program_holds_an_arm64_slice_is_picked_and_its_downlo
     let gog = Gog::answering(replies);
     let client = signed_in_reaching(gog.api.clone(), reaching(&[&build.cdn]));
 
-    let platform = client.platform("7", "en-US", None).await.unwrap();
+    let platform = client
+        .platform("7", "en-US", None, &Version::current())
+        .await
+        .unwrap();
     assert_eq!(platform, Platform::Mac);
     // The file that names the play task, then the first chunk of its program.
     assert_eq!(
@@ -382,7 +386,13 @@ async fn a_mac_build_whose_program_holds_an_arm64_slice_is_picked_and_its_downlo
 
     let parent = tempfile::tempdir().unwrap();
     let installation = client
-        .download("7", Platform::Mac, "en-US", parent.path())
+        .download(
+            "7",
+            Platform::Mac,
+            "en-US",
+            &Version::current(),
+            parent.path(),
+        )
         .await
         .unwrap();
     build.assert_installed(&installation);
@@ -401,7 +411,13 @@ async fn a_download_without_a_pick_reads_its_depots_items_and_takes_their_chunks
     let client = signed_in_reaching(gog.api.clone(), reaching(&[&build.cdn]));
     let parent = tempfile::tempdir().unwrap();
     let installation = client
-        .download("7", Platform::Mac, "en-US", parent.path())
+        .download(
+            "7",
+            Platform::Mac,
+            "en-US",
+            &Version::current(),
+            parent.path(),
+        )
         .await
         .unwrap();
     build.assert_installed(&installation);

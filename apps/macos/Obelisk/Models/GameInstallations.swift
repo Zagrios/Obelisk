@@ -17,12 +17,17 @@ protocol InstallationStorefront: GameStorefront {
     static var otherGameOperation: String { get }
     /// Whether Obelisk syncs the storefront's Cloud saves.
     static var syncsCloud: Bool { get }
+    /// Whether the storefront offers other versions of a game than its
+    /// current one, which its page installs beside each other: Steam's
+    /// branches, GOG's builds.
+    static var offersVersions: Bool { get }
     /// Names a Cloud question; the game's name follows it.
     static var cloudTitle: String { get }
 }
 
 extension InstallationStorefront {
     static var syncsCloud: Bool { true }
+    static var offersVersions: Bool { false }
 }
 
 /// One installation of the account, as its Installation receipt in Rust
@@ -38,22 +43,47 @@ struct InstallationReceipt<GameID: Hashable & Sendable>: Identifiable, Equatable
     var needsVerification = false
     /// The storefront offers a newer build than the installed one.
     var updateAvailable = false
+    /// The version it holds: the storefront's current one by default.
+    var version = GameVersion()
 
     /// The installation for `platform` among one game's `receipts`, else its
     /// other one: an installed build shows whatever the storefront would
-    /// install now.
+    /// install now. The current version goes before the others.
     static func preferred(among receipts: [Self], platform: GamePlatform) -> Self? {
-        receipts.first { $0.platform == platform } ?? receipts.first
+        let current = receipts.filter(\.version.isCurrent)
+        let first = current.isEmpty ? receipts : current
+        return first.first { $0.platform == platform } ?? receipts.first { $0.platform == platform } ?? first.first
     }
 
-    /// The installation `selection` shows among its game's `receipts`: the
-    /// one of the build its player chose, and no other in its place.
-    /// Elsewhere, of two installed builds, the one `lastPlayed`.
+    /// The installation `selection` shows among its game's `receipts`: on
+    /// its page, the one of the version and build its player chose, and no
+    /// other in its place. Elsewhere, the installation `lastPlayedID` names,
+    /// else of two installed builds, the one `lastPlayed`.
     static func shown<Store: InstallationStorefront>(among receipts: [Self], for selection: InstallationSelection<Store>,
-                                                     lastPlayed: GamePlatform? = nil)
+                                                     lastPlayed: GamePlatform? = nil, lastPlayedID: String? = nil)
         -> Self? where Store.GameID == GameID {
-        selection.choosesBuild ? receipts.first { $0.platform == selection.platform }
-            : preferred(among: receipts, platform: lastPlayed ?? selection.platform)
+        if let version = selection.version {
+            let installed = receipts.filter { $0.version == version }
+            let build = installed.first { $0.platform == selection.platform }
+            return selection.choosesBuild ? build : build ?? installed.first
+        }
+        if let lastPlayedID, let played = receipts.first(where: { $0.id == lastPlayedID }) { return played }
+        return preferred(among: receipts, platform: lastPlayed ?? selection.platform)
+    }
+}
+
+extension GameVersion {
+    /// Whether it is the storefront's current version, which every player gets.
+    var isCurrent: Bool { branch == nil && build == nil }
+
+    /// Whether it holds one past build, which never updates.
+    var isPinned: Bool { build != nil }
+
+    /// What the player reads of it: the past build's name, else the branch's,
+    /// else the current version's.
+    var title: String {
+        if let build { return build.name.isEmpty ? build.id : build.name }
+        return branch ?? L10n.string("ui.game.version_current")
     }
 }
 
@@ -73,6 +103,9 @@ struct InstallationSelection<Store: InstallationStorefront> {
     /// the page merely opened on gives way to the storefront's pick, as a
     /// Mac build that does not run natively does to the Windows one.
     var installsChosenBuild = false
+    /// The version the game's page shows, installs and plays: its other
+    /// versions never stand in for it. None outside its page.
+    var version: GameVersion?
 }
 
 /// The builds of the game on screen its player chooses between, on its page:
@@ -161,6 +194,8 @@ struct InstallationsSnapshot<Store: InstallationStorefront>: Equatable {
     /// The build of that Transfer, as far as it is known: the one settled,
     /// else the one its player chose. It is also the Transfer under way.
     var resumableBuild: GamePlatform?
+    /// The version of that Transfer.
+    var resumableVersion: GameVersion?
     var report: InstallationReport?
     var warning: InstallationWarning?
     var gate: InstallationsGate<Store.GameID>
@@ -170,6 +205,8 @@ struct InstallationsSnapshot<Store: InstallationStorefront>: Equatable {
     /// The build each of those Transfers installs, where it is known before
     /// the storefront picks.
     var queuedBuilds: [Store.GameID: GamePlatform] = [:]
+    /// The version each of those Transfers installs.
+    var queuedVersions: [Store.GameID: GameVersion] = [:]
     /// The new installations whose Transfer has not succeeded yet. None is an
     /// installed game.
     var incomplete: [InstallationReceipt<Store.GameID>] = []
@@ -186,7 +223,8 @@ protocol InstallationsBackend<Store>: AnyObject {
     func setDiagnostic(_ running: Bool)
     /// Installs `offer`'s build, or resumes the game's interrupted Transfer.
     /// `build` is the one its player chose; without it the storefront picks.
-    func install(_ offer: GameOffer, build: GamePlatform?)
+    /// `version` is the one its player chose, the current one by default.
+    func install(_ offer: GameOffer, build: GamePlatform?, version: GameVersion)
     /// Verifies `receipt`'s files and repairs or updates them in place, or
     /// resumes the game's interrupted Transfer.
     func update(_ receipt: InstallationReceipt<Store.GameID>)
@@ -259,6 +297,8 @@ final class GameInstallations<Store: InstallationStorefront> {
     /// The build of that Transfer, or of the game's Transfer under way,
     /// where Rust knows it before the storefront picks.
     private(set) var resumableBuild: GamePlatform?
+    /// The version of that Transfer.
+    private(set) var resumableVersion: GameVersion?
     /// The new installations whose Transfer has not succeeded yet: their files
     /// wait in their folder, even after Obelisk quits, until the player
     /// resumes or deletes them.
@@ -279,16 +319,27 @@ final class GameInstallations<Store: InstallationStorefront> {
     @ObservationIgnored var selection: @MainActor () -> InstallationSelection<Store>? = { nil }
     /// The build its player last chose on a game's page, and the game.
     private var chosenBuild: (game: Store.GameID, platform: GamePlatform)?
+    /// The version its player last chose on a game's page, and the game.
+    private var chosenVersion: (game: Store.GameID, version: GameVersion)?
     /// The build each queued Transfer installs, where Rust knows it: the
     /// game's other build stays free to launch meanwhile.
     private(set) var queuedBuilds: [Store.GameID: GamePlatform] = [:]
+    /// The version each queued Transfer installs: the game's other versions
+    /// stay free to launch meanwhile.
+    private(set) var queuedVersions: [Store.GameID: GameVersion] = [:]
     /// The build of each game its player last launched while both were
     /// installed, by the game's name in Rust: its library and its
     /// invitations play that one, and its page starts on it. Kept from one
     /// launch of Obelisk to the next, for the games with both installed.
     private var lastPlayed: [String: GamePlatform]
+    /// The installation of each game its player last launched while several
+    /// were installed, by the game's name in Rust and the installation's id:
+    /// its library and its invitations play that one, and its page starts on
+    /// its version.
+    private var lastPlayedInstallations: [String: String]
     @ObservationIgnored private let defaults: UserDefaults
     private static var lastPlayedKey: String { "lastPlayedBuild.\(Store.storefront)" }
+    private static var lastPlayedInstallationKey: String { "lastPlayedInstallation.\(Store.storefront)" }
 
     let sessions: GameSessions<Store>
     let cloud: CloudModel<Store>
@@ -312,6 +363,7 @@ final class GameInstallations<Store: InstallationStorefront> {
         self.defaults = defaults
         let saved = defaults.dictionary(forKey: Self.lastPlayedKey) as? [String: String] ?? [:]
         lastPlayed = saved.compactMapValues(GamePlatform.init(preferenceName:))
+        lastPlayedInstallations = defaults.dictionary(forKey: Self.lastPlayedInstallationKey) as? [String: String] ?? [:]
         if Store.syncsCloud { observeSessions() }
     }
 
@@ -386,10 +438,13 @@ final class GameInstallations<Store: InstallationStorefront> {
         transferGame = nil
         resumableGame = nil
         resumableBuild = nil
+        resumableVersion = nil
         incompleteReceipts = []
         queuedGames = []
         queuedBuilds = [:]
+        queuedVersions = [:]
         chosenBuild = nil
+        chosenVersion = nil
         gate = .closed
         isDownloading = false
         isLaunching = false
@@ -416,9 +471,11 @@ final class GameInstallations<Store: InstallationStorefront> {
         if uninstallGame != snapshot.uninstallGame { uninstallGame = snapshot.uninstallGame }
         if resumableGame != snapshot.resumable { resumableGame = snapshot.resumable }
         if resumableBuild != snapshot.resumableBuild { resumableBuild = snapshot.resumableBuild }
+        if resumableVersion != snapshot.resumableVersion { resumableVersion = snapshot.resumableVersion }
         if incompleteReceipts != snapshot.incomplete { incompleteReceipts = snapshot.incomplete }
         if queuedGames != snapshot.queued { queuedGames = snapshot.queued }
         if queuedBuilds != snapshot.queuedBuilds { queuedBuilds = snapshot.queuedBuilds }
+        if queuedVersions != snapshot.queuedVersions { queuedVersions = snapshot.queuedVersions }
         if gate != snapshot.gate { gate = snapshot.gate }
         if cloud.sync != snapshot.cloudSync { cloud.sync = snapshot.cloudSync }
         if report != snapshot.report {
@@ -503,15 +560,23 @@ final class GameInstallations<Store: InstallationStorefront> {
     }
 
     /// The game's installation a launch outside its page starts: the one its
-    /// player last launched, else the one for `platform`, else its other one.
+    /// player last launched, else the one for `platform` of the current
+    /// version, else another.
     func receiptToLaunch(for game: Store.GameID, preferring platform: GamePlatform) -> Receipt? {
-        Receipt.preferred(among: receipts.filter { $0.gameID == game },
-                          platform: lastPlayedBuild(of: game) ?? platform)
+        let own = receipts.filter { $0.gameID == game }
+        if let id = lastPlayedInstallation(of: game), let played = own.first(where: { $0.id == id }) { return played }
+        return Receipt.preferred(among: own, platform: lastPlayedBuild(of: game) ?? platform)
     }
 
     /// The build of `game` its player last launched while both were installed.
     func lastPlayedBuild(of game: Store.GameID) -> GamePlatform? {
         lastPlayed[Store.name(game)]
+    }
+
+    /// The installation of `game` its player last launched while several were
+    /// installed, by its id.
+    func lastPlayedInstallation(of game: Store.GameID) -> String? {
+        lastPlayedInstallations[Store.name(game)]
     }
 
     // MARK: The game on screen
@@ -526,7 +591,63 @@ final class GameInstallations<Store: InstallationStorefront> {
             shown.installsChosenBuild = chosenBuild?.game == shown.game || !choice.installed.isEmpty
                 || incompleteReceipts.contains { $0.gameID == shown.game }
         }
+        let version = shownVersion(of: shown)
+        shown.version = version
+        // Another version installs the build the page shows, as a game's
+        // other build does.
+        if !version.isCurrent { shown.installsChosenBuild = true }
         return shown
+    }
+
+    /// The version the page of a game shows, of the build it shows: the one
+    /// whose files download now, which the page follows; else the one its
+    /// player chose; else the installed one last played, the current one
+    /// when installed, another installed one, one whose download stopped;
+    /// else the current one.
+    private func shownVersion(of selection: InstallationSelection<Store>) -> GameVersion {
+        let game = selection.game
+        let platform = selection.platform
+        if isDownloading, transferGame == game, resumableGame == game, let version = resumableVersion,
+           resumableBuild.map({ $0 == platform }) ?? true {
+            return version
+        }
+        if let chosen = chosenVersion, chosen.game == game { return chosen.version }
+        let own = receipts(of: game, platform: platform)
+        if let id = lastPlayedInstallation(of: game), let played = own.first(where: { $0.id == id }) {
+            return played.version
+        }
+        if own.contains(where: \.version.isCurrent) { return GameVersion() }
+        if let installed = own.first { return installed.version }
+        let stopped = incompleteReceipts.filter { $0.gameID == game && $0.platform == platform }
+        if !stopped.contains(where: \.version.isCurrent), let stopped = stopped.first { return stopped.version }
+        return GameVersion()
+    }
+
+    /// The installations of `game`'s `platform` build, one per version: those
+    /// its page switches between.
+    func receipts(of game: Store.GameID, platform: GamePlatform) -> [Receipt] {
+        receipts.filter { $0.gameID == game && $0.platform == platform }
+    }
+
+    /// Shows `version` of the game on screen: its page then plays, installs
+    /// and manages that one. A Transfer of the game under way keeps the
+    /// version it installs on screen until it ends.
+    func chooseVersion(_ version: GameVersion) {
+        guard let game = selection()?.game, activeTransferGame != game else { return }
+        chosenVersion = (game, version)
+    }
+
+    /// Installs `version` of the game on screen, of the build its page
+    /// shows, beside its other versions, and shows it.
+    func installVersion(_ version: GameVersion) {
+        guard let selection = shownSelection(), let offer = selection.offer else { return }
+        let game = selection.game
+        guard canInstall(game, build: selection.platform, version: version) else {
+            chooseVersion(version)
+            return
+        }
+        chosenVersion = (game, version)
+        act { $0.install(offer, build: selection.platform, version: version) }
     }
 
     /// The builds the player chooses between on the page of the game on
@@ -670,27 +791,39 @@ final class GameInstallations<Store: InstallationStorefront> {
     /// the games with both installed keep one.
     private func rememberLaunch(of receipt: Receipt) {
         let names = Dictionary(grouping: receipts, by: \.gameID).filter { $0.value.count > 1 }.keys.map { Store.name($0) }
+        let name = Store.name(receipt.gameID)
         var kept = lastPlayed.filter { names.contains($0.key) }
-        if names.contains(Store.name(receipt.gameID)) { kept[Store.name(receipt.gameID)] = receipt.platform }
-        guard kept != lastPlayed else { return }
-        lastPlayed = kept
-        defaults.set(lastPlayed.mapValues(\.preferenceName), forKey: Self.lastPlayedKey)
+        var keptInstallations = lastPlayedInstallations.filter { names.contains($0.key) }
+        if names.contains(name) {
+            kept[name] = receipt.platform
+            keptInstallations[name] = receipt.id
+        }
+        if kept != lastPlayed {
+            lastPlayed = kept
+            defaults.set(lastPlayed.mapValues(\.preferenceName), forKey: Self.lastPlayedKey)
+        }
+        if keptInstallations != lastPlayedInstallations {
+            lastPlayedInstallations = keptInstallations
+            defaults.set(lastPlayedInstallations, forKey: Self.lastPlayedInstallationKey)
+        }
     }
 
-    /// Whether `game` may be installed: no build of it is installed, or not
-    /// the `build` its player chose, and no operation holds it.
-    private func canInstall(_ game: Store.GameID, build: GamePlatform?) -> Bool {
+    /// Whether `game` may be installed: no build of it is installed of
+    /// `version`, or not the `build` its player chose, and no operation
+    /// holds it.
+    private func canInstall(_ game: Store.GameID, build: GamePlatform?, version: GameVersion) -> Bool {
         account != nil && canModify(game)
-            && !receipts.contains { $0.gameID == game && (build == nil || $0.platform == build) }
+            && !receipts.contains { $0.gameID == game && $0.version == version && (build == nil || $0.platform == build) }
     }
 
-    /// Installs `offer`, a build of a game none of whose builds is installed,
-    /// from its page or from the library; from its page, the `build` its
-    /// player chose, beside the other. Rust resumes the game's interrupted
-    /// Transfer instead, and picks every folder.
-    func install(_ offer: GameOffer, of game: Store.GameID, build: GamePlatform? = nil) {
-        guard canInstall(game, build: build) else { return }
-        act { $0.install(offer, build: build) }
+    /// Installs `offer`, a build of a game none of whose builds is installed
+    /// of `version`, from its page or from the library; from its page, the
+    /// `build` its player chose, beside the other. Rust resumes the game's
+    /// interrupted Transfer instead, and picks every folder.
+    func install(_ offer: GameOffer, of game: Store.GameID, build: GamePlatform? = nil,
+                 version: GameVersion = GameVersion()) {
+        guard canInstall(game, build: build, version: version) else { return }
+        act { $0.install(offer, build: build, version: version) }
     }
 
     // MARK: Transfers
@@ -716,6 +849,7 @@ final class GameInstallations<Store: InstallationStorefront> {
 
     func uninstall(_ receipt: Receipt) {
         guard account != nil, gate.uninstall.allows(receipt.gameID), receipts.contains(receipt) else { return }
+        forgetChosenVersion(of: receipt)
         act { $0.uninstall(receipt) }
     }
 
@@ -723,7 +857,15 @@ final class GameInstallations<Store: InstallationStorefront> {
     func discard(_ receipt: Receipt) {
         guard account != nil, gate.uninstall.allows(receipt.gameID), incompleteReceipts.contains(receipt)
         else { return }
+        forgetChosenVersion(of: receipt)
         act { $0.discard(receipt) }
+    }
+
+    /// The page of a version whose files go shows the game's other ones.
+    private func forgetChosenVersion(of receipt: Receipt) {
+        if let chosen = chosenVersion, chosen.game == receipt.gameID, chosen.version == receipt.version {
+            chosenVersion = nil
+        }
     }
 
     // MARK: Launch settings
@@ -758,6 +900,8 @@ extension SteamGames: InstallationStorefront {
     static let otherGameOperation = "ui.steam.other_game_operation"
     @MainActor static func describe(_ error: Error) -> String { SteamModel.message(error) }
     static var cloudTitle: String { L10n.string("ui.steam.cloud.title") }
+    /// Steam serves each branch its publisher opened without a password.
+    static let offersVersions = true
 }
 
 extension EpicGames: InstallationStorefront {
@@ -776,6 +920,8 @@ extension GogGames: InstallationStorefront {
     static let otherGameOperation = "ui.gog.other_game_operation"
     /// GOG Cloud saves need each game's own Galaxy credentials: not yet.
     static let syncsCloud = false
+    /// GOG lists the past builds and open branches of its games.
+    static let offersVersions = true
 }
 
 extension XboxGames: InstallationStorefront {
@@ -811,7 +957,7 @@ final class NoInstallations<Store: InstallationStorefront>: InstallationsBackend
         return empty
     }
     func setDiagnostic(_ running: Bool) {}
-    func install(_ offer: GameOffer, build: GamePlatform?) {}
+    func install(_ offer: GameOffer, build: GamePlatform?, version: GameVersion) {}
     func update(_ receipt: InstallationReceipt<Store.GameID>) {}
     func cancel(_ game: Store.GameID) {}
     func checkUpdates() {}
@@ -851,7 +997,9 @@ final class RustInstallations<Store: InstallationStorefront>: InstallationsBacke
         Self.snapshot(await core.changed(after: after))
     }
     func setDiagnostic(_ running: Bool) { core.setDiagnostic(running: running) }
-    func install(_ offer: GameOffer, build: GamePlatform?) { core.install(offer: offer, build: build) }
+    func install(_ offer: GameOffer, build: GamePlatform?, version: GameVersion) {
+        core.install(offer: offer, build: build, version: version)
+    }
     func update(_ receipt: InstallationReceipt<Store.GameID>) { core.update(installation: receipt.id) }
     func cancel(_ game: Store.GameID) { core.cancel(game: Store.name(game)) }
     func checkUpdates() { core.checkUpdates() }
@@ -893,7 +1041,8 @@ final class RustInstallations<Store: InstallationStorefront>: InstallationsBacke
                                     directory: installation.directory, platform: installation.platform,
                                     totalBytes: installation.totalBytes,
                                     needsVerification: installation.needsVerification,
-                                    updateAvailable: installation.updateAvailable)
+                                    updateAvailable: installation.updateAvailable,
+                                    version: installation.version)
             }
         }
     }
@@ -907,6 +1056,7 @@ final class RustInstallations<Store: InstallationStorefront>: InstallationsBacke
             verifyingBeforeLaunch: state.verifyingBeforeLaunch, launchGame: state.launchGame.flatMap(Store.game),
             uninstallGame: state.uninstallGame.flatMap(Store.game),
             resumable: state.resumable.flatMap(Store.game), resumableBuild: state.resumableBuild,
+            resumableVersion: state.resumableVersion,
             report: state.report, warning: state.warning,
             gate: InstallationsGate(state.gate, game: Store.game),
             cloudSync: state.cloudSync.flatMap { sync in
@@ -921,6 +1071,9 @@ final class RustInstallations<Store: InstallationStorefront>: InstallationsBacke
                 state.queued.compactMap { queued in
                     Store.game(queued.game).flatMap { game in queued.build.map { (game, $0) } }
                 },
+                uniquingKeysWith: { first, _ in first }),
+            queuedVersions: Dictionary(
+                state.queued.compactMap { queued in Store.game(queued.game).map { ($0, queued.version) } },
                 uniquingKeysWith: { first, _ in first }),
             incomplete: receipts(state.incomplete)
         )

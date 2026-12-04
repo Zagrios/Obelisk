@@ -125,6 +125,11 @@ struct WebDetailsRequest: Equatable, Sendable {
     let language: String
 }
 
+/// The test sessions offer each game's current version alone.
+extension WebAccountSessionProtocol {
+    func gameVersions(offer: GameOffer, platform: GamePlatform) async throws -> [OfferedVersion] { [] }
+}
+
 typealias EpicTestSession = WebTestSession<EpicGames>
 typealias GogTestSession = WebTestSession<GogGames>
 typealias XboxTestSession = WebTestSession<XboxGames>

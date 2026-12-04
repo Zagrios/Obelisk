@@ -63,6 +63,7 @@ impl Network for Fake {
         _: &'a Product,
         language: &'a str,
         _: Option<Platform>,
+        _: &'a obelisk_core::Version,
     ) -> BoxFuture<'a, Result<Platform, Failure>> {
         Box::pin(async move {
             self.call(&format!("platform {language}"));
@@ -84,7 +85,9 @@ impl Network for Fake {
                 directory: transfer
                     .directory
                     .join(gog_kit::client::installation_directory_name(
-                        product_id, platform,
+                        product_id,
+                        platform,
+                        &obelisk_core::Version::current(),
                     ))
                     .to_string_lossy()
                     .into_owned(),
@@ -154,6 +157,7 @@ impl Fixture {
             platform: Some(platform),
             chosen: None,
             directory: self.locations.library.join("Games/GOG"),
+            version: Default::default(),
         }
     }
 }
@@ -310,6 +314,7 @@ async fn an_installed_build_updates_in_place_whether_updated_or_offered_again() 
     installations.install(Offer {
         product: witcher(),
         name: "The Witcher".into(),
+        version: Default::default(),
     });
     eventually(idle).await;
     let state = installations.state();
@@ -396,7 +401,11 @@ impl Setup for Fixture {
         Configuration {
             home: root.join("home"),
             install: root.join("library/Games/GOG").join(
-                gog_kit::client::installation_directory_name("1207658924", platform),
+                gog_kit::client::installation_directory_name(
+                    "1207658924",
+                    platform,
+                    &obelisk_core::Version::current(),
+                ),
             ),
             session_directory: root.join("library/GOGSessions"),
             helper: root.join("Obelisk.app/Contents/Helpers/SteamNative/obelisk-steam-host"),
@@ -495,7 +504,11 @@ impl Library for Fixture {
     }
     fn receipt(&self, platform: Platform) -> Receipt<Gog> {
         let directory = self.locations.library.join("Games/GOG").join(
-            gog_kit::client::installation_directory_name("1207658924", platform),
+            gog_kit::client::installation_directory_name(
+                "1207658924",
+                platform,
+                &obelisk_core::Version::current(),
+            ),
         );
         std::fs::create_dir_all(&directory).unwrap();
         Receipt {
@@ -505,6 +518,7 @@ impl Library for Fixture {
             platform,
             total_bytes: 100,
             needs_verification: false,
+            version: Default::default(),
         }
     }
     fn nameless(&self) -> Receipt<Gog> {

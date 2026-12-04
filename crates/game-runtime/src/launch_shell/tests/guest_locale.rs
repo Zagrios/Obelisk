@@ -162,6 +162,7 @@ fn steam_in_obelisk(folder: &Path) {
             platform: Platform::Windows,
             total_bytes: 7,
             needs_verification: false,
+            version: Default::default(),
         };
         let runtime = installed(&locations, &receipt, engine);
         // Steam places Valve's steamclient libraries in the prefix.

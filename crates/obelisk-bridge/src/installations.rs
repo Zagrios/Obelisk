@@ -17,8 +17,71 @@ use game_runtime::{
     sessions::{Sessions, Storefront as _},
     steam, xbox,
 };
-use obelisk_core::Platform;
+use obelisk_core::{Platform, Version, version::PastBuild};
 use std::sync::Arc;
+
+/// Which version of a game: the storefront's current one when it names
+/// neither a branch nor a past build.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct GameVersion {
+    /// The storefront's line of builds it follows, such as Steam's `beta`;
+    /// none for the one every player gets.
+    #[uniffi(default = None)]
+    pub branch: Option<String>,
+    /// The past build it holds, which never updates.
+    #[uniffi(default = None)]
+    pub build: Option<GamePastBuild>,
+}
+
+/// One past build of a game, as its storefront lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct GamePastBuild {
+    pub id: String,
+    /// What its publisher calls it; may be empty.
+    pub name: String,
+}
+
+impl From<Version> for GameVersion {
+    fn from(version: Version) -> Self {
+        Self {
+            branch: version.branch,
+            build: version.build.map(|build| GamePastBuild {
+                id: build.id,
+                name: build.name,
+            }),
+        }
+    }
+}
+
+impl From<GameVersion> for Version {
+    fn from(version: GameVersion) -> Self {
+        Self {
+            branch: version.branch,
+            build: version.build.map(|build| PastBuild {
+                id: build.id,
+                name: build.name,
+            }),
+        }
+    }
+}
+
+/// One version of a game its storefront offers to install, for one build.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct OfferedVersion {
+    /// What an install of it names.
+    pub version: GameVersion,
+    /// What its publisher calls the build it serves, such as GOG's `2.31a`;
+    /// empty when the storefront names none but its branch, as Steam.
+    pub build_name: String,
+    /// What its publisher says of it.
+    pub description: Option<String>,
+    /// The storefront's number of the build it serves now.
+    pub build_id: Option<String>,
+    /// When its build was published, in seconds since 1970.
+    pub updated_at: Option<u64>,
+    /// What it installs, when the storefront tells.
+    pub size_bytes: Option<u64>,
+}
 
 /// One installation of the account, as its receipt records it.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -34,6 +97,8 @@ pub struct Installation {
     pub needs_verification: bool,
     /// The storefront offers a newer build than the installed one.
     pub update_available: bool,
+    /// The version it holds.
+    pub version: GameVersion,
 }
 
 /// Which of a game's builds: the Mac build or the Windows build.
@@ -207,6 +272,9 @@ pub struct InstallationsState {
     /// else the one its player chose.
     #[uniffi(default = None)]
     pub resumable_build: Option<GamePlatform>,
+    /// The version of that Transfer.
+    #[uniffi(default = None)]
+    pub resumable_version: Option<GameVersion>,
     /// The new installations whose Transfer has not succeeded yet: the player
     /// resumes or discards each. None is an installed game.
     pub incomplete: Vec<Installation>,
@@ -224,6 +292,8 @@ pub struct QueuedTransfer {
     pub game: String,
     /// The build it installs, where it is known before the storefront picks.
     pub build: Option<GamePlatform>,
+    /// The version it installs.
+    pub version: GameVersion,
 }
 
 /// How a storefront's games and offers cross UniFFI.
@@ -250,6 +320,7 @@ impl Named for steam::Steam {
             } => Some(installations::Offer {
                 product: steam::Product { app_id, language },
                 name,
+                version: Version::current(),
             }),
             _ => None,
         }
@@ -282,6 +353,7 @@ impl Named for epic::Epic {
                     app_name,
                 },
                 name: title,
+                version: Version::current(),
             }),
             _ => None,
         }
@@ -300,6 +372,7 @@ impl Named for gog::Gog {
             GameOffer::Gog { product_id, title } => Some(installations::Offer {
                 product: gog::Product { product_id },
                 name: title,
+                version: Version::current(),
             }),
             _ => None,
         }
@@ -318,6 +391,7 @@ impl Named for xbox::Xbox {
             GameOffer::Xbox { product_id, title } => Some(installations::Offer {
                 product: xbox::Product { product_id },
                 name: title,
+                version: Version::current(),
             }),
             _ => None,
         }
@@ -336,6 +410,7 @@ fn installation<S: Named>(receipt: installations::Receipt<S>, updates: &[String]
         platform: receipt.platform.into(),
         total_bytes: receipt.total_bytes,
         needs_verification: receipt.needs_verification,
+        version: receipt.version.into(),
     }
 }
 
@@ -389,6 +464,10 @@ fn state<S: Named>(state: installations::State<S>) -> InstallationsState {
             .as_ref()
             .and_then(installations::Transfer::build)
             .map(Into::into),
+        resumable_version: state
+            .last_download
+            .as_ref()
+            .map(|transfer| transfer.version.clone().into()),
         incomplete: state
             .incomplete
             .into_iter()
@@ -431,6 +510,7 @@ fn state<S: Named>(state: installations::State<S>) -> InstallationsState {
             .map(|queued| QueuedTransfer {
                 game: S::name(&queued.game),
                 build: queued.build.map(Into::into),
+                version: queued.version.clone().into(),
             })
             .collect(),
     }
@@ -440,8 +520,13 @@ fn install<S: Named>(
     installations: &Installations<S>,
     offer: GameOffer,
     build: Option<GamePlatform>,
+    version: GameVersion,
 ) {
-    match (S::offer(offer), build) {
+    let offer = S::offer(offer).map(|offer| installations::Offer {
+        version: version.into(),
+        ..offer
+    });
+    match (offer, build) {
         (Some(offer), Some(build)) => installations.install_build(offer, build.into()),
         (Some(offer), None) => installations.install(offer),
         (None, _) => {}
@@ -713,9 +798,10 @@ impl AccountInstallations {
     /// Transfer of the game that stopped resumes instead. An offer of the
     /// other storefront does nothing. `build` is the one its player chose
     /// on the game's page, beside the other when that one is installed;
-    /// without it the storefront picks.
-    pub fn install(&self, offer: GameOffer, build: Option<GamePlatform>) {
-        each!(self, installations => install(installations, offer, build))
+    /// without it the storefront picks. `version` is the one its player
+    /// chose there, installed beside the others: the current one by default.
+    pub fn install(&self, offer: GameOffer, build: Option<GamePlatform>, version: GameVersion) {
+        each!(self, installations => install(installations, offer, build, version))
     }
 
     /// Verifies `installation`'s files and repairs or updates them in place;
@@ -869,6 +955,7 @@ mod tests {
             platform: Platform::Windows,
             total_bytes: 7,
             needs_verification: true,
+            version: Default::default(),
         };
         let installation = installation::<epic::Epic>(receipt, &["sandbox:game:Windows".into()]);
         assert_eq!(installation.id, "sandbox:game:Windows");

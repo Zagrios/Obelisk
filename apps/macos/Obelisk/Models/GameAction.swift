@@ -119,13 +119,13 @@ struct GameActions<Store: InstallationStorefront> {
     private let queued: Set<Store.GameID>
     /// The build each of those Transfers installs, when it is known.
     private let queuedBuilds: [Store.GameID: GamePlatform]
-    /// The games whose install resumes a Transfer that stopped.
-    private let resumable: Set<Store.GameID>
-    /// The game whose Transfer stopped in this run of Obelisk, and its build
-    /// when it is known.
-    private let stopped: (game: Store.GameID, build: GamePlatform?)?
-    /// The builds of each game whose download stopped before its receipt.
-    private let incomplete: [Store.GameID: Set<GamePlatform>]
+    /// The version each of those Transfers installs.
+    private let queuedVersions: [Store.GameID: GameVersion]
+    /// The game whose Transfer stopped in this run of Obelisk, its build
+    /// when it is known, and its version.
+    private let stopped: (game: Store.GameID, build: GamePlatform?, version: GameVersion?)?
+    /// The installations of each game whose download stopped before its receipt.
+    private let incomplete: [Store.GameID: [Receipt]]
     private let isConnected: Bool
     private let isRecovering: Bool
     private let session: GameSessions<Store>.ActiveGame?
@@ -145,11 +145,11 @@ struct GameActions<Store: InstallationStorefront> {
         uninstalling = installations.uninstallGame
         queued = Set(installations.queuedGames)
         queuedBuilds = installations.queuedBuilds
+        queuedVersions = installations.queuedVersions
         incomplete = Dictionary(grouping: installations.incompleteReceipts, by: \.gameID)
-            .mapValues { Set($0.map(\.platform)) }
-        resumable = Set(installations.incompleteReceipts.map(\.gameID))
-            .union([installations.resumableGame].compactMap { $0 })
-        stopped = installations.resumableGame.map { ($0, installations.resumableBuild) }
+        stopped = installations.resumableGame.map {
+            ($0, installations.resumableBuild, installations.resumableVersion)
+        }
         isConnected = installations.isConnected
         isRecovering = installations.sessions.isRecovering
         session = installations.accountSession
@@ -165,7 +165,8 @@ struct GameActions<Store: InstallationStorefront> {
     func callAsFunction(_ selection: InstallationSelection<Store>) -> GameAction {
         let game = selection.game
         let receipt = Receipt.shown(among: receipts[game] ?? [], for: selection,
-                                    lastPlayed: installations.lastPlayedBuild(of: game))
+                                    lastPlayed: installations.lastPlayedBuild(of: game),
+                                    lastPlayedID: installations.lastPlayedInstallation(of: game))
         let update = place == .page && receipt?.updateAvailable == true
         let ownSession = session?.game == game ? session : nil
         let isQueued = isQueued(selection)
@@ -180,7 +181,7 @@ struct GameActions<Store: InstallationStorefront> {
             isCancellable: cancellableSync == game || transferring == game || launching == game
                 || isQueued,
             place: place,
-            build: (receipts[game]?.count ?? 0) > 1 ? receipt?.platform : nil,
+            build: Set((receipts[game] ?? []).map(\.platform)).count > 1 ? receipt?.platform : nil,
             transfer: { installations.transfer(for: game) },
             stepFraction: {
                 guard installations.accountSession?.game == game else { return nil }
@@ -197,23 +198,33 @@ struct GameActions<Store: InstallationStorefront> {
         )
     }
 
-    /// Whether installing `selection` resumes a Transfer that stopped. Of a
-    /// game whose player chooses its build, only one of that build does, or
-    /// one that stopped before its build was known.
+    /// Whether installing `selection` resumes a Transfer that stopped. On a
+    /// game's page, only one of the version shown does; of a game whose
+    /// player chooses its build, only one of that build does, or one that
+    /// stopped before its build was known.
     private func resumes(_ selection: InstallationSelection<Store>) -> Bool {
         let game = selection.game
-        guard selection.choosesBuild else { return resumable.contains(game) }
-        let begun = incomplete[game] ?? []
-        if begun.contains(selection.platform) { return true }
-        guard let stopped, stopped.game == game else { return false }
+        let version = selection.version
+        // A stopped Transfer whose version is not told is of the current one.
+        let stopped = stopped.flatMap { stopped in
+            stopped.game == game && (version == nil || (stopped.version ?? GameVersion()) == version) ? stopped : nil
+        }
+        let begun = (incomplete[game] ?? []).filter { version == nil || $0.version == version }
+        guard selection.choosesBuild else { return stopped != nil || !begun.isEmpty }
+        if begun.contains(where: { $0.platform == selection.platform }) { return true }
+        guard let stopped else { return false }
         return stopped.build.map { $0 == selection.platform } ?? begun.isEmpty
     }
 
-    /// Whether a Transfer of `selection` waits in the queue. Of a game whose
-    /// player chooses its build, one of the other build leaves this one free
-    /// to launch; one whose build is not known holds both.
+    /// Whether a Transfer of `selection` waits in the queue. On a game's
+    /// page, one of another version leaves this one free to launch; of a
+    /// game whose player chooses its build, one of the other build does too;
+    /// one whose build is not known holds both.
     private func isQueued(_ selection: InstallationSelection<Store>) -> Bool {
         guard queued.contains(selection.game) else { return false }
+        if let shown = selection.version, let version = queuedVersions[selection.game], version != shown {
+            return false
+        }
         guard selection.choosesBuild, let build = queuedBuilds[selection.game] else { return true }
         return build == selection.platform
     }
@@ -292,7 +303,8 @@ struct GameActions<Store: InstallationStorefront> {
             guard let offer = selection.offer else { return {} }
             let game = selection.game
             let build = selection.installsChosenBuild ? selection.platform : nil
-            return { installations.install(offer, of: game, build: build) }
+            let version = selection.version ?? GameVersion()
+            return { installations.install(offer, of: game, build: build, version: version) }
         case .running, .queued, .transferring, .waiting, .step:
             return {}
         }

@@ -144,6 +144,10 @@ impl crate::installations::Storefront for Gog {
     fn transfer_name(product_id: &String) -> String {
         product_id.clone()
     }
+    /// GOG serves the newest build of each branch and the past ones.
+    fn serves(_: &obelisk_core::Version) -> bool {
+        true
+    }
 }
 
 impl crate::launch_shell::Launchable for Gog {

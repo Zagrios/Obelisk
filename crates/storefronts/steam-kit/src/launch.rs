@@ -20,9 +20,11 @@ pub struct LaunchPlan {
 pub struct LaunchError(String);
 
 /// The caller checks account ownership and the installation receipt first.
+/// `branch` is the one the installation holds, none for `public`.
 pub fn plan(
     app: &AppInfo,
     platform: Platform,
+    branch: Option<&str>,
     directory: &Path,
 ) -> Result<LaunchPlan, LaunchError> {
     if !supports_platform(&app.os_list, platform) {
@@ -31,7 +33,7 @@ pub fn plan(
         ));
     }
     let root = LaunchDirectory::new(directory).map_err(shared_error)?;
-    let config = configuration(app, platform).ok_or(LaunchError(
+    let config = configuration_on(app, platform, branch).ok_or(LaunchError(
         "backend.steam.launch.noCompatibleConfiguration".into(),
     ))?;
     let target = root
@@ -49,23 +51,42 @@ pub fn plan(
     })
 }
 
-/// The publisher's launch option a build for `platform` starts with. Obelisk
-/// installs the public branch, so it prefers the options of that branch or of
-/// none: an option of other branches alone, as a development build's program,
-/// names a file the installation lacks. When no option of the public branch
-/// can start the game, it would have none at all, so every option competes
-/// as it did before Obelisk read branches: a publisher may name its public
-/// branch in a way not known here, and a wrong program fails no worse than
-/// none.
+/// The publisher's launch option a public build for `platform` starts with.
 pub(crate) fn configuration(app: &AppInfo, platform: Platform) -> Option<&LaunchConfig> {
+    configuration_on(app, platform, None)
+}
+
+/// The publisher's launch option a build for `platform` of `branch`, none
+/// for `public`, starts with. It prefers the options of that branch or of
+/// none: an option of other branches alone, as a development build's
+/// program, names a file the installation lacks. Another branch's build
+/// whose options none name takes the public branch's, as most of its files
+/// are the same. When no option of the branch can start the game, it would
+/// have none at all, so every option competes as it did before Obelisk read
+/// branches: a publisher may name its public branch in a way not known here,
+/// and a wrong program fails no worse than none.
+pub(crate) fn configuration_on<'a>(
+    app: &'a AppInfo,
+    platform: Platform,
+    branch: Option<&str>,
+) -> Option<&'a LaunchConfig> {
     let options = app
         .launch_configs
         .iter()
         .filter(|config| supports_platform(&config.os_list, platform));
-    let installed = options
-        .clone()
-        .filter(|config| config.beta_key.as_deref().is_none_or(installed_branch));
-    preferred(installed).or_else(|| preferred(options))
+    let of = |branch: Option<&str>| {
+        let options = options.clone();
+        let branch = branch.map(str::to_owned);
+        options.filter(move |config| {
+            config
+                .beta_key
+                .as_deref()
+                .is_none_or(|branches| names_branch(branches, branch.as_deref()))
+        })
+    };
+    preferred(of(branch))
+        .or_else(|| branch.and_then(|_| preferred(of(None))))
+        .or_else(|| preferred(options))
 }
 
 /// The best of `options` to start: the best ranked type, then one that names
@@ -83,21 +104,22 @@ fn preferred<'a>(options: impl Iterator<Item = &'a LaunchConfig>) -> Option<&'a 
         .map(|(config, _)| config)
 }
 
-/// Whether a launch option's branches include the one Obelisk installs,
-/// which publishers name `public` or, as The Outlast Trials does, `default`.
-/// One option may serve several branches, which publishers separate with
-/// commas, as Hell Clock's program does with `default, alpha, press`, or
-/// with spaces, as Hunt's test programs do with `qa_testroom latest`. A
-/// branch name holds neither, so splitting on both cannot cut one in two.
-fn installed_branch(branches: &str) -> bool {
+/// Whether a launch option's branches include `installed`, none for the
+/// public one, which publishers name `public` or, as The Outlast Trials
+/// does, `default`. One option may serve several branches, which publishers
+/// separate with commas, as Hell Clock's program does with `default, alpha,
+/// press`, or with spaces, as Hunt's test programs do with `qa_testroom
+/// latest`. A branch name holds neither, so splitting on both cannot cut one
+/// in two.
+fn names_branch(branches: &str, installed: Option<&str>) -> bool {
+    let names: &[&str] = match &installed {
+        Some(branch) => std::slice::from_ref(branch),
+        None => &["public", "default"],
+    };
     branches
         .split(|c: char| c == ',' || c.is_whitespace())
         .filter(|branch| !branch.is_empty())
-        .any(|branch| {
-            ["public", "default"]
-                .iter()
-                .any(|name| branch.eq_ignore_ascii_case(name))
-        })
+        .any(|branch| names.iter().any(|name| branch.eq_ignore_ascii_case(name)))
 }
 
 /// Steam joins launch paths onto the install folder, so publishers may write
@@ -130,6 +152,7 @@ mod tests {
             name: "Fixture".into(),
             os_list: vec!["macos".into(), "windows".into()],
             free_to_download: false,
+            branches: Vec::new(),
             depots: vec![],
             launch_configs: configs,
             cloud: None,
@@ -164,7 +187,7 @@ mod tests {
             config("alternate", "macos", "option1"),
             config("game", "macos", "default"),
         ]);
-        let plan = plan(&app, Platform::Mac, root.path()).unwrap();
+        let plan = plan(&app, Platform::Mac, None, root.path()).unwrap();
         assert_eq!(
             Path::new(&plan.target.executable).file_name().unwrap(),
             "game"
@@ -257,7 +280,7 @@ mod tests {
             "default latest",
             "public\tbeta",
         ] {
-            assert!(installed_branch(branches), "{branches}");
+            assert!(names_branch(branches, None), "{branches}");
         }
         for branches in [
             "alpha, release_candidate",
@@ -268,8 +291,36 @@ mod tests {
             ",",
             " ",
         ] {
-            assert!(!installed_branch(branches), "{branches}");
+            assert!(!names_branch(branches, None), "{branches}");
         }
+    }
+
+    #[test]
+    fn a_branch_installation_starts_its_own_branchs_program() {
+        let on = |branch: &str, executable: &str| LaunchConfig {
+            beta_key: Some(branch.into()),
+            ..config(executable, "windows", "default")
+        };
+        let game = app(vec![
+            on("public", "Game.exe"),
+            on("previousbuild, legacy", "Game_old.exe"),
+        ]);
+        let chosen = |branch| {
+            configuration_on(&game, Platform::Windows, branch)
+                .unwrap()
+                .executable
+                .clone()
+        };
+        assert_eq!(chosen(None), "Game.exe");
+        assert_eq!(chosen(Some("previousbuild")), "Game_old.exe");
+        assert_eq!(chosen(Some("Legacy")), "Game_old.exe");
+        // A branch no option names starts the public branch's program.
+        let game = app(vec![
+            on("previousbuild", "Game_old.exe"),
+            on("public", "Game.exe"),
+        ]);
+        let beta = configuration_on(&game, Platform::Windows, Some("beta")).unwrap();
+        assert_eq!(beta.executable, "Game.exe");
     }
 
     #[test]
@@ -315,7 +366,7 @@ mod tests {
         file(root.path(), "My Game.app/Contents/MacOS/My Game");
         let mut launch = config("My Game.app", "macos", "default");
         launch.working_directory = "My Game.app/Contents".into();
-        let resolved = plan(&app(vec![launch]), Platform::Mac, root.path()).unwrap();
+        let resolved = plan(&app(vec![launch]), Platform::Mac, None, root.path()).unwrap();
         assert!(resolved.target.is_application_bundle);
         assert!(resolved.target.executable.ends_with("/My Game.app"));
         assert!(
@@ -325,7 +376,7 @@ mod tests {
                 .ends_with("/My Game.app/Contents")
         );
         let explicit = config("My Game.app/Contents/MacOS/My Game", "macos", "default");
-        let resolved = plan(&app(vec![explicit]), Platform::Mac, root.path()).unwrap();
+        let resolved = plan(&app(vec![explicit]), Platform::Mac, None, root.path()).unwrap();
         assert!(!resolved.target.is_application_bundle);
         assert!(
             resolved
@@ -345,7 +396,7 @@ mod tests {
         ] {
             let mut launch = config(path, "windows", "default");
             launch.working_directory = "/Game".into();
-            let resolved = plan(&app(vec![launch]), Platform::Windows, root.path()).unwrap();
+            let resolved = plan(&app(vec![launch]), Platform::Windows, None, root.path()).unwrap();
             assert!(
                 resolved
                     .target
@@ -374,6 +425,7 @@ mod tests {
                 plan(
                     &app(vec![config(path, "macos", "default")]),
                     Platform::Mac,
+                    None,
                     root.path()
                 )
                 .is_err(),
@@ -382,7 +434,7 @@ mod tests {
         }
         let mut app = app(vec![config("game.exe", "windows", "default")]);
         app.os_list = vec!["windows".into()];
-        assert!(plan(&app, Platform::Mac, root.path()).is_err());
+        assert!(plan(&app, Platform::Mac, None, root.path()).is_err());
     }
 
     #[cfg(unix)]
@@ -397,6 +449,7 @@ mod tests {
             plan(
                 &app(vec![config("linked/game", "macos", "default")]),
                 Platform::Mac,
+                None,
                 root.path()
             )
             .is_err()
@@ -404,20 +457,20 @@ mod tests {
         file(root.path(), "game");
         let mut config = config("game", "macos", "default");
         config.working_directory = "linked".into();
-        assert!(plan(&app(vec![config]), Platform::Mac, root.path()).is_err());
+        assert!(plan(&app(vec![config]), Platform::Mac, None, root.path()).is_err());
     }
 
     #[test]
     fn shared_resolution_preserves_steam_error_keys_and_validation_order() {
         let root = tempfile::tempdir().unwrap();
         assert_eq!(
-            plan(&app(vec![]), Platform::Mac, Path::new("missing"))
+            plan(&app(vec![]), Platform::Mac, None, Path::new("missing"))
                 .unwrap_err()
                 .to_string(),
             "backend.steam.launch.directoryMissing"
         );
         assert_eq!(
-            plan(&app(vec![]), Platform::Mac, root.path())
+            plan(&app(vec![]), Platform::Mac, None, root.path())
                 .unwrap_err()
                 .to_string(),
             "backend.steam.launch.noCompatibleConfiguration"
@@ -425,7 +478,7 @@ mod tests {
         let mut windows_only = app(vec![]);
         windows_only.os_list = vec!["windows".into()];
         assert_eq!(
-            plan(&windows_only, Platform::Mac, Path::new("missing"))
+            plan(&windows_only, Platform::Mac, None, Path::new("missing"))
                 .unwrap_err()
                 .to_string(),
             "backend.steam.launch.platformUnavailable"
@@ -434,6 +487,7 @@ mod tests {
             plan(
                 &app(vec![config("../game", "macos", "default")]),
                 Platform::Mac,
+                None,
                 root.path()
             )
             .unwrap_err()
@@ -444,7 +498,7 @@ mod tests {
         let mut launch = config("game", "macos", "default");
         launch.arguments = "'unfinished".into();
         assert_eq!(
-            plan(&app(vec![launch]), Platform::Mac, root.path())
+            plan(&app(vec![launch]), Platform::Mac, None, root.path())
                 .unwrap_err()
                 .to_string(),
             "backend.steam.launch.unclosedQuotes"

@@ -157,6 +157,7 @@ impl<N: Network> installations::Content<Xbox> for Content<N> {
                 platform: installed.platform,
                 total_bytes: installed.total_bytes,
                 needs_verification: false,
+                version: transfer.version.clone(),
             })
         })
     }

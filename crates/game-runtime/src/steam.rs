@@ -344,6 +344,10 @@ impl crate::installations::Storefront for Steam {
     fn transfer_name(app_id: &u32) -> String {
         app_id.to_string()
     }
+    /// Steam serves each branch's newest build alone, never a past one.
+    fn serves(version: &obelisk_core::Version) -> bool {
+        !version.is_pinned()
+    }
 }
 
 impl crate::sessions::Storefront for Steam {

@@ -38,6 +38,7 @@ impl Network for Fake {
         _: u32,
         _: &'a str,
         _: Option<Platform>,
+        _: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Platform, Failure>> {
         Box::pin(async move {
             self.calls.lock().unwrap().push("platform".into());
@@ -61,6 +62,7 @@ impl Network for Fake {
                     .join(steam_kit::client::installation_directory_name(
                         transfer.product.app_id,
                         platform,
+                        &obelisk_core::Version::current(),
                     ))
                     .to_string_lossy()
                     .into_owned(),
@@ -68,6 +70,7 @@ impl Network for Fake {
                 language: transfer.product.language.clone(),
                 total_bytes: 100,
                 manifests: Vec::new(),
+                branch: None,
             })
         })
     }
@@ -147,7 +150,11 @@ impl Fixture {
     /// Portal 2, installed for `platform`.
     fn installed(&self, platform: Platform) -> Receipt<Steam> {
         let directory = self.locations.library.join("Games/Steam").join(
-            steam_kit::client::installation_directory_name(620, platform),
+            steam_kit::client::installation_directory_name(
+                620,
+                platform,
+                &obelisk_core::Version::current(),
+            ),
         );
         std::fs::create_dir_all(&directory).unwrap();
         Receipt {
@@ -157,6 +164,7 @@ impl Fixture {
             platform,
             total_bytes: 100,
             needs_verification: false,
+            version: Default::default(),
         }
     }
     /// Portal 2's Transfer for `platform`.
@@ -167,6 +175,7 @@ impl Fixture {
             platform: Some(platform),
             chosen: None,
             directory: self.locations.library.join("Games/Steam"),
+            version: Default::default(),
         }
     }
 }

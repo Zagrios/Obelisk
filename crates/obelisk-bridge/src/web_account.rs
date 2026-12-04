@@ -9,7 +9,7 @@
 //! inside the Rust session.
 use crate::{
     CredentialSave, EpicFriendsSnapshot, EpicGame, GameOffer, GamePlatform, GogGame, LibraryCache,
-    OnlineStatus, SessionStorefront, XboxGame,
+    OfferedVersion, OnlineStatus, SessionStorefront, XboxGame,
     credentials::{self, Persistence, Rotating},
     library_cache::{self, GameAchievements, LibraryAchievement, PlaytimeLibrary, PlaytimeUnit},
 };
@@ -525,6 +525,39 @@ impl WebAccountSession {
         language: String,
     ) -> Result<WebGameDetails, WebAccountError> {
         each!(self, session => session.details(offer, &language).await)
+    }
+
+    /// The versions of the game `offer` names, of its `platform` build, the
+    /// account may install: GOG's builds of its default branch and of the
+    /// branches open without a password, the newest first. The newest of a
+    /// branch follows it; an older one is a past build, which never updates.
+    /// Epic and the Xbox Store serve their current version alone: none.
+    pub async fn game_versions(
+        &self,
+        offer: GameOffer,
+        platform: GamePlatform,
+    ) -> Result<Vec<OfferedVersion>, WebAccountError> {
+        let Account::Gog(session) = &self.account else {
+            return Ok(Vec::new());
+        };
+        let product =
+            <gog::Gog as WebStore>::product(offer).ok_or(WebAccountError::InvalidResponse)?;
+        let builds = session
+            .client
+            .builds(&product.product_id, platform.into())
+            .await?;
+        Ok(builds
+            .into_iter()
+            .map(|build| OfferedVersion {
+                version: build.version.into(),
+                build_name: build.version_name,
+                description: None,
+                // A past build's id is in its version; GOG numbers no other.
+                build_id: None,
+                updated_at: build.published_at,
+                size_bytes: None,
+            })
+            .collect())
     }
 
     pub async fn disconnect(&self) -> Result<(), WebAccountError> {

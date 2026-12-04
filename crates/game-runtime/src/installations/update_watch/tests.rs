@@ -17,6 +17,7 @@ fn installed(app_id: u32, platform: Platform) -> Receipt<Steam> {
         platform,
         total_bytes: 100,
         needs_verification: false,
+        version: Default::default(),
     }
 }
 

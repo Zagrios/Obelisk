@@ -606,6 +606,13 @@ final class WebAccountModel<Store: WebStorefront> {
         }
     }
 
+    /// The versions of `game`'s `platform` build the account may install, the
+    /// newest first.
+    func versions(of game: Game, platform: GamePlatform) async throws -> [OfferedVersion] {
+        guard let session else { throw WebAccountError.InvalidResponse }
+        return try await session.gameVersions(offer: game.product, platform: platform)
+    }
+
     /// Every change of the game on screen, and the sign-out, cancels it in `closeGame`.
     private func loadDetails(_ game: Game, session: WebSession) async {
         defer { if !Task.isCancelled { isLoadingGameDetails = false } }

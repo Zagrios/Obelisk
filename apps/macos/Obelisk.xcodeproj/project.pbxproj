@@ -57,6 +57,7 @@
 		5A51754B0A8B4EB911FF3879 /* SteamPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9208A23D3DCEDF9EE840680 /* SteamPresentationTests.swift */; };
 		5A9502F3490C939C15850F17 /* AccountSlot.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA69507A544E570B4E8A3620 /* AccountSlot.swift */; };
 		5ABAD13D6634706AC072D391 /* StableScroller.swift in Sources */ = {isa = PBXBuildFile; fileRef = F17790D9EF310DDE4575244C /* StableScroller.swift */; };
+		5B26F9999F8210F1EFD3083A /* GameVersionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3129EB5421939DE94CE77A45 /* GameVersionTests.swift */; };
 		5D721DE96425D4812689BD9E /* CloudModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0972C37E6066B1BD402A0C44 /* CloudModel.swift */; };
 		5E02A862E8D008C61BC981AC /* GameAchievementsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8A3FCBBC5DDDA185687F82E /* GameAchievementsModel.swift */; };
 		5F2E8F2E2B818270111A0714 /* EpicIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B0FDD9052AEAC88BF8E1B11 /* EpicIntegrationTests.swift */; };
@@ -169,6 +170,7 @@
 		ED5C42CC49F790737B495BD0 /* WebAccountFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9345789C463FC7413F7CCB38 /* WebAccountFixtures.swift */; };
 		EDF07CD0F5535211AB94A119 /* AccountLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 488BC8D9551B8EBFE222BE71 /* AccountLibrary.swift */; };
 		EE0F0E851CD1F565CA6CBC5C /* GameOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15F3297FD4BFB48F4C62413B /* GameOverlay.swift */; };
+		EE5A809635C7CEE418AE0561 /* GameVersions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 584FCCA9C21BB96C1A1AED7C /* GameVersions.swift */; };
 		EFAA71EBF1815622B1EA4101 /* SteamChatModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC8F8335F19E94B8A9966344 /* SteamChatModel.swift */; };
 		F0659BEF43036151114C0AAD /* DownloadsModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40D38B649E55B64C5CEDFA36 /* DownloadsModelTests.swift */; };
 		F12D0B49F991628BF4980C5E /* GameInstallationsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4F256D4AB075E6393270C55 /* GameInstallationsTests.swift */; };
@@ -220,6 +222,7 @@
 		2C2249CAA2BF6A77AF8E4C67 /* EpicModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpicModel.swift; sourceTree = "<group>"; };
 		2C51BBFA5B0466D8EBD4376B /* StorefrontSortPopoverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorefrontSortPopoverTests.swift; sourceTree = "<group>"; };
 		302606122025D2880B13D324 /* GamesFolderModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GamesFolderModel.swift; sourceTree = "<group>"; };
+		3129EB5421939DE94CE77A45 /* GameVersionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameVersionTests.swift; sourceTree = "<group>"; };
 		325791BF1C2353E85C989FBF /* XboxModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XboxModelTests.swift; sourceTree = "<group>"; };
 		326E2EE0F9EE977FFCC00FFE /* LibraryGlassControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryGlassControls.swift; sourceTree = "<group>"; };
 		33402992E2BE7F752EAEFFF9 /* AppAppearance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppAppearance.swift; sourceTree = "<group>"; };
@@ -252,6 +255,7 @@
 		5448960DE75EF416844F946E /* WebAccountModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebAccountModel.swift; sourceTree = "<group>"; };
 		5482B5E7377BEB2C02345FF6 /* LaunchSettingsModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchSettingsModelTests.swift; sourceTree = "<group>"; };
 		56059ED058F50CD3A3DF6AEF /* GitHubIssues.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubIssues.swift; sourceTree = "<group>"; };
+		584FCCA9C21BB96C1A1AED7C /* GameVersions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameVersions.swift; sourceTree = "<group>"; };
 		5A93224C60170D9DC5BE88E6 /* GamePageControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GamePageControls.swift; sourceTree = "<group>"; };
 		5AD23BF622C3531766016692 /* XboxGameDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XboxGameDetailView.swift; sourceTree = "<group>"; };
 		5D959CDD795E6B0BF162B9CF /* LibrarySection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySection.swift; sourceTree = "<group>"; };
@@ -494,6 +498,7 @@
 			children = (
 				6AC1669AF812D0030EAEAE29 /* BugReportSheet.swift */,
 				671E6DBCB5F68AC4C9553B75 /* GameDetailPage.swift */,
+				584FCCA9C21BB96C1A1AED7C /* GameVersions.swift */,
 				FE8EB5C271B1F9B9BD2E0BD2 /* LaunchSettingsSheet.swift */,
 				1614CF7FBF3DDD00B5219A01 /* RootView.swift */,
 				848352AF08AFDB94B4332D09 /* StorefrontAccount.swift */,
@@ -645,6 +650,7 @@
 				B1A4722C51B1F6B400BAE3B6 /* GameOverlaySteamTests.swift */,
 				E7489D1E6FD9B842D02060D5 /* GameOverlayTests.swift */,
 				DFF31ECAA1C46BF665BF6888 /* GamesFolderModelTests.swift */,
+				3129EB5421939DE94CE77A45 /* GameVersionTests.swift */,
 				C1C4A0FC63EB12053F6FC464 /* GogModelTests.swift */,
 				772284AC32E9CF1E955A5C2C /* HomeShelvesTests.swift */,
 				088B60B85AA18E573664922C /* LaunchHistoryTests.swift */,
@@ -936,6 +942,7 @@
 				66A1C24EA014CCFE9F04FD53 /* GameManagementButtonTests.swift in Sources */,
 				2F4B0AC71FFA2480C7276FFE /* GameOverlaySteamTests.swift in Sources */,
 				C59D09970914A33D91C1ED07 /* GameOverlayTests.swift in Sources */,
+				5B26F9999F8210F1EFD3083A /* GameVersionTests.swift in Sources */,
 				7C165285457F3900CE588BD4 /* GamesFolderModelTests.swift in Sources */,
 				BB67CD432F281872ED374B17 /* GogModelTests.swift in Sources */,
 				06A2E7B35FF8CDD974CB154C /* HomeShelvesTests.swift in Sources */,
@@ -1018,6 +1025,7 @@
 				E82D1E0B87ABC4C3B6227BC6 /* GameOverlayView.swift in Sources */,
 				3F9F56DF1A6FA13F5D13CB19 /* GamePageControls.swift in Sources */,
 				DACF2AFE055501604D8AED1F /* GameSessions.swift in Sources */,
+				EE5A809635C7CEE418AE0561 /* GameVersions.swift in Sources */,
 				8B1DB28148D7BE8E2F12672A /* GamesFolderModel.swift in Sources */,
 				4E2E7D82C9FC99F9E1F083D9 /* GamesFolderSheet.swift in Sources */,
 				F5D4526C666B56BD6254331E /* GitHubIssues.swift in Sources */,

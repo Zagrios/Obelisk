@@ -16,7 +16,7 @@ async fn a_cancelled_download_prepares_no_depot() {
     let cancel = CancelToken::new();
     cancel.cancel();
     let prepared = steam
-        .during(client.prepare_depots(GAME, Platform::Windows, ENGLISH, &cancel))
+        .during(client.prepare_depots(GAME, Platform::Windows, ENGLISH, None, &cancel))
         .await;
     let error = prepared.err().expect("a cancelled preparation fails");
     assert!(matches!(error, ClientError::Cancelled(_)), "{error:?}");
@@ -31,6 +31,7 @@ async fn the_mac_builds_key_is_its_game_and_the_public_manifests_of_its_selected
         client: &client,
         app_id: SHARED_GAME,
         language: ENGLISH,
+        branch: None,
     };
     let offered = steam.during(game.builds()).await.unwrap();
     assert!(offered.windows.is_some());
@@ -55,6 +56,7 @@ async fn a_mac_build_without_a_mac_program_has_no_key_and_asks_steam_nothing() {
         client: &client,
         app_id: NO_LAUNCH,
         language: ENGLISH,
+        branch: None,
     };
     let mac = steam.during(game.builds()).await.unwrap().mac.unwrap();
     steam.forget_requests();
@@ -71,6 +73,7 @@ async fn a_cancelled_read_of_a_mac_build_with_no_manifest_to_read_fails_cancelle
         client: &client,
         app_id: SELF_SHARED,
         language: ENGLISH,
+        branch: None,
     };
     let mac = steam.during(game.builds()).await.unwrap().mac.unwrap();
     let cancel = CancelToken::new();
@@ -85,7 +88,9 @@ async fn a_manifest_that_moved_since_the_pick_hands_over_none_of_the_picks_manif
     let [windows, mac, shared] = game_depots(ARM64);
     let cdn = holding(&[windows, mac, shared, Held::data(103, 1103, GAME)]);
     let (client, mut steam) = account_served_by(&cdn).await;
-    let picked = steam.during(client.platform(GAME, ENGLISH, None)).await;
+    let picked = steam
+        .during(client.platform(GAME, ENGLISH, None, None))
+        .await;
     assert_eq!(picked.unwrap(), Platform::Mac);
     // Depot 103 published a new manifest, and the download reads PICS again,
     // as it does once the minute it remembers a game for is over.
@@ -102,7 +107,8 @@ async fn a_manifest_that_moved_since_the_pick_hands_over_none_of_the_picks_manif
         .clear();
     steam.forget_requests();
     let parent = tempfile::tempdir().unwrap();
-    let download = client.download(GAME, Platform::Mac, ENGLISH, parent.path());
+    let current = obelisk_core::Version::current();
+    let download = client.download(GAME, Platform::Mac, ENGLISH, &current, parent.path());
     let installation = steam.during(download).await.unwrap();
     assert_eq!(recorded(&installation), [(102, 1002), (103, 1103)]);
     // The pick is kept whole under the build it read: depot 102 did not move,

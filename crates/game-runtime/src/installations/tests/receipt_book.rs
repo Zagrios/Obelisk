@@ -56,6 +56,7 @@ fn offer(app_id: u32) -> Offer<Steam> {
     Offer {
         product: product(app_id),
         name: title(app_id).into(),
+        version: Default::default(),
     }
 }
 
@@ -68,6 +69,7 @@ fn receipt_in(app_id: u32, platform: Platform, directory: &Path) -> Receipt<Stea
         platform,
         total_bytes: 100,
         needs_verification: false,
+        version: Default::default(),
     }
 }
 
@@ -77,7 +79,9 @@ fn library_folder(fixture: &Fixture, app_id: u32, platform: Platform) -> PathBuf
         .root
         .join("Games/Steam")
         .join(steam_kit::client::installation_directory_name(
-            app_id, platform,
+            app_id,
+            platform,
+            &obelisk_core::Version::current(),
         ))
 }
 
@@ -91,7 +95,11 @@ fn installed(fixture: &Fixture, app_id: u32, platform: Platform) -> Receipt<Stea
 /// The receipt of an installation on an external disk that is not connected.
 fn on_missing_disk(app_id: u32, platform: Platform) -> Receipt<Steam> {
     let folder = Path::new("/Volumes/Obelisk Pin Disk That Is Not There/Obelisk Games/Steam").join(
-        steam_kit::client::installation_directory_name(app_id, platform),
+        steam_kit::client::installation_directory_name(
+            app_id,
+            platform,
+            &obelisk_core::Version::current(),
+        ),
     );
     receipt_in(app_id, platform, &folder)
 }
@@ -106,7 +114,11 @@ fn start(fixture: &Fixture) -> Installations<Steam> {
 /// The installation of `app_id`'s `platform` on `disk`, folder made.
 fn on_disk(disk: &Disk, app_id: u32, platform: Platform) -> Receipt<Steam> {
     let folder = disk.mount().join("Obelisk Games/Steam").join(
-        steam_kit::client::installation_directory_name(app_id, platform),
+        steam_kit::client::installation_directory_name(
+            app_id,
+            platform,
+            &obelisk_core::Version::current(),
+        ),
     );
     std::fs::create_dir_all(&folder).unwrap();
     receipt_in(app_id, platform, &folder)
@@ -961,7 +973,9 @@ fn on_chosen_disk(disk: &Disk, app_id: u32, platform: Platform) -> PathBuf {
         .join(games_folder::CHOSEN_DIRECTORY)
         .join("Steam")
         .join(steam_kit::client::installation_directory_name(
-            app_id, platform,
+            app_id,
+            platform,
+            &obelisk_core::Version::current(),
         ))
 }
 

@@ -20,8 +20,10 @@ pub mod publish;
 pub mod testing;
 pub mod transfer;
 pub mod verification;
+pub mod version;
 pub mod watch;
 
 pub use atomic_file::{write_atomic, write_atomic_with};
 pub use platform::Platform;
 pub use presence::OnlineStatus;
+pub use version::Version;

@@ -8,6 +8,7 @@ extension SteamSessionProtocol {
     func achievementShares(appIds: [UInt32], language: String) async throws -> [UInt32: Double] { [:] }
     func platforms(appIds: [UInt32], language: String) async throws -> [SteamGamePlatforms] { [] }
     func acquisitions() async throws -> [UInt32: UInt64] { [:] }
+    func versions(appId: UInt32, language: String, platform: GamePlatform) async throws -> [OfferedVersion] { [] }
     func webCookies() async throws -> [SteamWebCookie] { [] }
     #if DEBUG
     func cloudAutocloudMetadata() async throws -> String {

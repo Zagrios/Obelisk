@@ -185,6 +185,7 @@ impl Harness for SteamGame {
             platform,
             total_bytes: 100,
             needs_verification: false,
+            version: Default::default(),
         }
     }
     fn configuration(&self) -> Config {

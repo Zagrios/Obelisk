@@ -122,6 +122,8 @@ pub(crate) struct AppSpec {
     free_to_download: bool,
     launches: Vec<(String, String)>,
     depots: Vec<DepotSpec>,
+    /// Its branches: name, build id, when it was updated, password required.
+    branches: Vec<(String, u64, i64, bool)>,
 }
 
 impl AppSpec {
@@ -133,7 +135,21 @@ impl AppSpec {
             free_to_download: false,
             launches: Vec::new(),
             depots: Vec::new(),
+            branches: Vec::new(),
         }
+    }
+
+    /// A branch serving build `build_id` since `updated_at`.
+    pub(crate) fn branch(mut self, name: &str, build_id: u64, updated_at: i64) -> Self {
+        self.branches
+            .push((name.into(), build_id, updated_at, false));
+        self
+    }
+
+    /// A branch whose manifests only a password opens.
+    pub(crate) fn private_branch(mut self, name: &str, build_id: u64) -> Self {
+        self.branches.push((name.into(), build_id, 0, true));
+        self
     }
 
     /// Its declared `oslist`, such as `windows,macos`.
@@ -179,6 +195,18 @@ impl AppSpec {
         for depot in &self.depots {
             text.push_str(&depot.pics());
         }
+        if !self.branches.is_empty() {
+            text.push_str(r#" "branches" {"#);
+            for (name, build, updated, private) in &self.branches {
+                write!(
+                    text,
+                    r#" "{name}" {{ "buildid" "{build}" "timeupdated" "{updated}" "pwdrequired" "{}" }}"#,
+                    u8::from(*private)
+                )
+                .unwrap();
+            }
+            text.push_str(" }");
+        }
         text.push_str(" } }");
         text
     }
@@ -195,6 +223,8 @@ pub(crate) struct DepotSpec {
     shared_from: Option<u32>,
     manifest: Option<u64>,
     size: Option<u64>,
+    /// Its manifests on other branches than `public`: branch, manifest, size.
+    branches: Vec<(String, u64, u64)>,
 }
 
 impl DepotSpec {
@@ -208,7 +238,14 @@ impl DepotSpec {
             shared_from: None,
             manifest: None,
             size: None,
+            branches: Vec::new(),
         }
+    }
+
+    /// Its manifest on `branch`, and what it installs.
+    pub(crate) fn on_branch(mut self, branch: &str, manifest: u64, size: u64) -> Self {
+        self.branches.push((branch.into(), manifest, size));
+        self
     }
 
     pub(crate) fn platforms(mut self, platforms: &str) -> Self {
@@ -261,12 +298,23 @@ impl DepotSpec {
                 write!(text, r#" "{field}" "{value}""#).unwrap();
             }
         }
-        if let Some(manifest) = self.manifest {
-            write!(text, r#" "manifests" {{ "public" {{ "gid" "{manifest}""#).unwrap();
-            if let Some(size) = self.size {
-                write!(text, r#" "size" "{size}""#).unwrap();
+        if self.manifest.is_some() || !self.branches.is_empty() {
+            text.push_str(r#" "manifests" {"#);
+            if let Some(manifest) = self.manifest {
+                write!(text, r#" "public" {{ "gid" "{manifest}""#).unwrap();
+                if let Some(size) = self.size {
+                    write!(text, r#" "size" "{size}""#).unwrap();
+                }
+                text.push_str(" }");
             }
-            text.push_str(" } }");
+            for (branch, manifest, size) in &self.branches {
+                write!(
+                    text,
+                    r#" "{branch}" {{ "gid" "{manifest}" "size" "{size}" }}"#
+                )
+                .unwrap();
+            }
+            text.push_str(" }");
         }
         text.push_str(" }");
         text

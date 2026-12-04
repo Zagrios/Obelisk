@@ -178,6 +178,7 @@ impl Harness for EpicGame {
             platform: self.config.platform,
             total_bytes: 100,
             needs_verification: false,
+            version: Default::default(),
         }
     }
     fn configuration(&self) -> Configuration {

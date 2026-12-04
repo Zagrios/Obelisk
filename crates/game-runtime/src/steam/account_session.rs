@@ -441,11 +441,12 @@ impl<T: Transport> Network for AccountSession<T> {
         app_id: u32,
         language: &'a str,
         chosen: Option<Platform>,
+        branch: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Platform, Failure>> {
         Box::pin(async move {
             self.serving()
                 .await?
-                .platform(app_id, language, chosen)
+                .platform(app_id, language, chosen, branch)
                 .await
         })
     }

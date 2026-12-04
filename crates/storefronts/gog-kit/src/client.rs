@@ -18,7 +18,9 @@ mod download;
 mod gameplay;
 mod launch;
 pub use crate::library::{Game, GameDetails, GameInfo};
-pub use download::{Installation, TransferProgress, TransferState, installation_directory_name};
+pub use download::{
+    Installation, ListedBuild, TransferProgress, TransferState, installation_directory_name,
+};
 pub use gameplay::Achievement;
 pub use launch::{InstalledLaunch, Prerequisite, installed_launch};
 

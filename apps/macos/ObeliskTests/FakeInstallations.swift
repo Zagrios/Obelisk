@@ -10,6 +10,7 @@ final class FakeInstallations<Store: InstallationStorefront>: InstallationsBacke
         case diagnostic(Bool)
         case install(GameOffer)
         case installBuild(GameOffer, GamePlatform)
+        case installVersion(GameOffer, GamePlatform?, GameVersion)
         case update(InstallationReceipt<Store.GameID>)
         case cancel(Store.GameID)
         case checkUpdates
@@ -68,7 +69,8 @@ final class FakeInstallations<Store: InstallationStorefront>: InstallationsBacke
     }
 
     func setDiagnostic(_ running: Bool) { record(.diagnostic(running)) }
-    func install(_ offer: GameOffer, build: GamePlatform?) {
+    func install(_ offer: GameOffer, build: GamePlatform?, version: GameVersion) {
+        if !version.isCurrent { return record(.installVersion(offer, build, version)) }
         record(build.map { .installBuild(offer, $0) } ?? .install(offer))
     }
     func update(_ receipt: InstallationReceipt<Store.GameID>) { record(.update(receipt)) }

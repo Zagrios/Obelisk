@@ -725,9 +725,10 @@ public protocol AccountInstallationsProtocol: AnyObject, Sendable {
      * Transfer of the game that stopped resumes instead. An offer of the
      * other storefront does nothing. `build` is the one its player chose
      * on the game's page, beside the other when that one is installed;
-     * without it the storefront picks.
+     * without it the storefront picks. `version` is the one its player
+     * chose there, installed beside the others: the current one by default.
      */
-    func install(offer: GameOffer, build: GamePlatform?) 
+    func install(offer: GameOffer, build: GamePlatform?, version: GameVersion) 
     
     /**
      * Launches the Steam `installation` as `launch` does, its game joining
@@ -990,14 +991,16 @@ open func discard(installation: String)  {try! rustCall() {
      * Transfer of the game that stopped resumes instead. An offer of the
      * other storefront does nothing. `build` is the one its player chose
      * on the game's page, beside the other when that one is installed;
-     * without it the storefront picks.
+     * without it the storefront picks. `version` is the one its player
+     * chose there, installed beside the others: the current one by default.
      */
-open func install(offer: GameOffer, build: GamePlatform?)  {try! rustCall() {
+open func install(offer: GameOffer, build: GamePlatform?, version: GameVersion)  {try! rustCall() {
         uniffiCallStatus in
     uniffi_obelisk_bridge_fn_method_accountinstallations_install(
             self.uniffiCloneHandle(),
         FfiConverterTypeGameOffer_lower(offer),
-        FfiConverterOptionTypeGamePlatform.lower(build),uniffiCallStatus
+        FfiConverterOptionTypeGamePlatform.lower(build),
+        FfiConverterTypeGameVersion_lower(version),uniffiCallStatus
     )
 }
 }
@@ -3191,6 +3194,14 @@ public protocol SteamSessionProtocol: AnyObject, Sendable {
     func shutdown() 
     
     /**
+     * The versions of the game's `platform` build the account may install
+     * with the depots of `language`: the current one, `public`, first,
+     * then each branch its publisher opened without a password, the last
+     * updated first. Steam serves each branch's newest build alone.
+     */
+    func versions(appId: UInt32, language: String, platform: GamePlatform) async throws  -> [OfferedVersion]
+    
+    /**
      * Cookies that sign Steam's sites in as this session's account.
      */
     func webCookies() async throws  -> [SteamWebCookie]
@@ -3602,6 +3613,28 @@ open func shutdown()  {try! rustCall() {
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
+}
+    
+    /**
+     * The versions of the game's `platform` build the account may install
+     * with the depots of `language`: the current one, `public`, first,
+     * then each branch its publisher opened without a password, the last
+     * updated first. Steam serves each branch's newest build alone.
+     */
+open func versions(appId: UInt32, language: String, platform: GamePlatform)async throws  -> [OfferedVersion]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_method_steamsession_versions(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(appId),FfiConverterString.lower(language),FfiConverterTypeGamePlatform_lower(platform)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_rust_buffer,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_rust_buffer,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeOfferedVersion.lift,
+            errorHandler: FfiConverterTypeSteamError_lift
+        )
 }
     
     /**
@@ -4357,6 +4390,15 @@ public protocol WebAccountSessionProtocol: AnyObject, Sendable {
     func gameDetails(offer: GameOffer, language: String) async throws  -> WebGameDetails
     
     /**
+     * The versions of the game `offer` names, of its `platform` build, the
+     * account may install: GOG's builds of its default branch and of the
+     * branches open without a password, the newest first. The newest of a
+     * branch follows it; an older one is a past build, which never updates.
+     * Epic and the Xbox Store serve their current version alone: none.
+     */
+    func gameVersions(offer: GameOffer, platform: GamePlatform) async throws  -> [OfferedVersion]
+    
+    /**
      * The account's games. `language`, such as `fr-FR`, names the
      * language the Xbox Store describes them in; Epic and GOG describe
      * theirs in one.
@@ -4613,6 +4655,29 @@ open func gameDetails(offer: GameOffer, language: String)async throws  -> WebGam
             completeFunc: ffi_obelisk_bridge_rust_future_complete_rust_buffer,
             freeFunc: ffi_obelisk_bridge_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeWebGameDetails_lift,
+            errorHandler: FfiConverterTypeWebAccountError_lift
+        )
+}
+    
+    /**
+     * The versions of the game `offer` names, of its `platform` build, the
+     * account may install: GOG's builds of its default branch and of the
+     * branches open without a password, the newest first. The newest of a
+     * branch follows it; an older one is a past build, which never updates.
+     * Epic and the Xbox Store serve their current version alone: none.
+     */
+open func gameVersions(offer: GameOffer, platform: GamePlatform)async throws  -> [OfferedVersion]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_method_webaccountsession_game_versions(
+                        self.uniffiCloneHandle(),FfiConverterTypeGameOffer_lower(offer),FfiConverterTypeGamePlatform_lower(platform)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_rust_buffer,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_rust_buffer,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeOfferedVersion.lift,
             errorHandler: FfiConverterTypeWebAccountError_lift
         )
 }
@@ -6293,6 +6358,69 @@ public func FfiConverterTypeGameLaunch_lower(_ value: GameLaunch) -> RustBuffer 
 
 
 /**
+ * One past build of a game, as its storefront lists it.
+ */
+public struct GamePastBuild: Equatable, Hashable {
+    public var id: String
+    /**
+     * What its publisher calls it; may be empty.
+     */
+    public var name: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, 
+        /**
+         * What its publisher calls it; may be empty.
+         */name: String) {
+        self.id = id
+        self.name = name
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension GamePastBuild: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGamePastBuild: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GamePastBuild {
+        return
+            try GamePastBuild(
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: GamePastBuild, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGamePastBuild_lift(_ buf: RustBuffer) throws -> GamePastBuild {
+    return try FfiConverterTypeGamePastBuild.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGamePastBuild_lower(_ value: GamePastBuild) -> RustBuffer {
+    return FfiConverterTypeGamePastBuild.lower(value)
+}
+
+
+/**
  * What a session's game did once it ran, for the player's performance
  * reports. Frame rates are absent when Metal reported no frame.
  */
@@ -6792,6 +6920,78 @@ public func FfiConverterTypeGameTransfer_lower(_ value: GameTransfer) -> RustBuf
 
 
 /**
+ * Which version of a game: the storefront's current one when it names
+ * neither a branch nor a past build.
+ */
+public struct GameVersion: Equatable, Hashable {
+    /**
+     * The storefront's line of builds it follows, such as Steam's `beta`;
+     * none for the one every player gets.
+     */
+    public var branch: String?
+    /**
+     * The past build it holds, which never updates.
+     */
+    public var build: GamePastBuild?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The storefront's line of builds it follows, such as Steam's `beta`;
+         * none for the one every player gets.
+         */branch: String? = nil, 
+        /**
+         * The past build it holds, which never updates.
+         */build: GamePastBuild? = nil) {
+        self.branch = branch
+        self.build = build
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension GameVersion: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGameVersion: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GameVersion {
+        return
+            try GameVersion(
+                branch: FfiConverterOptionString.read(from: &buf), 
+                build: FfiConverterOptionTypeGamePastBuild.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: GameVersion, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.branch, into: &buf)
+        FfiConverterOptionTypeGamePastBuild.write(value.build, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGameVersion_lift(_ buf: RustBuffer) throws -> GameVersion {
+    return try FfiConverterTypeGameVersion.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGameVersion_lower(_ value: GameVersion) -> RustBuffer {
+    return FfiConverterTypeGameVersion.lower(value)
+}
+
+
+/**
  * Where new installations go. `revision` grows with every change.
  */
 public struct GamesFolderState: Equatable, Hashable {
@@ -7035,6 +7235,10 @@ public struct Installation: Equatable, Hashable {
      * The storefront offers a newer build than the installed one.
      */
     public var updateAvailable: Bool
+    /**
+     * The version it holds.
+     */
+    public var version: GameVersion
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -7047,7 +7251,10 @@ public struct Installation: Equatable, Hashable {
          */needsVerification: Bool, 
         /**
          * The storefront offers a newer build than the installed one.
-         */updateAvailable: Bool) {
+         */updateAvailable: Bool, 
+        /**
+         * The version it holds.
+         */version: GameVersion) {
         self.id = id
         self.game = game
         self.name = name
@@ -7056,6 +7263,7 @@ public struct Installation: Equatable, Hashable {
         self.totalBytes = totalBytes
         self.needsVerification = needsVerification
         self.updateAvailable = updateAvailable
+        self.version = version
     }
 
     
@@ -7081,7 +7289,8 @@ public struct FfiConverterTypeInstallation: FfiConverterRustBuffer {
                 platform: FfiConverterTypeGamePlatform.read(from: &buf), 
                 totalBytes: FfiConverterUInt64.read(from: &buf), 
                 needsVerification: FfiConverterBool.read(from: &buf), 
-                updateAvailable: FfiConverterBool.read(from: &buf)
+                updateAvailable: FfiConverterBool.read(from: &buf), 
+                version: FfiConverterTypeGameVersion.read(from: &buf)
         )
     }
 
@@ -7094,6 +7303,7 @@ public struct FfiConverterTypeInstallation: FfiConverterRustBuffer {
         FfiConverterUInt64.write(value.totalBytes, into: &buf)
         FfiConverterBool.write(value.needsVerification, into: &buf)
         FfiConverterBool.write(value.updateAvailable, into: &buf)
+        FfiConverterTypeGameVersion.write(value.version, into: &buf)
     }
 }
 
@@ -7287,6 +7497,10 @@ public struct InstallationsState: Equatable, Hashable {
      */
     public var resumableBuild: GamePlatform?
     /**
+     * The version of that Transfer.
+     */
+    public var resumableVersion: GameVersion?
+    /**
      * The new installations whose Transfer has not succeeded yet: the player
      * resumes or discards each. None is an installed game.
      */
@@ -7318,6 +7532,9 @@ public struct InstallationsState: Equatable, Hashable {
          * else the one its player chose.
          */resumableBuild: GamePlatform? = nil, 
         /**
+         * The version of that Transfer.
+         */resumableVersion: GameVersion? = nil, 
+        /**
          * The new installations whose Transfer has not succeeded yet: the player
          * resumes or discards each. None is an installed game.
          */incomplete: [Installation], report: InstallationReport?, warning: InstallationWarning?, gate: InstallationGate, cloudSync: CloudSync?, 
@@ -7335,6 +7552,7 @@ public struct InstallationsState: Equatable, Hashable {
         self.uninstallGame = uninstallGame
         self.resumable = resumable
         self.resumableBuild = resumableBuild
+        self.resumableVersion = resumableVersion
         self.incomplete = incomplete
         self.report = report
         self.warning = warning
@@ -7370,6 +7588,7 @@ public struct FfiConverterTypeInstallationsState: FfiConverterRustBuffer {
                 uninstallGame: FfiConverterOptionString.read(from: &buf), 
                 resumable: FfiConverterOptionString.read(from: &buf), 
                 resumableBuild: FfiConverterOptionTypeGamePlatform.read(from: &buf), 
+                resumableVersion: FfiConverterOptionTypeGameVersion.read(from: &buf), 
                 incomplete: FfiConverterSequenceTypeInstallation.read(from: &buf), 
                 report: FfiConverterOptionTypeInstallationReport.read(from: &buf), 
                 warning: FfiConverterOptionTypeInstallationWarning.read(from: &buf), 
@@ -7391,6 +7610,7 @@ public struct FfiConverterTypeInstallationsState: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.uninstallGame, into: &buf)
         FfiConverterOptionString.write(value.resumable, into: &buf)
         FfiConverterOptionTypeGamePlatform.write(value.resumableBuild, into: &buf)
+        FfiConverterOptionTypeGameVersion.write(value.resumableVersion, into: &buf)
         FfiConverterSequenceTypeInstallation.write(value.incomplete, into: &buf)
         FfiConverterOptionTypeInstallationReport.write(value.report, into: &buf)
         FfiConverterOptionTypeInstallationWarning.write(value.warning, into: &buf)
@@ -8117,6 +8337,117 @@ public func FfiConverterTypeObeliskLocations_lower(_ value: ObeliskLocations) ->
 
 
 /**
+ * One version of a game its storefront offers to install, for one build.
+ */
+public struct OfferedVersion: Equatable, Hashable {
+    /**
+     * What an install of it names.
+     */
+    public var version: GameVersion
+    /**
+     * What its publisher calls the build it serves, such as GOG's `2.31a`;
+     * empty when the storefront names none but its branch, as Steam.
+     */
+    public var buildName: String
+    /**
+     * What its publisher says of it.
+     */
+    public var description: String?
+    /**
+     * The storefront's number of the build it serves now.
+     */
+    public var buildId: String?
+    /**
+     * When its build was published, in seconds since 1970.
+     */
+    public var updatedAt: UInt64?
+    /**
+     * What it installs, when the storefront tells.
+     */
+    public var sizeBytes: UInt64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * What an install of it names.
+         */version: GameVersion, 
+        /**
+         * What its publisher calls the build it serves, such as GOG's `2.31a`;
+         * empty when the storefront names none but its branch, as Steam.
+         */buildName: String, 
+        /**
+         * What its publisher says of it.
+         */description: String?, 
+        /**
+         * The storefront's number of the build it serves now.
+         */buildId: String?, 
+        /**
+         * When its build was published, in seconds since 1970.
+         */updatedAt: UInt64?, 
+        /**
+         * What it installs, when the storefront tells.
+         */sizeBytes: UInt64?) {
+        self.version = version
+        self.buildName = buildName
+        self.description = description
+        self.buildId = buildId
+        self.updatedAt = updatedAt
+        self.sizeBytes = sizeBytes
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension OfferedVersion: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOfferedVersion: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OfferedVersion {
+        return
+            try OfferedVersion(
+                version: FfiConverterTypeGameVersion.read(from: &buf), 
+                buildName: FfiConverterString.read(from: &buf), 
+                description: FfiConverterOptionString.read(from: &buf), 
+                buildId: FfiConverterOptionString.read(from: &buf), 
+                updatedAt: FfiConverterOptionUInt64.read(from: &buf), 
+                sizeBytes: FfiConverterOptionUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: OfferedVersion, into buf: inout [UInt8]) {
+        FfiConverterTypeGameVersion.write(value.version, into: &buf)
+        FfiConverterString.write(value.buildName, into: &buf)
+        FfiConverterOptionString.write(value.description, into: &buf)
+        FfiConverterOptionString.write(value.buildId, into: &buf)
+        FfiConverterOptionUInt64.write(value.updatedAt, into: &buf)
+        FfiConverterOptionUInt64.write(value.sizeBytes, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOfferedVersion_lift(_ buf: RustBuffer) throws -> OfferedVersion {
+    return try FfiConverterTypeOfferedVersion.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOfferedVersion_lower(_ value: OfferedVersion) -> RustBuffer {
+    return FfiConverterTypeOfferedVersion.lower(value)
+}
+
+
+/**
  * A game whose Transfer waits in the download queue.
  */
 public struct QueuedTransfer: Equatable, Hashable {
@@ -8125,15 +8456,23 @@ public struct QueuedTransfer: Equatable, Hashable {
      * The build it installs, where it is known before the storefront picks.
      */
     public var build: GamePlatform?
+    /**
+     * The version it installs.
+     */
+    public var version: GameVersion
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(game: String, 
         /**
          * The build it installs, where it is known before the storefront picks.
-         */build: GamePlatform?) {
+         */build: GamePlatform?, 
+        /**
+         * The version it installs.
+         */version: GameVersion) {
         self.game = game
         self.build = build
+        self.version = version
     }
 
     
@@ -8153,13 +8492,15 @@ public struct FfiConverterTypeQueuedTransfer: FfiConverterRustBuffer {
         return
             try QueuedTransfer(
                 game: FfiConverterString.read(from: &buf), 
-                build: FfiConverterOptionTypeGamePlatform.read(from: &buf)
+                build: FfiConverterOptionTypeGamePlatform.read(from: &buf), 
+                version: FfiConverterTypeGameVersion.read(from: &buf)
         )
     }
 
     public static func write(_ value: QueuedTransfer, into buf: inout [UInt8]) {
         FfiConverterString.write(value.game, into: &buf)
         FfiConverterOptionTypeGamePlatform.write(value.build, into: &buf)
+        FfiConverterTypeGameVersion.write(value.version, into: &buf)
     }
 }
 
@@ -14654,6 +14995,30 @@ fileprivate struct FfiConverterOptionTypeEpicFriendsSnapshot: FfiConverterRustBu
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeGamePastBuild: FfiConverterRustBuffer {
+    typealias SwiftType = GamePastBuild?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeGamePastBuild.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeGamePastBuild.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeGamePlayed: FfiConverterRustBuffer {
     typealias SwiftType = GamePlayed?
 
@@ -14718,6 +15083,30 @@ fileprivate struct FfiConverterOptionTypeGameTransfer: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeGameTransfer.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeGameVersion: FfiConverterRustBuffer {
+    typealias SwiftType = GameVersion?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeGameVersion.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeGameVersion.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -15598,6 +15987,31 @@ fileprivate struct FfiConverterSequenceTypeLibraryAchievement: FfiConverterRustB
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeLibraryAchievement.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeOfferedVersion: FfiConverterRustBuffer {
+    typealias SwiftType = [OfferedVersion]
+
+    public static func write(_ value: [OfferedVersion], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeOfferedVersion.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [OfferedVersion] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [OfferedVersion]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeOfferedVersion.read(from: &buf))
         }
         return seq
     }
@@ -16561,7 +16975,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_obelisk_bridge_checksum_method_accountinstallations_discard() != 52529) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_obelisk_bridge_checksum_method_accountinstallations_install() != 4815) {
+    if (uniffi_obelisk_bridge_checksum_method_accountinstallations_install() != 3173) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_accountinstallations_join() != 43648) {
@@ -16681,6 +17095,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_obelisk_bridge_checksum_method_steamsession_shutdown() != 30982) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_obelisk_bridge_checksum_method_steamsession_versions() != 5715) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_obelisk_bridge_checksum_method_steamsession_web_cookies() != 46146) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -16796,6 +17213,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_webaccountsession_game_details() != 29088) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_webaccountsession_game_versions() != 9554) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_webaccountsession_games() != 23678) {

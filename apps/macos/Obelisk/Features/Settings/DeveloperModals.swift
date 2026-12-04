@@ -145,6 +145,27 @@ struct DeveloperModal: Identifiable {
                     },
                 ]),
             DeveloperModal(
+                id: "game-versions", title: "Versions",
+                detail: "From the gear beside a game's Download button, or the + card over its artwork.",
+                symbol: "square.stack.3d.up",
+                variants: [
+                    Variant("Steam branches") {
+                        $0.versions(DeveloperModals.steamVersions, installed: [GameVersion()])
+                    },
+                    Variant("GOG builds") {
+                        $0.versions(DeveloperModals.gogVersions, installed: [GameVersion(branch: "Next-gen")])
+                    },
+                    Variant("Current only") {
+                        $0.versions(Array(DeveloperModals.steamVersions.prefix(1)), installed: [])
+                    },
+                    Variant("Loading") {
+                        $0.versions { try await Task.sleep(for: .seconds(3600)); return [] }
+                    },
+                    Variant("Not loaded") {
+                        $0.versions { throw DeveloperModalFailure("Steam did not answer.") }
+                    },
+                ]),
+            DeveloperModal(
                 id: "achievements", title: "Achievements",
                 detail: "From the achievements on a game's page.",
                 symbol: "trophy.fill",
@@ -373,6 +394,40 @@ final class DeveloperModals {
             isReadOnly: readOnly)
         present { close in GamesFolderSheet(proposal: proposal, cancel: close, confirm: close) }
     }
+
+    func versions(_ offered: [OfferedVersion], installed: [GameVersion]) {
+        versions(installed: installed) { offered }
+    }
+
+    func versions(installed: [GameVersion] = [], _ load: @escaping () async throws -> [OfferedVersion]) {
+        let model = GameVersionsModel(platform: .windows, load: load, describe: { $0.localizedDescription },
+                                      installed: { installed }, canInstall: { true }, install: { _ in },
+                                      show: { _ in })
+        present { _ in GameVersionsSheet(model: model, gameName: Self.gameName) }
+    }
+
+    /// Steam's branches of a game, as its page lists them.
+    nonisolated static let steamVersions = [
+        OfferedVersion(version: GameVersion(), buildName: "", description: nil, buildId: "26979178",
+                       updatedAt: 1_796_223_690, sizeBytes: 1_515_794_407),
+        OfferedVersion(version: GameVersion(branch: "public-beta"), buildName: "", description: "Public Beta",
+                       buildId: "27117786", updatedAt: 1_796_306_977, sizeBytes: 1_520_017_981),
+        OfferedVersion(version: GameVersion(branch: "previousversionrollback"), buildName: "",
+                       description: "Roll back to the previous version.", buildId: "26731534",
+                       updatedAt: 1_794_922_265, sizeBytes: 1_515_675_932),
+    ]
+
+    /// GOG's builds of a game, as its page lists them.
+    nonisolated static let gogVersions = [
+        OfferedVersion(version: GameVersion(), buildName: "2.5", description: nil, buildId: nil,
+                       updatedAt: 1_792_682_922, sizeBytes: nil),
+        OfferedVersion(version: GameVersion(build: GamePastBuild(id: "60148683633405433", name: "2.4")),
+                       buildName: "2.4", description: nil, buildId: nil, updatedAt: 1_792_572_848, sizeBytes: nil),
+        OfferedVersion(version: GameVersion(build: GamePastBuild(id: "58989493373906337", name: "2.31a")),
+                       buildName: "2.31a", description: nil, buildId: nil, updatedAt: 1_758_028_079, sizeBytes: nil),
+        OfferedVersion(version: GameVersion(branch: "Next-gen"), buildName: "4.04b", description: nil, buildId: nil,
+                       updatedAt: 1_716_795_867, sizeBytes: nil),
+    ]
 
     func launchSettings(_ load: @escaping () async throws -> LaunchSettings?) {
         let model = LaunchSettingsModel(load: load) { Self.launchSettings($0) }

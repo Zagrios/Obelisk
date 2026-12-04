@@ -1,9 +1,9 @@
 //! The Installation receipt, the Transfer that writes it and the Offer a new
 //! installation starts from: the same records for every storefront, which
 //! adds only its product. Which installation a Transfer goes over is decided
-//! here alone.
+//! here alone: one per game, platform and version.
 use super::Storefront;
-use obelisk_core::Platform;
+use obelisk_core::{Platform, Version};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -22,6 +22,9 @@ pub struct Receipt<S: Storefront> {
     /// A Transfer started over this installation and has not succeeded since.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_verification: bool,
+    /// The version it holds; a receipt without one holds the current version.
+    #[serde(default, skip_serializing_if = "Version::is_current")]
+    pub version: Version,
 }
 
 /// One Transfer: a game's build, installed under a parent folder.
@@ -36,16 +39,20 @@ pub struct Transfer<S: Storefront> {
     /// or refuses; none lets the storefront pick. It matters only while
     /// `platform` is none.
     pub chosen: Option<Platform>,
+    /// The version it installs.
+    pub version: Version,
     /// The parent folder the installation directory goes in.
     pub directory: PathBuf,
 }
 
-/// What the storefront offers to install: one game, whose build it picks as
-/// the Transfer starts, before any folder is chosen.
+/// What the storefront offers to install: one game of one version, whose
+/// build it picks as the Transfer starts, before any folder is chosen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offer<S: Storefront> {
     pub product: S::Product,
     pub name: String,
+    /// The current one, unless the player chose another on the game's page.
+    pub version: Version,
 }
 
 /// Writes `platform` as storefront S spells it in its receipt file.
@@ -61,9 +68,15 @@ impl<S: Storefront> Receipt<S> {
         S::product_game(&self.product)
     }
 
-    /// One per game and platform: the installation each action names.
+    /// One per game, platform and version: the installation each action
+    /// names. The current version's is the storefront's own id of the game
+    /// and platform, as it was before versions.
     pub fn id(&self) -> String {
-        S::receipt_id(&self.game(), self.platform)
+        let id = S::receipt_id(&self.game(), self.platform);
+        match self.version.key() {
+            Some(key) => format!("{id}@{key}"),
+            None => id,
+        }
     }
 
     /// Its game as Wine starts a Windows build: in its folder, with its name
@@ -192,6 +205,7 @@ impl<S: Storefront> Receipt<S> {
             name: self.name.clone(),
             platform: Some(self.platform),
             chosen: None,
+            version: self.version.clone(),
             directory: parent(&self.directory),
         }
     }
@@ -214,12 +228,22 @@ impl<S: Storefront> Transfer<S> {
     }
 
     /// Whether it goes over `receipt`'s installation: its game's of its
-    /// build, or of any build while the storefront picks it.
+    /// version and build, or of any build while the storefront picks it.
     pub(super) fn lands_on(&self, receipt: &Receipt<S>) -> bool {
         receipt.game() == self.game()
+            && receipt.version == self.version
             && self
                 .build()
                 .is_none_or(|platform| platform == receipt.platform)
+    }
+
+    /// The name the download queue gives it: its game's, with its version's
+    /// unless it is the current one.
+    pub fn shown_name(&self) -> String {
+        match self.version.label() {
+            Some(label) => format!("{} ({label})", self.name),
+            None => self.name.clone(),
+        }
     }
 }
 
@@ -231,6 +255,7 @@ impl<S: Storefront> Offer<S> {
             name: self.name,
             platform: None,
             chosen: None,
+            version: self.version,
             directory,
         }
     }

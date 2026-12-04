@@ -16,6 +16,8 @@ pub struct AppInfo {
     pub os_list: Vec<String>,
     pub free_to_download: bool,
     pub depots: Vec<DepotInfo>,
+    /// Its branches, `public` among them, as `depots.branches` lists them.
+    pub branches: Vec<Branch>,
     pub launch_configs: Vec<LaunchConfig>,
     /// Complete Steam UFS configuration, including unknown future fields.
     pub cloud: Option<crate::cloud::CloudMetadata>,
@@ -136,7 +138,7 @@ fn package_ids<'a>(root: &'a kv::Kv, field: &str) -> impl Iterator<Item = u32> +
     })
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct DepotInfo {
     pub depot_id: u32,
     pub shared_from_app: Option<u32>,
@@ -146,6 +148,60 @@ pub struct DepotInfo {
     pub language: Option<String>,
     pub public_manifest: Option<u64>,
     pub size_bytes: Option<u64>,
+    /// Its manifests on the app's branches other than `public`, by branch.
+    /// Those of a password protected branch are encrypted, and not here.
+    pub branch_manifests: BTreeMap<String, BranchManifest>,
+}
+
+/// One depot's manifest on a branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BranchManifest {
+    pub manifest_id: u64,
+    pub size_bytes: Option<u64>,
+}
+
+impl DepotInfo {
+    /// Its manifest on `branch`, none for `public`, and what PICS says it
+    /// weighs. A depot that has none on a branch serves its public one
+    /// there, as Steam does.
+    pub(crate) fn manifest_on(&self, branch: Option<&str>) -> Option<(u64, Option<u64>)> {
+        branch
+            .and_then(|branch| self.branch_manifests.get(branch))
+            .map(|manifest| (manifest.manifest_id, manifest.size_bytes))
+            .or_else(|| self.public_manifest.map(|id| (id, self.size_bytes)))
+    }
+}
+
+/// One branch of an app, as `depots.branches` lists it: `public`, which
+/// every player gets, or another its publisher opened, such as a beta or a
+/// previous version.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Branch {
+    pub name: String,
+    /// What its publisher says of it.
+    pub description: Option<String>,
+    /// Steam's number of the build it serves.
+    pub build_id: Option<u64>,
+    /// When it last changed, in seconds since 1970: its build's own time
+    /// when PICS gives one.
+    pub updated_at: Option<i64>,
+    /// Only a player who knows its password gets its manifests.
+    pub password_required: bool,
+}
+
+impl Branch {
+    /// Whether it is the branch every player gets.
+    pub fn is_public(&self) -> bool {
+        self.name.eq_ignore_ascii_case("public")
+    }
+
+    /// The version that installs it: the current one for `public`.
+    pub fn version(&self) -> obelisk_core::Version {
+        match self.is_public() {
+            true => obelisk_core::Version::current(),
+            false => obelisk_core::Version::branch(&self.name),
+        }
+    }
 }
 
 /// Steam `oslist` semantics: an empty list means no platform restriction.
@@ -203,11 +259,48 @@ pub(super) fn parse_app(app_id: u32, bytes: &[u8]) -> Result<AppInfo, CmError> {
         return Err(CmError::Protocol("backend.steam.cm.unexpectedAppId".into()));
     }
     let mut depots = Vec::new();
+    let mut branches = Vec::new();
     if let Some(entries) = root.get("depots") {
+        if let Some(listed) = entries.get("branches") {
+            for (name, branch) in listed.children() {
+                if name.is_empty() {
+                    continue;
+                }
+                branches.push(Branch {
+                    name: name.to_owned(),
+                    description: optional_at(branch, &["description"]),
+                    build_id: number_at(branch, &["buildid"]),
+                    updated_at: number_at(branch, &["timebuildupdated"])
+                        .or_else(|| number_at(branch, &["timeupdated"])),
+                    password_required: number_at::<u32>(branch, &["pwdrequired"])
+                        .is_some_and(|required| required != 0),
+                });
+            }
+        }
         for (id, depot) in entries.children() {
             let Ok(depot_id) = id.parse::<u32>() else {
                 continue;
             };
+            let mut branch_manifests = BTreeMap::new();
+            if let Some(manifests) = depot.get("manifests") {
+                for (branch, manifest) in manifests.children() {
+                    if branch.eq_ignore_ascii_case("public") {
+                        continue;
+                    }
+                    let Some(manifest_id) =
+                        number_at(manifest, &["gid"]).or_else(|| number_at(manifest, &[]))
+                    else {
+                        continue;
+                    };
+                    branch_manifests.insert(
+                        branch.to_owned(),
+                        BranchManifest {
+                            manifest_id,
+                            size_bytes: number_at(manifest, &["size"]),
+                        },
+                    );
+                }
+            }
             depots.push(DepotInfo {
                 depot_id,
                 shared_from_app: number_at(depot, &["depotfromapp"]),
@@ -218,6 +311,7 @@ pub(super) fn parse_app(app_id: u32, bytes: &[u8]) -> Result<AppInfo, CmError> {
                 public_manifest: number_at(depot, &["manifests", "public", "gid"])
                     .or_else(|| number_at(depot, &["manifests", "public"])),
                 size_bytes: number_at(depot, &["manifests", "public", "size"]),
+                branch_manifests,
             });
         }
     }
@@ -257,6 +351,7 @@ pub(super) fn parse_app(app_id: u32, bytes: &[u8]) -> Result<AppInfo, CmError> {
             "1" | "true"
         ),
         depots,
+        branches,
         launch_configs,
         cloud: root.get("ufs").map(crate::cloud::CloudMetadata::from),
         tree,
@@ -433,6 +528,64 @@ mod tests {
             app.launch_configs[1].beta_key.as_deref(),
             Some("development")
         );
+    }
+
+    #[test]
+    fn a_branch_lists_its_build_and_each_depot_its_manifest_there() {
+        let app = parse_app(2239150, br#""appinfo" {
+            "appid" "2239150"
+            "depots" {
+                "2239151" { "manifests" {
+                    "public" { "gid" "1343435440778647180" "size" "1515794407" }
+                    "previousversionrollback" { "gid" "1974650109102206503" "size" "1515675932" }
+                } }
+                "2239152" { "manifests" { "public" { "gid" "7" } } }
+                "branches" {
+                    "previousversionrollback" { "buildid" "26731534" "description" "Roll back to the previous version." "timebuildupdated" "1794922265" "timeupdated" "1795097469" }
+                    "public" { "buildid" "26979178" "timeupdated" "1796223690" }
+                    "staff" { "buildid" "9" "pwdrequired" "1" }
+                }
+            }
+        }"#).unwrap();
+        assert_eq!(
+            app.branches,
+            [
+                Branch {
+                    name: "previousversionrollback".into(),
+                    description: Some("Roll back to the previous version.".into()),
+                    build_id: Some(26731534),
+                    updated_at: Some(1794922265),
+                    password_required: false,
+                },
+                Branch {
+                    name: "public".into(),
+                    description: None,
+                    build_id: Some(26979178),
+                    updated_at: Some(1796223690),
+                    password_required: false,
+                },
+                Branch {
+                    name: "staff".into(),
+                    description: None,
+                    build_id: Some(9),
+                    updated_at: None,
+                    password_required: true,
+                },
+            ]
+        );
+        assert!(app.branches[1].is_public());
+        let rollback = Some("previousversionrollback");
+        assert_eq!(
+            app.depots[0].manifest_on(rollback),
+            Some((1974650109102206503, Some(1515675932)))
+        );
+        assert_eq!(
+            app.depots[0].manifest_on(None),
+            Some((1343435440778647180, Some(1515794407)))
+        );
+        // A depot the branch leaves out serves its public manifest there.
+        assert_eq!(app.depots[1].manifest_on(rollback), Some((7, None)));
+        assert!(app.depots[1].branch_manifests.is_empty());
     }
 
     #[test]
