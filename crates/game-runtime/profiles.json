@@ -60,6 +60,13 @@
       "executable": "start_protected_game.exe"
     },
     {
+      "name": "MY HERO ULTRA RUMBLE",
+      "note": "Easy Anti-Cheat, as Rocket League's, with its Linux support turned on. Unreal renders it with Direct3D 11, through DXMT as Rocket League. Steam's launch already starts its bootstrapper, start_protected_game.exe. An installation where Obelisk found no anti-cheat ran on Rosetta's Wine, where it says no anti-cheat module exists for the platform.",
+      "steam": 1607250,
+      "engine": "Linux",
+      "graphics": "Dxmt"
+    },
+    {
       "name": "THE FINALS",
       "note": "Embark's THEIA packer refuses Rosetta's Wine (E111000D) and runs on the Linux engine, with Denuvo Anti-Cheat. Unreal renders it with Direct3D 12, through D3DMetal: with Direct3D 11 through DXMT, matches held the frame each time DXMT compiled a new pipeline.",
       "steam": 2073850,
