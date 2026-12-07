@@ -102,6 +102,18 @@
       ]
     },
     {
+      "name": "Zenless Zone Zero",
+      "note": "Steam and Epic start the HoYoPlay launcher, HYP.exe, as Genshin Impact's Epic build does, and its window stays white the same way: Chromium's separate GPU process crashes. With --in-process-gpu, the launcher's own process draws it.",
+      "steam": 4162040,
+      "epic": {
+        "namespace": "6827387b744d4a46bd70ea8a145e595b",
+        "app_name": "525aa0efd70f4399b9f64bcd2a5b38c7"
+      },
+      "arguments": [
+        "--in-process-gpu"
+      ]
+    },
+    {
       "name": "Fallout 4",
       "note": "Renders through DXMT rather than D3DMetal. Loads the XAudio2 and X3DAudio DLLs that DirectX's installer puts in the prefix before Wine's own.",
       "steam": 377160,
