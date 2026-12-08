@@ -8,6 +8,7 @@ use crate::{
         tests::{FakeRuntimes, fake_offer, recorded},
     },
     sessions::Sessions,
+    supervisor::rosetta::Gate,
 };
 use std::{path::PathBuf, sync::Mutex};
 
@@ -291,9 +292,10 @@ async fn a_launch_gets_steam_components_for_every_build_and_voile_for_a_windows_
     let fixture = Fixture::new();
     let (events, record) = recorded();
     let runtimes = FakeRuntimes::new(&[], record);
-    let sessions = Sessions::<Steam>::new(
+    let sessions = Sessions::<Steam>::with(
         Box::new(|| Ok(None)),
         Runtimes::from_source(runtimes.clone()),
+        Gate::installed(),
     );
     eventually(|| !sessions.state().recovering).await;
 
@@ -327,7 +329,11 @@ async fn a_windows_launch_requires_the_voile_release_its_profile_names() {
     let fixture = Fixture::new();
     let runtimes = FakeRuntimes::new(&[Runtime::SteamComponents], |_| {});
     runtimes.outdate(Runtime::Voile);
-    let sessions = Sessions::<Steam>::new(Box::new(|| Ok(None)), Runtimes::from_source(runtimes));
+    let sessions = Sessions::<Steam>::with(
+        Box::new(|| Ok(None)),
+        Runtimes::from_source(runtimes),
+        Gate::installed(),
+    );
     eventually(|| !sessions.state().recovering).await;
     let rocket_league = Receipt {
         product: Product {

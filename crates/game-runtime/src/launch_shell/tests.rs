@@ -23,6 +23,7 @@ use crate::{
             Architecture,
             tests::{ARM64, INTEL, thin},
         },
+        rosetta::Gate,
         session::{
             Opening,
             tests::{HandedOver, handed_over, write_recording_supervisor},
@@ -918,7 +919,7 @@ pub(crate) fn folders(bundled: bool) -> (tempfile::TempDir, Locations) {
 
 /// Sessions with every runtime in place, past recovery.
 pub(crate) async fn ready_sessions<L: Library>() -> Sessions<L::G> {
-    let sessions = Sessions::<L::G>::new(Box::new(|| Ok(None)), ready());
+    let sessions = Sessions::<L::G>::with(Box::new(|| Ok(None)), ready(), Gate::installed());
     eventually(|| !sessions.state().recovering).await;
     sessions
 }
@@ -927,7 +928,11 @@ pub(crate) async fn ready_sessions<L: Library>() -> Sessions<L::G> {
 async fn outdated_sessions<L: Library>() -> Sessions<L::G> {
     let runtimes = FakeRuntimes::new(&[], |_| {});
     runtimes.outdate(Runtime::Voile);
-    let sessions = Sessions::<L::G>::new(Box::new(|| Ok(None)), Runtimes::from_source(runtimes));
+    let sessions = Sessions::<L::G>::with(
+        Box::new(|| Ok(None)),
+        Runtimes::from_source(runtimes),
+        Gate::installed(),
+    );
     eventually(|| !sessions.state().recovering).await;
     sessions
 }
@@ -1089,9 +1094,10 @@ pub(crate) async fn a_windows_launch_gets_voile_before_it_is_prepared_and_a_mac_
     let (events, record) = recorded();
     let runtimes = FakeRuntimes::new(&[], record);
     runtimes.hold();
-    let sessions = Sessions::<L::G>::new(
+    let sessions = Sessions::<L::G>::with(
         Box::new(|| Ok(None)),
         Runtimes::from_source(runtimes.clone()),
+        Gate::installed(),
     );
     eventually(|| !sessions.state().recovering).await;
     let admission = sessions.admit(L::game(), L::account()).unwrap();
@@ -1198,7 +1204,11 @@ pub(crate) async fn a_windows_receipt_whose_launch_settings_cannot_be_resolved_e
     library.install_voile();
     let (events, record) = recorded();
     let runtimes = FakeRuntimes::new(&[], record);
-    let sessions = Sessions::<L::G>::new(Box::new(|| Ok(None)), Runtimes::from_source(runtimes));
+    let sessions = Sessions::<L::G>::with(
+        Box::new(|| Ok(None)),
+        Runtimes::from_source(runtimes),
+        Gate::installed(),
+    );
     eventually(|| !sessions.state().recovering).await;
     let receipt = library.nameless();
     // A folder with no name of its own, such as `..`: no prefix is named after

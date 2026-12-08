@@ -111,7 +111,7 @@ impl Adapter for RosettaWine {
 
     /// Wine is an Intel program: Rosetta runs it and the Windows game
     /// inside it.
-    fn architecture(&self, _config: &Config) -> Architecture {
+    fn architecture(&self, _settings: &crate::launch_settings::Settings) -> Architecture {
         Architecture::Intel
     }
 

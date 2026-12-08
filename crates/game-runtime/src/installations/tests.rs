@@ -9,7 +9,7 @@ use crate::{
     runtimes::{Runtimes, tests::FakeRuntimes},
     sessions::{Observation, Supervised},
     steam::{Product, Steam, Store},
-    supervisor::{FailureReason, Phase},
+    supervisor::{FailureReason, Phase, rosetta},
 };
 use obelisk_core::Version;
 use std::{
@@ -584,9 +584,10 @@ impl Fixture {
         let runtimes = FakeRuntimes::new(present, move |runtime| {
             calls.with(|script| script.calls.push(runtime))
         });
-        let sessions = Arc::new(Sessions::new(
+        let sessions = Arc::new(Sessions::with(
             Box::new(|| Ok(None)),
             Runtimes::from_source(runtimes.clone()),
+            rosetta::Gate::installed(),
         ));
         eventually(|| !sessions.state().recovering).await;
         let queue = DownloadQueue::new();

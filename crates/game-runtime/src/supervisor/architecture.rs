@@ -21,6 +21,11 @@ impl Architecture {
     pub fn preferred(binary: &Path) -> Result<Self, Error> {
         Self::from_slices(slices(binary)?)
     }
+    /// Whether this Mac runs it through Rosetta, which it then waits for:
+    /// an Intel program on Apple silicon.
+    pub fn translated(self) -> bool {
+        self == Self::Intel && cfg!(target_arch = "aarch64")
+    }
     /// A Mac game runs only natively: Obelisk installs the Windows build of a
     /// game whose Mac build has no arm64 slice, and Rosetta runs Wine alone.
     fn from_slices(mask: u8) -> Result<Self, Error> {

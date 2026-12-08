@@ -725,7 +725,7 @@ async fn run<L: Launch>(
     let target = loop {
         let (target, architecture) = launch.target(session).await?;
         session.check()?;
-        if architecture == Some(Architecture::Intel) && cfg!(target_arch = "aarch64") {
+        if architecture.is_some_and(Architecture::translated) {
             if refreshed {
                 // A second interruption cannot loop over fresh launch
                 // credentials indefinitely. Fail if availability changed.

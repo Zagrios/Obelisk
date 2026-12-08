@@ -3,11 +3,13 @@
 //! a session Obelisk left running, Account revocation, and the answers to a
 //! session's Cloud question, its Rosetta requirement and the newer Voile
 //! release its launch offers. Only the supervisor owns the game and its
-//! processes; this module observes it and forwards answers.
+//! processes; this module observes it and forwards answers. A Windows build
+//! that Rosetta translates meets its Rosetta requirement here first, since
+//! readying its Wine prefix already runs Intel programs.
 use crate::{
     cloud::{Choice, Phase as CloudPhase, Status as CloudStatus},
     runtimes::{self, Answer, Runtime, Runtimes, Update},
-    supervisor::{self, FailureReason, Phase, Provider, Record},
+    supervisor::{self, FailureReason, Phase, Provider, Record, rosetta::Gate},
 };
 use obelisk_core::{OnlineStatus, Platform, transfer::CancelToken};
 use std::{
@@ -23,6 +25,11 @@ use tokio::sync::{oneshot, watch};
 
 /// A failed recovery or snapshot is retried after this long.
 const PACE: Duration = Duration::from_millis(250);
+
+/// The decision of the one Rosetta requirement an admitted launch shows
+/// before its supervisor starts. The supervisor numbers its own requirements
+/// under the session id it makes, so they never meet this one.
+const ADMISSION_ROSETTA: u64 = 1;
 
 /// What a storefront adds to its Game sessions.
 pub trait Storefront: Provider {
@@ -431,6 +438,8 @@ struct Shared<P: Storefront> {
     published: watch::Sender<State<P>>,
     recover: Recovery<P>,
     runtimes: Arc<Runtimes>,
+    /// Whether the Mac has Rosetta, which a launch waiting for it asks again.
+    rosetta: Gate,
     /// What the storefront's accounts share beside its Game sessions.
     commons: OnceLock<Arc<dyn Any + Send + Sync>>,
 }
@@ -455,6 +464,27 @@ impl<P: Storefront> Shared<P> {
                 inner.finish();
             }
         });
+    }
+
+    /// Resumes the admitted launch whose Rosetta requirement `prompt` shows,
+    /// before any supervisor holds it, once Rosetta answers: until then the
+    /// requirement stays, and the player is told Rosetta is still missing.
+    fn resume_admission(&self, prompt: &RosettaPrompt<P>) -> Result<(), Failure> {
+        let refused = |error: supervisor::Error| failed(P::Error::from(error));
+        if !self.rosetta.available().map_err(refused)? {
+            return Err(refused(supervisor::Error::RosettaUnavailable));
+        }
+        self.update(|inner| {
+            if let Some(active) = inner
+                .active
+                .as_mut()
+                .filter(|active| active.id == prompt.session)
+            {
+                active.rosetta = None;
+            }
+        });
+        self.rosetta.wake();
+        Ok(())
     }
 
     /// Tells `client`, the current supervisor, the status the player chose
@@ -666,8 +696,19 @@ pub struct Sessions<P: Storefront> {
 impl<P: Storefront> Sessions<P> {
     /// Starts by recovering a session a previous Obelisk left running: the
     /// storefront stays reserved until recovery settles. Its launches get
-    /// their runtimes from `runtimes`.
-    pub fn new(recover: Recovery<P>, runtimes: Arc<Runtimes>) -> Self {
+    /// their runtimes from `runtimes`, and ask the Rosetta helper bundled in
+    /// the app `locations` names whether the Mac has Rosetta.
+    pub fn new(
+        recover: Recovery<P>,
+        runtimes: Arc<Runtimes>,
+        locations: &crate::Locations,
+    ) -> Self {
+        Self::with(recover, runtimes, Gate::bundled(locations))
+    }
+
+    /// Starts as `new` does, its launches asking `rosetta` whether the Mac
+    /// has Rosetta.
+    pub(crate) fn with(recover: Recovery<P>, runtimes: Arc<Runtimes>, rosetta: Gate) -> Self {
         let operation = Operation::new();
         let inner = Inner {
             revision: 1,
@@ -690,6 +731,7 @@ impl<P: Storefront> Sessions<P> {
             published,
             recover,
             runtimes: runtimes.clone(),
+            rosetta,
             commons: OnceLock::new(),
         });
         // A game an earlier Obelisk started may run from a replaced release;
@@ -780,6 +822,8 @@ impl<P: Storefront> Sessions<P> {
                 .filter(|active| active.account == account)
                 .and(inner.client.clone())
         });
+        // A launch waiting for Rosetta waits no more for a signed-out account.
+        self.shared.rosetta.wake();
         if let Some(client) = client {
             let shared = self.shared.clone();
             std::thread::spawn(move || {
@@ -917,29 +961,34 @@ impl<P: Storefront> Sessions<P> {
             .map_err(Failure::Failed)
     }
 
-    /// Resumes the launch waiting for Rosetta, once it is installed.
+    /// Resumes the launch waiting for Rosetta, once it is installed. Before
+    /// a supervisor holds the launch, the requirement is its admission's,
+    /// which asks the Mac again here; after, the supervisor asks.
     pub fn resume_after_rosetta(
         &self,
         id: &str,
         account: &P::Account,
         decision_id: u64,
     ) -> Result<(), Failure> {
-        let (client, account) = {
+        let (prompt, client) = {
             let inner = self.shared.inner.lock().unwrap();
-            match (inner.state().rosetta, &inner.client) {
-                (Some(prompt), Some(client))
+            match inner.state().rosetta {
+                Some(prompt)
                     if prompt.session == id
                         && prompt.account == *account
                         && prompt.decision_id == decision_id =>
                 {
-                    (client.clone(), prompt.account)
+                    (prompt, inner.client.clone())
                 }
                 _ => return Err(Failure::Failed(P::INVALID_SESSION.to_owned())),
             }
         };
-        client
-            .resume_after_rosetta(&account, decision_id)
-            .map_err(Failure::Failed)
+        match client {
+            Some(client) => client
+                .resume_after_rosetta(&prompt.account, decision_id)
+                .map_err(Failure::Failed),
+            None => self.shared.resume_admission(&prompt),
+        }
     }
 
     /// The player declined to install Rosetta: the waiting launch is
@@ -1028,6 +1077,49 @@ impl<P: Storefront> Canceller<P> {
         answered
     }
 
+    /// Waits, when the Mac misses Rosetta, until the player installs it: the
+    /// session shows the requirement meanwhile. Declining it, cancelling the
+    /// launch or signing its account out cancels the launch.
+    async fn wait_for_rosetta(&self) -> Result<(), Failure> {
+        let woken = self.shared.clone();
+        self.on_cancel(move || woken.rosetta.wake());
+        let request = || {
+            self.shared.update(|inner| {
+                if inner.current(&self.operation)
+                    && let Some(active) = &mut inner.active
+                {
+                    active.rosetta = Some(ADMISSION_ROSETTA);
+                }
+            });
+            Ok(())
+        };
+        self.shared
+            .rosetta
+            .wait(request, || self.awaits_rosetta())
+            .await
+            .map(drop)
+            .map_err(|error: P::Error| {
+                if P::cancelled(&error) {
+                    Failure::Cancelled
+                } else {
+                    failed(error)
+                }
+            })
+    }
+
+    /// Whether the session still shows its Rosetta requirement. A launch
+    /// cancelled, or whose account was signed out, waits no more.
+    fn awaits_rosetta(&self) -> Result<bool, P::Error> {
+        let inner = self.shared.inner.lock().unwrap();
+        let active = inner.active.as_ref().filter(|active| {
+            inner.current(&self.operation) && !inner.revoked.contains(&active.account)
+        });
+        match active {
+            Some(active) if !self.cancelled() => Ok(active.rosetta.is_some()),
+            _ => Err(supervisor::Error::Cancelled.into()),
+        }
+    }
+
     /// How much of a runtime has downloaded while the launch waits for it.
     fn runtime_install(&self, install: Option<RuntimeInstall>) {
         self.shared.update(|inner| {
@@ -1054,11 +1146,13 @@ impl<P: Storefront> Admission<P> {
     }
 
     /// Hands the admitted game to a new supervisor through `handover`, then
-    /// follows its session until it is finished. The runtimes its build
-    /// misses come first, their download showing on the session, after the
-    /// player's answer to a newer Voile release, which it shows. A failure
-    /// or cancellation before the supervisor starts refuses the launch and
-    /// gives the Reservation back; once it starts, only its session does.
+    /// follows its session until it is finished. Rosetta comes first for a
+    /// Windows build it translates, which the player installs when the Mac
+    /// misses it; then the runtimes its build misses, their download showing
+    /// on the session, after the player's answer to a newer Voile release,
+    /// which it shows. A failure or cancellation before the supervisor
+    /// starts refuses the launch and gives the Reservation back; once it
+    /// starts, only its session does.
     pub async fn hand_off<H: Handover<P>>(self, handover: H) -> Result<(), Failure> {
         let admission = self.canceller();
         let before_begin = handover.before_begin();
@@ -1066,6 +1160,15 @@ impl<P: Storefront> Admission<P> {
             let cancel = CancelToken::new();
             let token = cancel.clone();
             admission.on_cancel(move || token.cancel());
+            let translated = handover
+                .windows()
+                .is_some_and(|windows| windows.architecture().translated());
+            if translated {
+                admission
+                    .wait_for_rosetta()
+                    .await
+                    .map_err(Handoff::Refused)?;
+            }
             let got = admission
                 .shared
                 .runtimes

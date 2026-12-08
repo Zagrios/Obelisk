@@ -1,4 +1,5 @@
-//! Rosetta translation gate shared by the Steam and Epic supervisors.
+//! Rosetta translation gate shared by the storefronts' supervisors, and by
+//! their Game sessions before a launch readies its Wine prefix.
 use crate::supervisor::Error;
 use std::path::{Path, PathBuf};
 use tokio::sync::Notify;
@@ -33,6 +34,22 @@ impl Gate {
             check,
             changed: Notify::new(),
         }
+    }
+
+    /// The gate the Rosetta helper bundled in the app that `locations` names
+    /// answers.
+    pub(crate) fn bundled(locations: &crate::Locations) -> Self {
+        let bundle = helpers(&locations.helpers).unwrap_or(&locations.helpers);
+        Self::new(
+            helper(bundle),
+            crate::supervisor::architecture::rosetta_available,
+        )
+    }
+
+    /// A gate on a Mac where Rosetta is installed.
+    #[cfg(test)]
+    pub(crate) fn installed() -> Self {
+        Self::new(PathBuf::new(), |_| Ok(true))
     }
 
     /// Wake `wait` after the published request or cancellation state changed.

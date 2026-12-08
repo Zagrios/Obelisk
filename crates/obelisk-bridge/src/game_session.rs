@@ -834,24 +834,29 @@ impl StorefrontSessions {
     /// locations: those must name the same places.
     #[uniffi::constructor]
     pub fn new(storefront: SessionStorefront, locations: ObeliskLocations) -> Arc<Self> {
-        let helper = Path::new(&locations.helper);
-        let runtimes = runtimes(&(&locations).into());
+        let locations = Locations::from(&locations);
+        let helper = &locations.helper;
+        let runtimes = runtimes(&locations);
         Self::with(match storefront {
             SessionStorefront::Steam => Storefronts::Steam(Arc::new(Sessions::new(
-                supervisor_recovery(Path::new(&locations.steam_sessions), helper),
+                supervisor_recovery(&locations.steam_sessions, helper),
                 runtimes,
+                &locations,
             ))),
             SessionStorefront::Epic => Storefronts::Epic(Arc::new(Sessions::new(
-                supervisor_recovery(Path::new(&locations.epic_sessions), helper),
+                supervisor_recovery(&locations.epic_sessions, helper),
                 runtimes,
+                &locations,
             ))),
             SessionStorefront::Gog => Storefronts::Gog(Arc::new(Sessions::new(
-                supervisor_recovery(Path::new(&locations.gog_sessions), helper),
+                supervisor_recovery(&locations.gog_sessions, helper),
                 runtimes,
+                &locations,
             ))),
             SessionStorefront::Xbox => Storefronts::Xbox(Arc::new(Sessions::new(
-                supervisor_recovery(Path::new(&locations.xbox_sessions), helper),
+                supervisor_recovery(&locations.xbox_sessions, helper),
                 runtimes,
+                &locations,
             ))),
         })
     }
@@ -1206,10 +1211,12 @@ mod tests {
     #[tokio::test]
     async fn another_storefronts_sessions_refuse_steam_controls() {
         let root = tempfile::tempdir().unwrap();
-        let runtimes = Runtimes::new(&Locations::new(root.path(), root.path(), root.path()));
+        let locations = Locations::new(root.path(), root.path(), root.path());
+        let runtimes = Runtimes::new(&locations);
         let sessions = StorefrontSessions::with(Storefronts::Gog(Arc::new(Sessions::new(
             Box::new(|| Ok(None)),
             runtimes,
+            &locations,
         ))));
         let refused = |result: Result<(), GameSessionError>| match result {
             Err(GameSessionError::Failure { reason }) => reason,
@@ -1234,10 +1241,12 @@ mod tests {
     #[tokio::test]
     async fn steam_sessions_refuse_controls_without_a_running_game() {
         let root = tempfile::tempdir().unwrap();
-        let runtimes = Runtimes::new(&Locations::new(root.path(), root.path(), root.path()));
+        let locations = Locations::new(root.path(), root.path(), root.path());
+        let runtimes = Runtimes::new(&locations);
         let sessions = StorefrontSessions::with(Storefronts::Steam(Arc::new(Sessions::new(
             Box::new(|| Ok(None)),
             runtimes,
+            &locations,
         ))));
         let refused = |result: Result<(), GameSessionError>| match result {
             Err(GameSessionError::Failure { reason }) => reason,

@@ -13,7 +13,7 @@ use crate::{
         tests::{FakeRuntimes, fake_offer, ready},
     },
     sessions::Sessions,
-    supervisor::{self, session as lifecycle},
+    supervisor::{self, rosetta::Gate, session as lifecycle},
 };
 use std::{collections::VecDeque, sync::Mutex};
 use tokio::sync::Notify;
@@ -364,7 +364,7 @@ async fn a_launch_code_that_another_account_signed_is_refused_before_the_game_st
         .lock()
         .unwrap()
         .extend([ACCOUNT.to_string(), STRANGER.to_string()]);
-    let sessions = Sessions::<Epic>::new(Box::new(|| Ok(None)), ready());
+    let sessions = Sessions::<Epic>::with(Box::new(|| Ok(None)), ready(), Gate::installed());
     eventually(|| !sessions.state().recovering).await;
     let admission = sessions.admit(game(), ACCOUNT.into()).unwrap();
 
@@ -391,7 +391,11 @@ async fn an_epic_game_whose_profile_names_a_voile_release_makes_its_windows_laun
     let fixture = Fixture::new();
     let runtimes = FakeRuntimes::new(&[], |_| {});
     runtimes.outdate(Runtime::Voile);
-    let sessions = Sessions::<Epic>::new(Box::new(|| Ok(None)), Runtimes::from_source(runtimes));
+    let sessions = Sessions::<Epic>::with(
+        Box::new(|| Ok(None)),
+        Runtimes::from_source(runtimes),
+        Gate::installed(),
+    );
     eventually(|| !sessions.state().recovering).await;
     // Dead by Daylight, from Epic.
     let (namespace, app_name) = ("611482b8586142cda48a0786eb8a127c", "Brill");
@@ -473,7 +477,11 @@ async fn an_older_receipt_learns_its_catalog_item_from_the_installation_itself()
     let mut older = serde_json::to_value([&receipt]).unwrap();
     older[0].as_object_mut().unwrap().remove("catalogItemId");
     std::fs::write(&file, serde_json::to_vec(&older).unwrap()).unwrap();
-    let sessions = Arc::new(Sessions::<Epic>::new(Box::new(|| Ok(None)), ready()));
+    let sessions = Arc::new(Sessions::<Epic>::with(
+        Box::new(|| Ok(None)),
+        ready(),
+        Gate::installed(),
+    ));
 
     let installations = crate::installations::Installations::new(
         Arc::new(Content::new(

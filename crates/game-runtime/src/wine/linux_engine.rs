@@ -127,8 +127,8 @@ impl Adapter for LinuxEngine {
     /// The launcher, the engine and DXMT's render server are native
     /// programs. D3DMetal is an Intel library: the launcher starts the Intel
     /// render server for it, which does not start without Rosetta.
-    fn architecture(&self, config: &Config) -> Architecture {
-        match config.settings.graphics {
+    fn architecture(&self, settings: &crate::launch_settings::Settings) -> Architecture {
+        match settings.graphics {
             Graphics::Dxmt => Architecture::Arm64,
             Graphics::D3DMetal => Architecture::Intel,
         }

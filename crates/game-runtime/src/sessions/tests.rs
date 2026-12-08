@@ -231,7 +231,7 @@ fn sessions() -> Sessions<Steam> {
 fn recovering(
     recover: impl Fn() -> Result<Option<Arc<dyn Supervised<Steam>>>, String> + Send + Sync + 'static,
 ) -> Sessions<Steam> {
-    Sessions::new(Box::new(recover), ready())
+    Sessions::with(Box::new(recover), ready(), Gate::installed())
 }
 
 async fn settled(sessions: &Sessions<Steam>) {
@@ -562,7 +562,7 @@ async fn the_reservation_holds_until_the_supervisor_owns_no_process() {
 
 #[tokio::test]
 async fn a_launch_opens_the_start_gate_of_a_waiting_supervisor_unless_its_account_signed_out() {
-    let sessions = Sessions::<Epic>::new(Box::new(|| Ok(None)), ready());
+    let sessions = Sessions::<Epic>::with(Box::new(|| Ok(None)), ready(), Gate::installed());
     eventually(|| !sessions.state().recovering).await;
     let store = crate::epic::Store {
         namespace: "ns".into(),
@@ -596,7 +596,7 @@ async fn a_launch_opens_the_start_gate_of_a_waiting_supervisor_unless_its_accoun
 
 #[tokio::test]
 async fn a_lost_begin_reply_keeps_the_reservation_until_a_terminal_snapshot() {
-    let sessions = Sessions::<Epic>::new(Box::new(|| Ok(None)), ready());
+    let sessions = Sessions::<Epic>::with(Box::new(|| Ok(None)), ready(), Gate::installed());
     eventually(|| !sessions.state().recovering).await;
     let store = crate::epic::Store {
         namespace: "ns".into(),
@@ -624,7 +624,7 @@ async fn a_lost_begin_reply_keeps_the_reservation_until_a_terminal_snapshot() {
 
 #[tokio::test]
 async fn epic_sessions_report_epic_failures() {
-    let sessions = Sessions::<Epic>::new(Box::new(|| Ok(None)), ready());
+    let sessions = Sessions::<Epic>::with(Box::new(|| Ok(None)), ready(), Gate::installed());
     eventually(|| !sessions.state().recovering).await;
     let store = crate::epic::Store {
         namespace: "ns".into(),
@@ -891,7 +891,7 @@ async fn a_rosetta_requirement_is_answered_once_for_its_decision_or_declined() {
 
 #[tokio::test]
 async fn the_start_gate_opens_only_after_the_step_before_it_and_never_once_cancelled() {
-    let sessions = Sessions::<Epic>::new(Box::new(|| Ok(None)), ready());
+    let sessions = Sessions::<Epic>::with(Box::new(|| Ok(None)), ready(), Gate::installed());
     eventually(|| !sessions.state().recovering).await;
     let store = crate::epic::Store {
         namespace: "ns".into(),
@@ -1153,7 +1153,7 @@ impl<P: Storefront> Handover<P> for Scripted<P> {
 #[tokio::test]
 async fn a_handover_prepares_starts_the_supervisor_and_opens_its_start_gate_after_the_step_before_it()
  {
-    let sessions = Sessions::<Epic>::new(Box::new(|| Ok(None)), ready());
+    let sessions = Sessions::<Epic>::with(Box::new(|| Ok(None)), ready(), Gate::installed());
     eventually(|| !sessions.state().recovering).await;
     let store = crate::epic::Store {
         namespace: "ns".into(),
@@ -1175,7 +1175,7 @@ async fn a_handover_prepares_starts_the_supervisor_and_opens_its_start_gate_afte
 
 #[tokio::test]
 async fn a_game_starts_showing_the_chosen_status_and_shows_each_change_at_once() {
-    let sessions = Sessions::<Epic>::new(Box::new(|| Ok(None)), ready());
+    let sessions = Sessions::<Epic>::with(Box::new(|| Ok(None)), ready(), Gate::installed());
     eventually(|| !sessions.state().recovering).await;
     sessions.set_status(OnlineStatus::Invisible);
     let store = crate::epic::Store {
@@ -1300,7 +1300,7 @@ async fn cancelling_a_launch_reaches_its_supervisor_while_it_starts() {
 /// Epic Game sessions with nothing left to recover, which get their
 /// runtimes from `runtimes`, and the game their launches start.
 async fn epic_launches(runtimes: Arc<Runtimes>) -> (Sessions<Epic>, crate::epic::Store) {
-    let sessions = Sessions::<Epic>::new(Box::new(|| Ok(None)), runtimes);
+    let sessions = Sessions::<Epic>::with(Box::new(|| Ok(None)), runtimes, Gate::installed());
     eventually(|| !sessions.state().recovering).await;
     let store = crate::epic::Store {
         namespace: "ns".into(),
@@ -1551,11 +1551,13 @@ async fn a_launch_keeps_the_replaced_voile_releases_while_another_storefronts_ga
     };
     let recovered = Fake::<Epic>::with("account".into(), store, Phase::Running);
     let found = recovered.clone();
-    let epic_sessions = Sessions::<Epic>::new(
+    let epic_sessions = Sessions::<Epic>::with(
         Box::new(move || Ok(Some(found.clone() as Arc<dyn Supervised<Epic>>))),
         runtimes.clone(),
+        Gate::installed(),
     );
-    let steam_sessions = Sessions::<Steam>::new(Box::new(|| Ok(None)), runtimes);
+    let steam_sessions =
+        Sessions::<Steam>::with(Box::new(|| Ok(None)), runtimes, Gate::installed());
     settled(&steam_sessions).await;
     eventually(|| {
         epic_sessions
@@ -1588,4 +1590,166 @@ async fn a_launch_keeps_the_replaced_voile_releases_while_another_storefronts_ga
     assert_eq!(*events.lock().unwrap(), ["remove replaced"]);
     game.finish(false);
     assert_eq!(second.await.unwrap(), Ok(()));
+}
+
+/// A Windows build that Rosetta translates asks for Rosetta before anything
+/// readies its prefix, which already runs Intel programs.
+#[cfg(target_arch = "aarch64")]
+mod rosetta {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    /// An Epic Windows build with no profile, which runs in Rosetta's Wine.
+    fn translated_on_windows(root: &Path) -> crate::wine::Installation {
+        let windows = crate::wine::tests::windows_of(
+            &crate::wine::tests::locations(root),
+            crate::profile::Game::Epic {
+                namespace: "ns",
+                app_name: "app",
+            },
+            &root.join("Game"),
+        );
+        assert!(windows.architecture().translated());
+        windows
+    }
+
+    /// A launch of that build from Epic sessions, on a Mac whose Rosetta
+    /// helper answers once the test installs it.
+    struct Launching {
+        sessions: Sessions<Epic>,
+        launch: tokio::task::JoinHandle<Result<(), Failure>>,
+        /// The steps its handover took.
+        steps: Arc<Mutex<Vec<&'static str>>>,
+        game: Arc<Fake<Epic>>,
+        rosetta: PathBuf,
+        _root: tempfile::TempDir,
+    }
+
+    impl Launching {
+        /// Its launch, with Rosetta installed when `installed`.
+        async fn start(installed: bool) -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let rosetta = root.path().join("ObeliskRosetta");
+            if installed {
+                std::fs::write(&rosetta, "").unwrap();
+            }
+            let gate = Gate::new(rosetta.clone(), |helper| Ok(helper.exists()));
+            let sessions = Sessions::<Epic>::with(Box::new(|| Ok(None)), ready(), gate);
+            eventually(|| !sessions.state().recovering).await;
+            let store = crate::epic::Store {
+                namespace: "ns".into(),
+                app_name: "app".into(),
+            };
+            let game = Fake::<Epic>::with("account".into(), store.clone(), Phase::Preparing);
+            let mut handover = Scripted::starting(Ok(game.clone() as Arc<dyn Supervised<Epic>>));
+            handover.platform = Platform::Windows;
+            handover.windows = Some(translated_on_windows(root.path()));
+            let steps = handover.steps();
+            let admission = sessions.admit(store, "account".into()).unwrap();
+            Self {
+                launch: tokio::spawn(admission.hand_off(handover)),
+                sessions,
+                steps,
+                game,
+                rosetta,
+                _root: root,
+            }
+        }
+
+        /// Its launch on a Mac without Rosetta, once the session asks for it.
+        async fn asking() -> Self {
+            let launching = Self::start(false).await;
+            eventually(|| launching.prompt().is_some()).await;
+            launching
+        }
+
+        fn prompt(&self) -> Option<RosettaPrompt<Epic>> {
+            self.sessions.state().rosetta
+        }
+
+        fn resume(&self) -> Result<(), Failure> {
+            let prompt = self.prompt().expect("the session asks for Rosetta");
+            self.sessions
+                .resume_after_rosetta(&prompt.session, &prompt.account, prompt.decision_id)
+        }
+
+        fn prepared(&self) -> bool {
+            self.steps.lock().unwrap().contains(&"prepare")
+        }
+
+        /// Lets the game start, then exit.
+        async fn play(self) {
+            eventually(|| self.game.read(|state| state.begins) == 1).await;
+            self.game.finish(false);
+            assert_eq!(self.launch.await.unwrap(), Ok(()));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_mac_without_rosetta_prepares_the_build_once_the_player_installs_it() {
+        let launching = Launching::asking().await;
+        assert!(!launching.prepared(), "nothing is prepared yet");
+        let prompt = launching.prompt().unwrap();
+        assert_eq!(
+            launching.sessions.resume_after_rosetta(
+                "another session",
+                &prompt.account,
+                prompt.decision_id
+            ),
+            Err(Failure::Failed(Epic::INVALID_SESSION.into()))
+        );
+        assert_eq!(
+            launching.resume(),
+            Err(Failure::Failed("backend.runtime.rosettaUnavailable".into())),
+            "Rosetta is still missing"
+        );
+        assert!(launching.prompt().is_some(), "still asked");
+
+        std::fs::write(&launching.rosetta, "").unwrap();
+        launching.resume().unwrap();
+
+        eventually(|| launching.prepared()).await;
+        assert_eq!(launching.prompt(), None);
+        launching.play().await;
+    }
+
+    #[tokio::test]
+    async fn declining_rosetta_cancels_the_launch_before_anything_is_prepared() {
+        let launching = Launching::asking().await;
+        let prompt = launching.prompt().unwrap();
+
+        launching
+            .sessions
+            .decline_rosetta(&prompt.session, &prompt.account, prompt.decision_id);
+
+        assert_eq!(launching.launch.await.unwrap(), Err(Failure::Cancelled));
+        assert!(
+            launching.steps.lock().unwrap().is_empty(),
+            "nothing is prepared"
+        );
+        assert!(!launching.sessions.state().busy());
+    }
+
+    #[tokio::test]
+    async fn signing_the_account_out_stops_a_launch_waiting_for_rosetta() {
+        let launching = Launching::asking().await;
+
+        launching.sessions.revoke("account".into());
+
+        assert_eq!(launching.launch.await.unwrap(), Err(Failure::Cancelled));
+        assert!(
+            launching.steps.lock().unwrap().is_empty(),
+            "nothing is prepared"
+        );
+        assert!(!launching.sessions.state().busy());
+    }
+
+    #[tokio::test]
+    async fn a_mac_with_rosetta_prepares_the_build_without_asking() {
+        let launching = Launching::start(true).await;
+
+        eventually(|| launching.prepared()).await;
+        assert_eq!(launching.prompt(), None);
+        launching.play().await;
+    }
 }

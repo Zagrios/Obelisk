@@ -130,7 +130,7 @@ impl Config {
 
     /// What starting the game asks of the Mac: `Intel` asks for Rosetta.
     pub(crate) fn architecture(&self) -> Architecture {
-        self.adapter().architecture(self)
+        self.adapter().architecture(&self.settings)
     }
 
     /// Whether the runtime's Wine has the Windows library `name` built in,
@@ -259,9 +259,10 @@ impl Config {
 trait Adapter {
     /// What the engine is, whatever the game.
     fn facts(&self) -> &'static Facts;
-    /// What starting `config`'s game asks of the Mac: `Intel` when any of
-    /// what runs it is an Intel program, which Rosetta translates.
-    fn architecture(&self, config: &Config) -> Architecture;
+    /// What starting a game its launch `settings` run asks of the Mac:
+    /// `Intel` when any of what runs it is an Intel program, which Rosetta
+    /// translates.
+    fn architecture(&self, settings: &crate::launch_settings::Settings) -> Architecture;
     /// Its runtime among Voile's in `voile`, once installed.
     fn runtime(&self, voile: &Path) -> Option<PathBuf>;
     /// Where the runtime's Wine keeps the 64-bit Windows libraries it has
@@ -616,6 +617,13 @@ impl Installation {
     /// The Windows machine the installation runs in.
     pub fn prefix(&self) -> &Path {
         &self.prefix
+    }
+
+    /// What starting its game asks of the Mac, as its launch settings say:
+    /// `Intel` asks for Rosetta, before its prefix is readied too.
+    pub(crate) fn architecture(&self) -> Architecture {
+        let settings = &self.settings;
+        settings.engine.adapter().architecture(settings)
     }
 
     /// Readies the prefix, with `storefront`'s additions, to start `target`

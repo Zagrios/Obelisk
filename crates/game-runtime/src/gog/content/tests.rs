@@ -12,7 +12,7 @@ use crate::{
     queue::DownloadQueue,
     runtimes::tests::ready,
     sessions::Sessions,
-    supervisor::{self, session as lifecycle},
+    supervisor::{self, rosetta::Gate, session as lifecycle},
 };
 use std::sync::Mutex;
 use tokio::sync::Notify;
@@ -284,7 +284,11 @@ async fn an_installed_build_updates_in_place_whether_updated_or_offered_again() 
         "totalBytes": 100
     }]);
     std::fs::write(&file, serde_json::to_vec(&written).unwrap()).unwrap();
-    let sessions = Arc::new(Sessions::<Gog>::new(Box::new(|| Ok(None)), ready()));
+    let sessions = Arc::new(Sessions::<Gog>::with(
+        Box::new(|| Ok(None)),
+        ready(),
+        Gate::installed(),
+    ));
     eventually(|| !sessions.state().recovering).await;
     let installations = Installations::new(
         Arc::new(fixture.content),
