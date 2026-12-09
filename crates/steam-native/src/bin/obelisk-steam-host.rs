@@ -84,28 +84,44 @@ fn inspect(
 
 fn supervise() -> i32 {
     let served = native::detach_supervisor().is_ok()
-        && game_runtime::steam::serve(std::io::stdin().lock(), std::io::stderr().lock(), inspect)
-            .is_ok();
+        && game_runtime::steam::serve(
+            std::io::stdin().lock(),
+            native::Acknowledgement::new(),
+            inspect,
+        )
+        .is_ok();
     i32::from(!served)
 }
 
 fn epic_supervise() -> i32 {
     let served = native::detach_supervisor().is_ok()
-        && game_runtime::epic::serve(std::io::stdin().lock(), std::io::stderr().lock(), inspect)
-            .is_ok();
+        && game_runtime::epic::serve(
+            std::io::stdin().lock(),
+            native::Acknowledgement::new(),
+            inspect,
+        )
+        .is_ok();
     i32::from(!served)
 }
 
 fn gog_supervise() -> i32 {
     let served = native::detach_supervisor().is_ok()
-        && game_runtime::gog::serve(std::io::stdin().lock(), std::io::stderr().lock(), inspect)
-            .is_ok();
+        && game_runtime::gog::serve(
+            std::io::stdin().lock(),
+            native::Acknowledgement::new(),
+            inspect,
+        )
+        .is_ok();
     i32::from(!served)
 }
 
 fn xbox_supervise() -> i32 {
     let served = native::detach_supervisor().is_ok()
-        && game_runtime::xbox::serve(std::io::stdin().lock(), std::io::stderr().lock(), inspect)
-            .is_ok();
+        && game_runtime::xbox::serve(
+            std::io::stdin().lock(),
+            native::Acknowledgement::new(),
+            inspect,
+        )
+        .is_ok();
     i32::from(!served)
 }

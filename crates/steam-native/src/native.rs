@@ -168,6 +168,52 @@ pub fn detach_supervisor() -> Result<()> {
     Ok(())
 }
 
+/// A supervisor's standard error, which is Obelisk's private pipe: it
+/// carries the launch acknowledgement, then Obelisk closes its end. A later
+/// write there fails with EPIPE, which `eprintln!` turns into a panic and the
+/// abort profile into a crash of the whole launch, so dropping this, as the
+/// supervisor does right after the acknowledgement, points standard error at
+/// /dev/null.
+pub struct Acknowledgement(std::io::Stderr);
+
+impl Acknowledgement {
+    pub fn new() -> Self {
+        Self(std::io::stderr())
+    }
+}
+
+impl Default for Acknowledgement {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::io::Write for Acknowledgement {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl Drop for Acknowledgement {
+    fn drop(&mut self) {
+        let _ = std::io::Write::flush(&mut self.0);
+        // SAFETY: a NUL-terminated path; the descriptor opened here is closed
+        // once duplicated, and dup2 replaces descriptor 2 atomically, so a
+        // concurrent writer sees either the pipe or /dev/null.
+        unsafe {
+            let null = libc::open(c"/dev/null".as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+            if null >= 0 {
+                libc::dup2(null, libc::STDERR_FILENO);
+                libc::close(null);
+            }
+        }
+    }
+}
+
 /// A failed identity read is only treated as exit if the kernel says ESRCH.
 pub fn process_is_absent(pid: u32) -> bool {
     let Ok(pid) = i32::try_from(pid) else {

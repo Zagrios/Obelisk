@@ -633,6 +633,8 @@ pub(crate) fn serve<L: Launch>(
     // Journal, then listener, then acknowledgement. Losing the parent here
     // never revokes an accepted launch or ownership of its game.
     let _ = storage::send(&mut output, &session.record());
+    // Obelisk closes this pipe once it read the acknowledgement: the output
+    // goes now, before any Cloud work, so its writer can stop sending there.
     drop(output);
     let alive = |id: &str| owner.session_alive(id, inspect);
     let outcome = executor.block_on(async {
