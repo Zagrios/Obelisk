@@ -130,6 +130,8 @@ pub enum SavedState {
     Conflict,
     Pending,
     Unavailable,
+    /// The game has no Cloud saves on its storefront: nothing to show.
+    NoCloud,
     LocalChanges,
     LastFailed,
     /// Without `synced_at`, the sync predates the Last Cloud sync record.
@@ -182,8 +184,11 @@ pub(crate) fn indicator(
         SavedState::Conflict
     } else if pending {
         SavedState::Pending
-    } else if record.unavailable.is_some() {
-        SavedState::Unavailable
+    } else if let Some(unavailable) = &record.unavailable {
+        match unavailable.reason {
+            UnavailableReason::NoCloud => SavedState::NoCloud,
+            UnavailableReason::Unsupported | UnavailableReason::Disabled => SavedState::Unavailable,
+        }
     } else if vault.local_changes && !journal.installation_removed {
         SavedState::LocalChanges
     } else if problem == Some(ProblemKind::Failed) {
@@ -235,12 +240,9 @@ mod tests {
         }
     }
 
-    fn unavailable() -> Record {
+    fn unavailable(reason: UnavailableReason) -> Record {
         Record {
-            unavailable: Some(Unavailable {
-                reason: UnavailableReason::Disabled,
-                at: 1,
-            }),
+            unavailable: Some(Unavailable { reason, at: 1 }),
             ..Record::default()
         }
     }
@@ -326,15 +328,27 @@ mod tests {
                     ..synced()
                 },
                 Journal::default(),
-                unavailable(),
+                unavailable(UnavailableReason::Disabled),
                 SavedState::Pending,
             ),
             (synced(), pending, Record::default(), SavedState::Pending),
             (
                 changed.clone(),
                 Journal::default(),
-                unavailable(),
+                unavailable(UnavailableReason::Disabled),
                 SavedState::Unavailable,
+            ),
+            (
+                changed.clone(),
+                Journal::default(),
+                unavailable(UnavailableReason::Unsupported),
+                SavedState::Unavailable,
+            ),
+            (
+                changed.clone(),
+                Journal::default(),
+                unavailable(UnavailableReason::NoCloud),
+                SavedState::NoCloud,
             ),
             (
                 changed.clone(),

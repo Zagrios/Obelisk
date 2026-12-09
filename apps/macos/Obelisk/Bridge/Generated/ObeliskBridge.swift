@@ -11286,6 +11286,7 @@ public enum CloudSavedState: Equatable, Hashable {
     case conflict
     case pending
     case unavailable
+    case noCloud
     case localChanges
     case lastFailed
     case synced
@@ -11321,13 +11322,15 @@ public struct FfiConverterTypeCloudSavedState: FfiConverterRustBuffer {
         
         case 5: return .unavailable
         
-        case 6: return .localChanges
+        case 6: return .noCloud
         
-        case 7: return .lastFailed
+        case 7: return .localChanges
         
-        case 8: return .synced
+        case 8: return .lastFailed
         
-        case 9: return .neverSynced
+        case 9: return .synced
+        
+        case 10: return .neverSynced
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -11357,20 +11360,24 @@ public struct FfiConverterTypeCloudSavedState: FfiConverterRustBuffer {
             writeInt(&buf, Int32(5))
         
         
-        case .localChanges:
+        case .noCloud:
             writeInt(&buf, Int32(6))
         
         
-        case .lastFailed:
+        case .localChanges:
             writeInt(&buf, Int32(7))
         
         
-        case .synced:
+        case .lastFailed:
             writeInt(&buf, Int32(8))
         
         
-        case .neverSynced:
+        case .synced:
             writeInt(&buf, Int32(9))
+        
+        
+        case .neverSynced:
+            writeInt(&buf, Int32(10))
         
         }
     }

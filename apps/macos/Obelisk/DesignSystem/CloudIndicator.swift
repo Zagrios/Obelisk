@@ -11,12 +11,16 @@ struct CloudIndicatorPresentation: Equatable {
     let tone: Tone
 
     /// `nil` hides the indicator. An uninstalled game shows it only while an
-    /// upload is pending. A missing record means the game never synced.
+    /// upload is pending, and a game its storefront keeps no Cloud saves for
+    /// never shows it. A missing record means the game never synced.
     static func make(saved: CloudIndicator?, isSyncing: Bool, isPlaying: Bool, isInstalled: Bool,
                      now: Date = Date()) -> CloudIndicatorPresentation? {
         let saved = saved ?? CloudIndicator(state: .neverSynced, gameSession: false, syncedAt: nil,
                                             pendingUpload: false, installationRemoved: false)
         guard isInstalled || saved.pendingUpload else { return nil }
+        // Not even its launch check shows: only a guard its game left behind
+        // still asks for the next launch or maintenance.
+        if saved.state == .noCloud, !saved.gameSession || isPlaying { return nil }
         if isSyncing {
             return CloudIndicatorPresentation(symbol: nil, value: L10n.string("ui.cloud.indicator.syncing"), tone: .normal)
         }
@@ -40,6 +44,8 @@ struct CloudIndicatorPresentation: Equatable {
         case .unavailable:
             return CloudIndicatorPresentation(symbol: "icloud.slash", value: L10n.string("ui.cloud.indicator.unavailable"),
                                               tone: .normal)
+        case .noCloud:
+            return nil
         case .lastFailed:
             return .warning(L10n.string("ui.cloud.indicator.failed"))
         case .synced:

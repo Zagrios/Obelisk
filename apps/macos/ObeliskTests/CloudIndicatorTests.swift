@@ -64,6 +64,14 @@ final class CloudIndicatorTests: XCTestCase {
         XCTAssertEqual(withoutGuard?.value, L10n.string("ui.cloud.indicator.unavailable"))
     }
 
+    func testAGameWithoutCloudShowsNoIndicator() {
+        XCTAssertNil(shown(saved(.noCloud)))
+        XCTAssertNil(shown(saved(.noCloud), syncing: true), "Not even its launch check")
+        XCTAssertNil(shown(saved(.noCloud, gameSession: true), playing: true))
+        XCTAssertEqual(shown(saved(.noCloud, gameSession: true))?.tone, .warning,
+                       "A guard its game left behind still asks for recovery")
+    }
+
     func testUninstalledGamesShowTheIndicatorOnlyWhileAnUploadIsPending() {
         XCTAssertNil(shown(saved(.synced), installed: false))
         XCTAssertNil(shown(nil, installed: false))

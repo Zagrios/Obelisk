@@ -210,7 +210,13 @@ impl<R: CloudRemote> Storefront for Adapter<R> {
             }
             rules => {
                 note_unavailable(&self.config, rules.as_ref(), &catalog.attributes);
-                return Ok(Availability::Unavailable(UnavailableReason::Unsupported));
+                // A catalog that names no save folder is a game without
+                // Cloud, as the Epic Games Launcher reads it, not a failure.
+                let reason = match rules {
+                    None => UnavailableReason::NoCloud,
+                    Some(_) => UnavailableReason::Unsupported,
+                };
+                return Ok(Availability::Unavailable(reason));
             }
         };
         // A game with Cloud now needs no note of why it had none.

@@ -45,7 +45,7 @@ pub(crate) struct EpicGame {
 impl Harness for EpicGame {
     type Store = Adapter<FakeCloud>;
     type Saves = Content<FakeCloud>;
-    const NO_RULES: UnavailableReason = UnavailableReason::Unsupported;
+    const NO_RULES: UnavailableReason = UnavailableReason::NoCloud;
 
     fn game() -> Self {
         let temporary = tempfile::tempdir().unwrap();

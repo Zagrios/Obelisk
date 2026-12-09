@@ -317,10 +317,7 @@ pub(crate) async fn a_game_without_cloud_rules_is_unavailable_until_they_return<
         record(&game).unavailable.map(|marker| marker.reason),
         Some(H::NO_RULES)
     );
-    assert_eq!(
-        indicator(&game, true).unwrap().state,
-        SavedState::Unavailable
-    );
+    assert_eq!(indicator(&game, true).unwrap().state, SavedState::NoCloud);
     game.set_rules(true);
     synced(&game, b"progress").await;
     assert_eq!(record(&game).unavailable, None);
