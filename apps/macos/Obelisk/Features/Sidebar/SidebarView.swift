@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct SidebarView: View {
@@ -18,6 +19,7 @@ struct SidebarView: View {
         .listStyle(.sidebar)
         .environment(\.sidebarRowSize, .large)
         .toolbar(removing: .sidebarToggle)
+        .background { SidebarCollapseLock() }
         // The download queue, then Settings, stay at the bottom of the
         // sidebar, whatever its height.
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -85,6 +87,31 @@ struct SidebarView: View {
                 .accessibilityHidden(true)
         } else {
             Image(systemName: section.symbol)
+        }
+    }
+}
+
+/// Keeps the sidebar shown: dragging its divider does not collapse it, nor
+/// does a narrower window.
+private struct SidebarCollapseLock: NSViewRepresentable {
+    func makeNSView(context: Context) -> LockView { LockView() }
+
+    func updateNSView(_ nsView: LockView, context: Context) { nsView.lock() }
+
+    final class LockView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            lock()
+        }
+
+        func lock() {
+            var view = superview
+            while let current = view, !(current is NSSplitView) { view = current.superview }
+            guard let controller = (view as? NSSplitView)?.delegate as? NSSplitViewController,
+                  let sidebar = controller.splitViewItems.first(where: { $0.behavior == .sidebar })
+            else { return }
+            if sidebar.canCollapse { sidebar.canCollapse = false }
+            if sidebar.isCollapsed { sidebar.isCollapsed = false }
         }
     }
 }
