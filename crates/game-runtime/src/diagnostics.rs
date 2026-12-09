@@ -8,6 +8,7 @@ use std::{
     fs::{self, File},
     io,
     path::{Path, PathBuf},
+    sync::OnceLock,
     time::{Duration, SystemTime},
 };
 
@@ -86,6 +87,65 @@ pub fn game_log(home: &Path, game: Game<'_>, build: Platform) -> PathBuf {
 /// The note of why `game` has no Cloud.
 pub(crate) fn cloud_note(home: &Path, game: Game<'_>) -> PathBuf {
     folder(home, game.store()).join(format!("cloud-{}.log", game.id()))
+}
+
+/// Writes `text` as `note`, in its game's diagnostics folder. A failure to
+/// write it changes nothing.
+pub(crate) fn write_note(note: &Path, text: &str) {
+    if note
+        .parent()
+        .is_some_and(|folder| crate::files::private_directory(folder).is_ok())
+    {
+        let _ = obelisk_core::write_atomic(note, text.as_bytes());
+    }
+}
+
+/// The most a note keeps: its newest lines, as failures add to it.
+const NOTE_BYTES: usize = 4096;
+
+/// Adds `text` at the end of `note`, which then keeps its newest
+/// `NOTE_BYTES` from a line's start. A failure to write it changes nothing.
+pub(crate) fn add_to_note(note: &Path, text: &str) {
+    let mut whole = fs::read_to_string(note).unwrap_or_default();
+    whole.push_str(text);
+    if whole.len() > NOTE_BYTES {
+        let cut = whole.len() - NOTE_BYTES;
+        let start = whole[cut..]
+            .find('\n')
+            .map_or(whole.len(), |line| cut + line + 1);
+        whole.drain(..start);
+    }
+    write_note(note, &whole);
+}
+
+/// Where Obelisk's unified log takes what the runtime tells it, which a bug
+/// report attaches. Obelisk sets it as it starts; a supervisor has none, so
+/// what it tells goes nowhere.
+static LOG: OnceLock<Log> = OnceLock::new();
+type Log = Box<dyn Fn(&str) + Send + Sync>;
+
+/// Sends what the runtime tells to `log`, from the first call on.
+pub fn set_log(log: impl Fn(&str) + Send + Sync + 'static) {
+    let _ = LOG.set(Box::new(log));
+}
+
+/// Tells Obelisk's unified log `message`.
+pub(crate) fn log(message: &str) {
+    if let Some(log) = LOG.get() {
+        log(message);
+    }
+}
+
+/// Tells the log a file error that becomes a storage failure, and where in
+/// the runtime it happened: the player only sees that storage failed.
+#[track_caller]
+pub(crate) fn storage_failed(error: &io::Error) {
+    let at = std::panic::Location::caller();
+    log(&format!(
+        "Storage failed at {}:{}: {error}",
+        at.file(),
+        at.line()
+    ));
 }
 
 /// Opens `log` empty for a new launch. The last launch's log stays beside it

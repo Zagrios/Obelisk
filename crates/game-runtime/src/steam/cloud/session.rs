@@ -198,7 +198,10 @@ impl<R: CloudRemote> Storefront for Adapter<R> {
         vault: &mut Vault,
         adopt: bool,
     ) -> Result<Availability, Failure> {
-        let Some(metadata) = cm.cloud_metadata().await? else {
+        let metadata = cm.cloud_metadata().await?;
+        // Steam answered: earlier failures no longer tell why it did not sync.
+        let _ = std::fs::remove_file(record::Configuration::note(&self.config));
+        let Some(metadata) = metadata else {
             return Ok(Availability::Unavailable(UnavailableReason::NoCloud));
         };
         if !store::follows(&metadata, &self.config, self.credentials.steam_id)? {

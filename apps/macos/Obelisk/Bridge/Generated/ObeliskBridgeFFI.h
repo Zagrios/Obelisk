@@ -250,6 +250,13 @@ typedef void (*UniffiCallbackInterfaceCredentialSaveMethod0)(uint64_t, void* _No
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_RUNTIME_LOG_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_RUNTIME_LOG_METHOD0
+typedef void (*UniffiCallbackInterfaceRuntimeLogMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_CREDENTIAL_SAVE
 #define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_CREDENTIAL_SAVE
 typedef struct UniffiVTableCallbackInterfaceCredentialSave {
@@ -257,6 +264,15 @@ typedef struct UniffiVTableCallbackInterfaceCredentialSave {
     UniffiCallbackInterfaceClone _Nonnull uniffiClone;
     UniffiCallbackInterfaceCredentialSaveMethod0 _Nonnull save;
 } UniffiVTableCallbackInterfaceCredentialSave;
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_RUNTIME_LOG
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_RUNTIME_LOG
+typedef struct UniffiVTableCallbackInterfaceRuntimeLog {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceRuntimeLogMethod0 _Nonnull write;
+} UniffiVTableCallbackInterfaceRuntimeLog;
 
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_CLONE_CREDENTIALSAVE
@@ -277,6 +293,26 @@ void uniffi_obelisk_bridge_fn_init_callback_vtable_credentialsave(const UniffiVT
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_CREDENTIALSAVE_SAVE
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_CREDENTIALSAVE_SAVE
 void uniffi_obelisk_bridge_fn_method_credentialsave_save(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_CLONE_RUNTIMELOG
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_CLONE_RUNTIMELOG
+uint64_t uniffi_obelisk_bridge_fn_clone_runtimelog(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FREE_RUNTIMELOG
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FREE_RUNTIMELOG
+void uniffi_obelisk_bridge_fn_free_runtimelog(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_INIT_CALLBACK_VTABLE_RUNTIMELOG
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_INIT_CALLBACK_VTABLE_RUNTIMELOG
+void uniffi_obelisk_bridge_fn_init_callback_vtable_runtimelog(const UniffiVTableCallbackInterfaceRuntimeLog* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_RUNTIMELOG_WRITE
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_RUNTIMELOG_WRITE
+void uniffi_obelisk_bridge_fn_method_runtimelog_write(uint64_t ptr, RustBuffer message, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_CLONE_DOWNLOADS
@@ -1137,6 +1173,11 @@ RustBuffer uniffi_obelisk_bridge_fn_method_xboxsignin_user_agent(uint64_t ptr, R
 RustBuffer uniffi_obelisk_bridge_fn_func_diagnostic_files(RustBuffer locations, RustBuffer subject, RustBuffer now, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_SET_RUNTIME_LOG
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_SET_RUNTIME_LOG
+void uniffi_obelisk_bridge_fn_func_set_runtime_log(uint64_t log, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_WITHOUT_METAL_HUD_FRAMES
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_WITHOUT_METAL_HUD_FRAMES
 RustBuffer uniffi_obelisk_bridge_fn_func_without_metal_hud_frames(RustBuffer text, RustCallStatus *_Nonnull out_status
@@ -1490,6 +1531,12 @@ uint16_t uniffi_obelisk_bridge_checksum_func_diagnostic_files(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_SET_RUNTIME_LOG
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_SET_RUNTIME_LOG
+uint16_t uniffi_obelisk_bridge_checksum_func_set_runtime_log(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_WITHOUT_METAL_HUD_FRAMES
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_WITHOUT_METAL_HUD_FRAMES
 uint16_t uniffi_obelisk_bridge_checksum_func_without_metal_hud_frames(void
@@ -1595,6 +1642,12 @@ uint16_t uniffi_obelisk_bridge_checksum_func_steam_chat_invite(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_CREDENTIALSAVE_SAVE
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_CREDENTIALSAVE_SAVE
 uint16_t uniffi_obelisk_bridge_checksum_method_credentialsave_save(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_RUNTIMELOG_WRITE
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_RUNTIMELOG_WRITE
+uint16_t uniffi_obelisk_bridge_checksum_method_runtimelog_write(void
     
 );
 #endif

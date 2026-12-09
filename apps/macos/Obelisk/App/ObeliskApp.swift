@@ -15,6 +15,7 @@ struct ObeliskApp: App {
             GameLocale.adopt()
             NetworkPath.start()
         }
+        setRuntimeLog(log: UnifiedRuntimeLog())
         let model = AppModel()
         // Nor does the test host count as a start of Obelisk.
         if !AppIdentity.isTestHost { model.support.countStart() }

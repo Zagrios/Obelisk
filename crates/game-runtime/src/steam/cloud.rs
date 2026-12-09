@@ -49,6 +49,9 @@ impl record::Configuration for Config {
     fn prefix(&self) -> Option<&Path> {
         self.prefix.as_deref()
     }
+    fn note(&self) -> PathBuf {
+        crate::diagnostics::cloud_note(&self.home, crate::diagnostics::Game::Steam(self.app_id))
+    }
 }
 
 #[derive(Clone, Copy, Debug, thiserror::Error)]

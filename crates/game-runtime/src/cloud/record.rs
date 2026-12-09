@@ -15,6 +15,8 @@ pub(crate) trait Configuration: Clone {
     fn install(&self) -> &Path;
     /// Set for a Windows build: its saves live in this Wine prefix.
     fn prefix(&self) -> Option<&Path>;
+    /// The note in the game's diagnostics of why its Cloud did not sync.
+    fn note(&self) -> std::path::PathBuf;
 }
 
 /// A storefront's saved Cloud record of one game: the configuration that holds

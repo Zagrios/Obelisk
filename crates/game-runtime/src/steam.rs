@@ -79,7 +79,9 @@ pub enum Error {
     Launch(crate::launch::Error),
 }
 impl From<std::io::Error> for Error {
-    fn from(_: std::io::Error) -> Self {
+    #[track_caller]
+    fn from(error: std::io::Error) -> Self {
+        crate::diagnostics::storage_failed(&error);
         Self::Storage
     }
 }

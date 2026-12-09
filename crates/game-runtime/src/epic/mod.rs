@@ -122,6 +122,9 @@ impl record::Configuration for Configuration {
     fn prefix(&self) -> Option<&Path> {
         self.prefix.as_deref()
     }
+    fn note(&self) -> PathBuf {
+        crate::diagnostics::cloud_note(&self.home, crate::diagnostics::Game::Epic(&self.app_name))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -593,6 +593,27 @@ pub(crate) async fn maintenance_leaves_unchanged_saves_unqueued_when_it_fails<H:
     assert!(!listed(&game));
 }
 
+pub(crate) async fn a_failed_sync_is_noted_in_the_game_diagnostics_until_the_next_one<
+    H: Harness,
+>() {
+    use record::Configuration as _;
+    let game = H::game();
+    let note = game.configuration().note();
+    synced(&game, b"old").await;
+    game.fail_next(false);
+
+    maintain(&game).await.unwrap_err();
+
+    let noted = fs::read_to_string(&note).unwrap();
+    assert!(noted.starts_with("Cloud sync failed at "), "{noted}");
+    assert!(noted.contains(&game.failure_key()), "{noted}");
+    synced(&game, b"new").await;
+    assert!(
+        !note.exists(),
+        "a sync that reached the Cloud forgets the failure"
+    );
+}
+
 pub(crate) async fn maintenance_clears_the_guard_of_a_dead_game_session<H: Harness>() {
     let game = H::game();
     synced(&game, b"old").await;
@@ -921,6 +942,7 @@ macro_rules! cloud_suite {
             maintenance_downloads_a_newer_cloud_save,
             maintenance_asks_about_a_conflict_and_cancel_keeps_the_work_pending,
             maintenance_leaves_unchanged_saves_unqueued_when_it_fails,
+            a_failed_sync_is_noted_in_the_game_diagnostics_until_the_next_one,
             maintenance_clears_the_guard_of_a_dead_game_session,
             maintenance_keeps_the_guard_of_a_game_session_that_still_runs,
             maintenance_sends_the_exit_save_of_an_uninstalled_game,

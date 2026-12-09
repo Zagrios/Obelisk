@@ -168,7 +168,14 @@ impl Adapter for LinuxEngine {
         }
         let direct3d = DIRECT3D.map(|library| config.runtime.join("windows").join(library));
         let neptune = config.runtime.join(WINE_DLLS).join(NEPTUNE);
-        if !direct3d.iter().chain([&neptune]).all(|file| file.is_file()) {
+        let missing: Vec<String> = direct3d
+            .iter()
+            .chain([&neptune])
+            .filter(|file| !file.is_file())
+            .map(|file| file.display().to_string())
+            .collect();
+        if !missing.is_empty() {
+            crate::diagnostics::log(&format!("Wine is missing {}", missing.join(", ")));
             return Err(Error::WineIncomplete);
         }
         crate::files::private_directory(home(&config.prefix)?)?;

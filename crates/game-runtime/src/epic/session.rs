@@ -90,10 +90,7 @@ impl sync::Failure for Error {
 
 /// The note of why the game under `config` has no Cloud.
 fn cloud_note(config: &Configuration) -> std::path::PathBuf {
-    crate::diagnostics::cloud_note(
-        &config.home,
-        crate::diagnostics::Game::Epic(&config.app_name),
-    )
+    crate::cloud::record::Configuration::note(config)
 }
 
 /// Writes in the diagnostics of the game under `config` why it has no Cloud
@@ -124,13 +121,7 @@ fn note_unavailable(
     if attributes.is_empty() {
         note.push_str("  none\n");
     }
-    let file = cloud_note(config);
-    if file
-        .parent()
-        .is_some_and(|folder| crate::files::private_directory(folder).is_ok())
-    {
-        let _ = obelisk_core::write_atomic(&file, note.as_bytes());
-    }
+    crate::diagnostics::write_note(&cloud_note(config), &note);
 }
 
 impl<R: CloudRemote> Storefront for Adapter<R> {

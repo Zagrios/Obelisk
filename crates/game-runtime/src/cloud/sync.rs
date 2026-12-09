@@ -306,6 +306,20 @@ impl<S: Storefront> CloudSync<S> {
         {
             self.problem = Some((ProblemKind::Failed, failure.key()));
         }
+        if let Err(failure) = &result
+            && failure.kind() != Kind::Cancelled
+        {
+            // The player sees only the failure's message; a bug report
+            // attaches this note with what it was.
+            crate::diagnostics::add_to_note(
+                &self.store.configuration().note(),
+                &format!(
+                    "Cloud sync failed at {}: {} ({failure:?})\n",
+                    crate::unix_now(),
+                    failure.key()
+                ),
+            );
+        }
         self.record_outcome(syncs, false);
         self.collect_garbage();
         result
