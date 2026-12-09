@@ -286,23 +286,41 @@ async fn an_account_without_a_pass_is_shown_what_it_holds_alone() {
     );
 }
 
+/// The Store refused the collections of accounts Xbox Live had just signed
+/// in, whose tickets were issued for the request (reports TY7J-340H and
+/// Q8KG-J7DY, Obelisk 0.6.5). Signing the account out ended the same way at
+/// each sign-in: the player reads the status instead, and the log what the
+/// Store said.
 #[tokio::test]
-async fn a_collection_microsoft_refuses_asks_the_account_to_sign_in_again() {
-    let services = Services::answering(vec![
-        Reply {
+async fn a_collection_the_store_refuses_is_told_by_its_status_not_as_a_lapsed_session() {
+    for status in [401, 403] {
+        let refused = || Reply {
             path: "/collections",
-            status: 401,
-            body: json!({}),
-        },
-        Reply {
-            path: "/collections",
-            status: 401,
-            body: json!({}),
-        },
-    ]);
-    let http = reqwest::Client::new();
-    let games = games(&http, &stores(&services), &tickets(), "en-US").await;
-    assert!(matches!(games, Err(XboxError::Unauthorized)));
+            status,
+            body: json!({"code": "Unauthorized", "innererror": {"code": "InvalidTicket"}}),
+        };
+        let services = Services::answering(vec![refused(), refused()]);
+        let http = reqwest::Client::new();
+        let games = games(&http, &stores(&services), &tickets(), "en-US").await;
+        let Err(XboxError::Refused(refusal)) = games else {
+            panic!("{status} refuses the request, not the account");
+        };
+        assert_eq!(refusal.status(), status);
+        assert!(
+            refusal
+                .detail()
+                .ends_with("; code: Unauthorized; innererror.code: InvalidTicket"),
+            "{}",
+            refusal.detail()
+        );
+        // No catalog is asked for a library the Store did not give.
+        assert!(
+            services
+                .requests()
+                .iter()
+                .all(|request| request.target() == "/collections")
+        );
+    }
 }
 
 #[tokio::test]

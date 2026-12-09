@@ -46,7 +46,7 @@ use xodus::{
     },
 };
 
-use crate::XboxError;
+use crate::{XboxError, http::Refusal};
 
 /// The Microsoft account client Xodus signs in as: the Xbox app's.
 const CLIENT_ID: &str = "000000004424da1f";
@@ -775,26 +775,45 @@ fn lapsed(token: &LegacyToken) -> bool {
 fn live_failure(error: xal::Error) -> XboxError {
     match error {
         xal::Error::ReqwestError(_) => XboxError::Network,
-        xal::Error::JsonHttpResponseError { status, .. } => live_refusal(status.as_u16()),
+        xal::Error::JsonHttpResponseError {
+            status,
+            url,
+            headers,
+            body,
+            ..
+        } => live_refusal(Refusal::new(
+            &url,
+            status.as_u16(),
+            |name| Some(headers.get(name)?.to_str().ok()?.to_owned()),
+            body.as_bytes(),
+        )),
         _ => XboxError::Protocol,
     }
 }
 
-/// What the status of an answer of Xbox Live that holds no token says.
-fn live_refusal(status: u16) -> XboxError {
-    match status {
+/// What an answer of Xbox Live's authorization that holds no token says.
+/// It judges the account's own credentials: a 401 or a 403 refuses the
+/// account, which signs in again.
+fn live_refusal(refusal: Refusal) -> XboxError {
+    match refusal.status() {
         401 | 403 => XboxError::Unauthorized,
         // A success that reads as no token.
         200..=299 => XboxError::Protocol,
-        status => crate::http::refused(status),
+        _ => XboxError::Refused(refusal),
     }
 }
 
-/// What a failed request to an Xbox or Store service says.
+/// What a failed request to a Store service says. Its tickets were issued
+/// for it: a refusal, a 401 or a 403 too, is the service's, not the
+/// account's.
 fn status_failure(error: reqwest::Error) -> XboxError {
-    match error.status().map(|status| status.as_u16()) {
-        Some(401 | 403) => XboxError::Unauthorized,
-        Some(status) => crate::http::refused(status),
+    match error.status() {
+        Some(status) => XboxError::Refused(Refusal::new(
+            error.url().map(reqwest::Url::as_str).unwrap_or_default(),
+            status.as_u16(),
+            |_| None,
+            b"",
+        )),
         None if error.is_decode() => XboxError::Protocol,
         None => XboxError::Network,
     }
@@ -1040,16 +1059,34 @@ mod tests {
     /// asked to sign in again only when Xbox Live says the account may not.
     #[test]
     fn a_refusal_of_xbox_live_is_told_by_its_status() {
-        let XboxError::Service { message } = live_refusal(400) else {
+        let answer = |status| {
+            Refusal::new(
+                "https://user.auth.xboxlive.com/user/authenticate",
+                status,
+                |_| None,
+                br#"{"XErr": 2148916233}"#,
+            )
+        };
+        let XboxError::Refused(refusal) = live_refusal(answer(400)) else {
             panic!("a refused request is told with its status");
         };
-        let message: serde_json::Value = serde_json::from_str(&message).unwrap();
+        let message: serde_json::Value =
+            serde_json::from_str(&XboxError::Refused(refusal).to_string()).unwrap();
         assert_eq!(message["key"], "backend.xbox.http");
         assert_eq!(message["args"][0], "400");
+        assert_eq!(
+            message["detail"],
+            "user.auth.xboxlive.com HTTP 400; xerr: 2148916233"
+        );
+        // Xbox Live's authorization refuses the account itself: it signs in
+        // again.
         for status in [401, 403] {
-            assert!(matches!(live_refusal(status), XboxError::Unauthorized));
+            assert!(matches!(
+                live_refusal(answer(status)),
+                XboxError::Unauthorized
+            ));
         }
-        assert!(matches!(live_refusal(200), XboxError::Protocol));
+        assert!(matches!(live_refusal(answer(200)), XboxError::Protocol));
     }
 
     /// The bytes voile-wine's Xbox runtime sends its host (`host.c`), with
