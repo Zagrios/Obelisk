@@ -497,6 +497,18 @@ impl<T: Transport> Network for AccountSession<T> {
                 .await
         })
     }
+    fn installed_app<'a>(
+        &'a self,
+        app_id: u32,
+        platform: Platform,
+        install: &'a Path,
+    ) -> BoxFuture<'a, Result<Option<steam_kit::client::InstalledApp>, Failure>> {
+        Box::pin(async move {
+            self.current()
+                .installed_app(app_id, platform, install)
+                .await
+        })
+    }
     fn archive_rules(
         &self,
         app_id: u32,

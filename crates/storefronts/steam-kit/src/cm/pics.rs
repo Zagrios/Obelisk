@@ -66,6 +66,13 @@ impl AppInfo {
         self.common("store_asset_mtime").is_some()
     }
 
+    /// The folder Steam installs the app in, under its library's
+    /// `steamapps/common`, as its publisher names it.
+    pub(crate) fn install_dir(&self) -> Option<&str> {
+        let root = self.tree.get("appinfo").unwrap_or(&self.tree);
+        root.at(&["config", "installdir"]).and_then(kv::Kv::text)
+    }
+
     fn common(&self, field: &str) -> Option<&str> {
         let root = self.tree.get("appinfo").unwrap_or(&self.tree);
         root.at(&["common", field]).and_then(kv::Kv::text)

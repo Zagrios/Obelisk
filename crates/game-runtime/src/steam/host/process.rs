@@ -176,6 +176,7 @@ mod tests {
         let prepared = Prepared {
             storage: None,
             licenses: None,
+            library: None,
             directory: temporary.path().join("engine"),
             run_directory: temporary.path().join("run"),
             profile: temporary.path().join("profile"),
@@ -187,6 +188,7 @@ mod tests {
         };
         let config = Config {
             cloud_save_roots: vec![],
+            installed: None,
             helpers: temporary.path().into(),
             package: temporary.path().join("runtime.zip"),
             cache: temporary.path().into(),

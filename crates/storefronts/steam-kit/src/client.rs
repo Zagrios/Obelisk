@@ -36,9 +36,11 @@ mod build_choice;
 mod cloud;
 #[cfg(test)]
 mod depots_tests;
+mod installed_app;
 
 use build::{Kept, PreparedDepot, Revision, Selection};
 use build_choice::{Licensed, OwnedApp};
+pub use installed_app::{AppDepot, InstalledApp};
 
 pub use obelisk_core::{installation::TransferProgress, transfer::TransferState};
 
@@ -790,6 +792,24 @@ impl Client {
         self.remember_app(&app);
         crate::launch::plan(&app, platform, receipt.branch.as_deref(), directory)
             .map_err(Into::into)
+    }
+
+    /// What Steam's own client records of the installation in `directory`,
+    /// from its receipt and the app's PICS information, which a launch plan
+    /// has just read. None without a receipt of `app_id`'s `platform` build.
+    pub async fn installed_app(
+        &self,
+        app_id: u32,
+        platform: Platform,
+        directory: &Path,
+    ) -> Result<Option<InstalledApp>, ClientError> {
+        let Some(installed) = installation::read_receipt::<Installation>(directory)?
+            .filter(|receipt| receipt.app_id == app_id && receipt.platform == platform)
+        else {
+            return Ok(None);
+        };
+        let app = self.app_info(app_id).await?;
+        Ok(Some(InstalledApp::of(&app, &installed)))
     }
 
     /// The branches the account may install of the game, `public` first,

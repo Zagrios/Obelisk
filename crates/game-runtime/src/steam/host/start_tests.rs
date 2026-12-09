@@ -20,6 +20,7 @@ fn fixture(root: &std::path::Path) -> (Config, files::Prepared) {
         home: root.into(),
         app_id: 42,
         cloud_save_roots: vec![],
+        installed: None,
     };
     let prepared = tests::prepared(root);
     fs::write(&prepared.profile, "(version 1)\n(deny default)\n").unwrap();

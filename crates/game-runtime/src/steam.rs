@@ -232,6 +232,7 @@ pub fn prepare(
         config: Config {
             app_id,
             cloud_save_roots: vec![install.to_owned()],
+            installed: None,
             helpers: locations.helpers.clone(),
             package: locations.steam_runtime_package.clone(),
             cache: locations.steam_runtime_cache.clone(),

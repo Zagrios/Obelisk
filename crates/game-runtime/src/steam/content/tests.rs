@@ -362,3 +362,63 @@ async fn a_windows_launch_requires_the_voile_release_its_profile_names() {
 
     assert_eq!(launched, Err(Failure::Cancelled), "nothing is prepared");
 }
+
+#[tokio::test]
+async fn a_launch_hands_its_steam_host_the_installation_as_steams_client_records_it() {
+    let (_directory, root) = crate::wine::tests::installation();
+    let locations = crate::wine::tests::locations(&root);
+    let runtime = locations.voile.join("current");
+    crate::wine::tests::record_calls(&runtime);
+    std::fs::create_dir_all(runtime.join("steam")).unwrap();
+    for name in ["steamclient.dll", "steamclient64.dll"] {
+        std::fs::write(runtime.join("steam").join(name), name).unwrap();
+    }
+    let install = root.join("library/Games/Steam/steam-42-windows");
+    std::fs::create_dir_all(&install).unwrap();
+    std::fs::write(install.join("Game.exe"), crate::wine::tests::pe()).unwrap();
+    let receipt = Receipt {
+        product: Product {
+            app_id: 42,
+            language: "english".into(),
+        },
+        name: "Game".into(),
+        directory: install.to_string_lossy().into_owned(),
+        platform: Platform::Windows,
+        total_bytes: 1,
+        needs_verification: false,
+        version: Default::default(),
+    };
+    let installed = crate::steam::host::Installed {
+        directory: install.clone(),
+        app: InstalledApp {
+            app_id: 42,
+            name: "Game".into(),
+            install_dir: Some("Game".into()),
+            build_id: Some(7),
+            branch: None,
+            size_bytes: 1,
+            depots: vec![steam_kit::client::AppDepot {
+                depot_id: 43,
+                manifest_id: 44,
+                size_bytes: 1,
+                dlc_app_id: Some(45),
+            }],
+        },
+    };
+    let handover = Handover {
+        windows: receipt.windows(&locations).unwrap(),
+        locations,
+        credentials: Credentials {
+            steam_id: 42,
+            account_name: "fixture".into(),
+            refresh_token: "fixture-only-never-sent".into(),
+        },
+        target: crate::wine::tests::target(&install.join("Game.exe"), &[]),
+        receipt,
+        installed: Some(installed.clone()),
+    };
+
+    let request = sessions::Handover::prepare(&handover).await.unwrap();
+
+    assert_eq!(request.config.installed, Some(installed));
+}

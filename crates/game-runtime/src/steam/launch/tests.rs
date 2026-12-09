@@ -102,6 +102,7 @@ fn config(directory: &Path) -> Config {
         home: directory.into(),
         app_id: 42,
         cloud_save_roots: vec![],
+        installed: None,
     }
 }
 

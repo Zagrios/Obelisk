@@ -1,4 +1,8 @@
-use super::{Config, NativeStorage, Proof, licenses::LicenseCache};
+use super::{
+    Config, NativeStorage, Proof,
+    app_manifest::{Installed, Library},
+    licenses::LicenseCache,
+};
 use crate::{
     files::{private_directory, safe_storage_path},
     steam::Error,
@@ -17,6 +21,8 @@ pub(crate) struct Prepared {
     pub storage: Option<NativeStorage>,
     /// The account's kept Steam caches, when this launch uses them.
     pub licenses: Option<LicenseCache>,
+    /// The game in the client's library, once recorded there.
+    pub library: Option<Library>,
 }
 impl Drop for Prepared {
     fn drop(&mut self) {
@@ -24,6 +30,11 @@ impl Drop for Prepared {
         // and a launch that failed drops its host child first.
         if let Some(licenses) = &self.licenses {
             licenses.keep();
+        }
+        // A home kept for Steam Cloud outlives the launch, and the
+        // installation may go before the next one.
+        if let Some(library) = &self.library {
+            let _ = library.clear();
         }
         let _ = fs::remove_dir_all(&self.run_directory);
     }
@@ -46,17 +57,34 @@ impl Prepared {
         self.licenses = Some(licenses);
         Ok(())
     }
-    /// Lets the host read all of `read` and write in each of `writes`.
+    /// Records `installed` as the client's own installation of game
+    /// `app_id`, owned by `owner`, in place of what an earlier launch left
+    /// in its home. The client may read it there, never write it.
+    pub fn enable_library(
+        &mut self,
+        app_id: u32,
+        installed: Option<&Installed>,
+        owner: u64,
+    ) -> Result<(), Error> {
+        let library = Library::new(&self.steam_directory(), app_id);
+        let written = library.write(installed, owner);
+        self.library = Some(library);
+        if written? {
+            self.allow(&self.home(), &[])?;
+        }
+        Ok(())
+    }
+    /// Lets the host read all of `read`, and write in each of `writes`.
     fn allow(&self, read: &Path, writes: &[PathBuf]) -> Result<(), Error> {
         use std::io::Write;
-        let mut rules = format!(
-            "\n(allow file-read* (subpath {}))\n(allow file-write*",
-            quote(read)?
-        );
-        for path in writes {
-            rules.push_str(&format!(" (subpath {})", quote(path)?));
+        let mut rules = format!("\n(allow file-read* (subpath {}))\n", quote(read)?);
+        if !writes.is_empty() {
+            rules.push_str("(allow file-write*");
+            for path in writes {
+                rules.push_str(&format!(" (subpath {})", quote(path)?));
+            }
+            rules.push_str(")\n");
         }
-        rules.push_str(")\n");
         fs::OpenOptions::new()
             .append(true)
             .open(&self.profile)?
@@ -116,6 +144,7 @@ pub(crate) fn prepare(
     let prepared = Prepared {
         storage: None,
         licenses: None,
+        library: None,
         directory,
         profile: run_directory.join("host.sb"),
         report: crate::diagnostics::launch_report(&config.diagnostics, config.app_id, id),
@@ -244,6 +273,17 @@ mod atomic_tests {
             assert!(fs::write(steam.join("userdata/43/config/licensecache"), b"wrong").is_err());
             assert!(fs::write(steam.join("config/loginusers.vdf"), b"credentials").is_err());
         }
+        if let Some(steam) = std::env::var_os("OBELISK_SANDBOX_LIBRARY_FIXTURE") {
+            let steamapps = PathBuf::from(steam).join("steamapps");
+            let manifest = steamapps.join("appmanifest_42.acf");
+            assert!(fs::read(&manifest).unwrap().starts_with(b"\"AppState\""));
+            assert!(fs::write(&manifest, b"rewritten").is_err());
+            assert!(fs::create_dir(steamapps.join("downloading")).is_err());
+            assert!(fs::write(steamapps.join("libraryfolders.vdf"), b"written").is_err());
+            let game = steamapps.join("common/Fixture/game.exe");
+            assert!(fs::read(&game).is_err());
+            assert!(fs::write(&game, b"replaced").is_err());
+        }
     }
 
     /// A launch of the runtime in `directory`, running in `run`.
@@ -258,6 +298,7 @@ mod atomic_tests {
             endpoints: Default::default(),
             storage: None,
             licenses: None,
+            library: None,
         }
     }
 
@@ -313,6 +354,7 @@ mod atomic_tests {
             home,
             app_id: 42,
             cloud_save_roots: vec![],
+            installed: None,
         };
         let profile = format!(
             "{}\n(allow process-exec (literal {}))",
@@ -363,6 +405,42 @@ mod atomic_tests {
             &root,
             &[("OBELISK_SANDBOX_LICENSES_FIXTURE", steam.as_os_str())],
         );
+
+        // The client reads the game in its library, writes nothing there,
+        // and cannot follow the library's folder into the installation.
+        let mut library = self::launch(&runtime, &config.cache.join("launch-library"));
+        let directory = config.home.join("games/steam-42-windows");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("game.exe"), b"game").unwrap();
+        let installed = Installed {
+            directory,
+            app: steam_kit::client::InstalledApp {
+                app_id: 42,
+                name: "Fixture".into(),
+                install_dir: Some("Fixture".into()),
+                build_id: Some(7),
+                branch: None,
+                size_bytes: 4,
+                depots: vec![steam_kit::client::AppDepot {
+                    depot_id: 43,
+                    manifest_id: 44,
+                    size_bytes: 4,
+                    dlc_app_id: None,
+                }],
+            },
+        };
+        fs::write(&library.profile, &profile).unwrap();
+        library.enable_library(42, Some(&installed), id).unwrap();
+        let steam = library.steam_directory();
+        run_sandboxed(
+            "-f",
+            library.profile.as_os_str(),
+            &root,
+            &[("OBELISK_SANDBOX_LIBRARY_FIXTURE", steam.as_os_str())],
+        );
+        drop(library);
+        assert!(!steam.join("steamapps/appmanifest_42.acf").exists());
+        assert!(installed.directory.join("game.exe").is_file());
     }
 
     #[test]
@@ -378,6 +456,7 @@ mod atomic_tests {
             home: root.path().join("home"),
             app_id: 42,
             cloud_save_roots: vec![],
+            installed: None,
         };
         // A cancelled launch stops at the runtime package, after the library.
         let cancelled = std::sync::atomic::AtomicBool::new(true);

@@ -17,7 +17,10 @@ use obelisk_core::{
     Platform, installation::TransferProgress, launch::LaunchTarget, transfer::CancelToken,
 };
 use std::{path::Path, sync::Arc};
-use steam_kit::cloud::{CloudListing, CloudMetadata};
+use steam_kit::{
+    client::InstalledApp,
+    cloud::{CloudListing, CloudMetadata},
+};
 
 /// What an account's installations ask of Steam's network. Every call may
 /// wait on it.
@@ -59,6 +62,18 @@ pub trait Network: Send + Sync + 'static {
         platform: Platform,
         install: &'a Path,
     ) -> BoxFuture<'a, Result<LaunchTarget, Failure>>;
+    /// What Steam's own client records of the installation in `install`, for
+    /// the game's Steam host, once its launch target is known. None when it
+    /// cannot tell.
+    fn installed_app<'a>(
+        &'a self,
+        app_id: u32,
+        platform: Platform,
+        install: &'a Path,
+    ) -> BoxFuture<'a, Result<Option<InstalledApp>, Failure>> {
+        let _ = (app_id, platform, install);
+        Box::pin(std::future::ready(Ok(None)))
+    }
     /// The Cloud rules the saves of `app_id` follow, `None` without Steam Cloud.
     fn archive_rules(
         &self,
@@ -147,6 +162,18 @@ impl Network for steam_kit::client::Client {
             self.launch_plan(app_id, platform, install)
                 .await
                 .map(|plan| plan.target)
+                .map_err(failed)
+        })
+    }
+    fn installed_app<'a>(
+        &'a self,
+        app_id: u32,
+        platform: Platform,
+        install: &'a Path,
+    ) -> BoxFuture<'a, Result<Option<InstalledApp>, Failure>> {
+        Box::pin(async move {
+            steam_kit::client::Client::installed_app(self, app_id, platform, install)
+                .await
                 .map_err(failed)
         })
     }
@@ -291,6 +318,22 @@ impl<N: Network> installations::Content<Steam> for Content<N> {
             if let Some(join) = join {
                 target.arguments.extend(join.arguments(receipt.platform));
             }
+            // Without it the game finds none of its DLC installed, as when
+            // Steam's network cannot tell: no reason to refuse the launch.
+            let installed = self
+                .network
+                .installed_app(
+                    receipt.product.app_id,
+                    receipt.platform,
+                    Path::new(&receipt.directory),
+                )
+                .await
+                .ok()
+                .flatten()
+                .map(|app| super::host::Installed {
+                    directory: receipt.directory.clone().into(),
+                    app,
+                });
             // Its launch settings, resolved once.
             let windows = receipt
                 .windows_for_launch(&self.locations, super::Error::StartFailed.to_string())
@@ -302,6 +345,7 @@ impl<N: Network> installations::Content<Steam> for Content<N> {
                     credentials: self.credentials.clone(),
                     receipt: receipt.clone(),
                     target,
+                    installed,
                     windows,
                 })
                 .await
@@ -408,6 +452,8 @@ struct Handover {
     credentials: Credentials,
     receipt: Receipt<Steam>,
     target: LaunchTarget,
+    /// What the game's Steam host records of the installation.
+    installed: Option<super::host::Installed>,
     /// Set for a Windows build, whose prefix it readies.
     windows: Option<crate::wine::Installation>,
 }
@@ -421,15 +467,18 @@ impl sessions::Handover<Steam> for Handover {
         self.windows.as_ref()
     }
     fn prepare(&self) -> BoxFuture<'_, Result<super::Request, Failure>> {
-        let (locations, receipt, target, windows) = (
+        let (locations, receipt, target, installed, windows) = (
             self.locations.clone(),
             self.receipt.clone(),
             self.target.clone(),
+            self.installed.clone(),
             self.windows.clone(),
         );
         Box::pin(async move {
             blocking(super::Error::StartFailed.to_string(), move || {
-                super::prepare(&locations, &receipt, windows.as_ref(), &target)
+                let mut request = super::prepare(&locations, &receipt, windows.as_ref(), &target)?;
+                request.config.installed = installed;
+                Ok(request)
             })
             .await?
             .map_err(|error| match error {
