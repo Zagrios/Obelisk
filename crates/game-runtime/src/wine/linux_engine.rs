@@ -46,7 +46,7 @@ pub(crate) const APP_NAME: &str = "OBELISK_APP_NAME";
 /// for a mount, such as /games for /games/game, cannot be handed to the Wine
 /// server, which then ends the game.
 const GAME: &str = "/opt/game";
-const HOME: &str = "/home/user";
+pub(crate) const HOME: &str = "/home/user";
 /// What a Game session shares with its game, beside the engine's own
 /// sockets in `/run/obelisk`.
 const SESSION: &str = "/run/obelisk-session";
@@ -148,9 +148,10 @@ impl Adapter for LinuxEngine {
 
     /// The prefix is created through the engine on first use, lsteamclient
     /// is led to Valve's Linux steamclient for a storefront whose games reach
-    /// it, the storefront furnishes the prefix, and Neptune's Direct3D goes
-    /// into it before each launch. Storefront prerequisites do not run there.
-    /// D3DMetal is translated before a game that renders with it starts.
+    /// it, the storefront furnishes the prefix, the prerequisites it names
+    /// run in the prefix, and Neptune's Direct3D goes into it before each
+    /// launch. D3DMetal is translated before a game that renders with it
+    /// starts.
     /// Fails with WineIncomplete, before the prefix is created too, when the
     /// runtime lost a library a launch takes from it: security software has
     /// taken Neptune's out of players' runtimes as Voile installed. A prefix
@@ -161,6 +162,7 @@ impl Adapter for LinuxEngine {
         &self,
         config: &Config,
         locations: &crate::Locations,
+        install: &Path,
         storefront: &dyn Furnisher,
     ) -> Result<(), Error> {
         if !installed(config) {
@@ -186,6 +188,13 @@ impl Adapter for LinuxEngine {
             link_steam_client(config)?;
         }
         storefront.furnish_prefix(config)?;
+        super::prerequisites::install(
+            self,
+            config,
+            &locations.home,
+            install,
+            &storefront.prerequisites_to_run()?,
+        )?;
         let system32 = config.prefix.join("drive_c/windows/system32");
         for (library, name) in direct3d.iter().zip(DIRECT3D) {
             fs::copy(library, system32.join(name))?;
@@ -373,6 +382,76 @@ impl Adapter for LinuxEngine {
     }
 }
 
+/// Runs a storefront's prerequisites in the guest, through the engine, before
+/// its launcher starts the game.
+impl super::prerequisites::Runner for LinuxEngine {
+    fn command(
+        &self,
+        config: &Config,
+        _home: &Path,
+        install: &Path,
+        program: &Path,
+    ) -> Result<Command, Error> {
+        let windows = super::guest_windows_path(program, install);
+        let mut command = Command::new(config.runtime.join("engine/run-with-timeout.sh"));
+        command
+            .arg(BOOT_TIMEOUT.as_secs().to_string())
+            .arg(config.runtime.join("engine/fexdarwin-run"))
+            .args(["--cwd", HOME]);
+        for (name, value) in guest_environment(config) {
+            command.arg("--env").arg(format!("{name}={value}"));
+        }
+        command
+            .env_clear()
+            .env("FEXDARWIN_LKD", "1")
+            .env("FEXDARWIN_ROOT", config.runtime.join("root"))
+            .env("FEXDARWIN_ROOT_RO", "1")
+            .env("FEXDARWIN_BIND", binds(config, Some(install))?)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        // Wine starts scripts only through cmd, which reads Windows paths.
+        let line = if super::prerequisites::script(program) {
+            format!("/opt/wine/bin/wine cmd /c \"{windows}\"")
+        } else {
+            format!("/opt/wine/bin/wine \"{windows}\"")
+        };
+        command.args(["/bin/sh", "-c", &line]);
+        Ok(command)
+    }
+
+    fn wait(&self, config: &Config, _home: &Path) -> Result<(), Error> {
+        engine_command(config, "/opt/wine/bin/wineserver -w")
+    }
+
+    fn kill(&self, config: &Config) -> Result<(), Error> {
+        engine_command(config, "/opt/wine/bin/wineserver -k")
+    }
+}
+
+/// Runs `line` in the guest through the engine, as the boot does.
+fn engine_command(config: &Config, line: &str) -> Result<(), Error> {
+    let status = Command::new(config.runtime.join("engine/run-with-timeout.sh"))
+        .arg(BOOT_TIMEOUT.as_secs().to_string())
+        .arg(config.runtime.join("engine/fexdarwin-run"))
+        .args(["--cwd", HOME])
+        .args(["/bin/sh", "-c", line])
+        .env_clear()
+        .env("FEXDARWIN_LKD", "1")
+        .env("FEXDARWIN_ROOT", config.runtime.join("root"))
+        .env("FEXDARWIN_ROOT_RO", "1")
+        .env("FEXDARWIN_BIND", binds(config, None)?)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(Error::StartFailed)
+    }
+}
+
 /// The engine's prefix of the installation whose Rosetta prefix is
 /// `rosetta`: its own folder beside it, the prefix inside, since the guest
 /// sees that folder as its home.
@@ -386,6 +465,11 @@ fn prefix(rosetta: &Path) -> Result<PathBuf, Error> {
 /// The guest's home of an engine prefix.
 fn home(prefix: &Path) -> Result<&Path, Error> {
     prefix.parent().ok_or(Error::Storage)
+}
+
+/// The guest's path of the prefix, `/home/user/prefix`.
+pub(crate) fn guest_prefix() -> PathBuf {
+    Path::new(HOME).join(PREFIX)
 }
 
 /// Whether the runtime is in place.

@@ -1,6 +1,7 @@
 use super::*;
 use crate::wine::{
-    prepare,
+    Prerequisite, prepare,
+    prerequisites::PREREQUISITES,
     tests::{Plain, calls, game, installation, locations, recording_runtime},
     windows_path,
 };

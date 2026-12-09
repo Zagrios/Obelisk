@@ -1,22 +1,19 @@
 //! Voile's Wine for macOS, which Rosetta runs: the engine of every Windows
 //! game whose Launch settings name no other.
-use super::{Adapter, Additions, Config, Facts, Furnisher, Game, Graphics, Prerequisite, Programs};
+use super::{Adapter, Additions, Config, Facts, Furnisher, Game, Graphics, Programs};
 use crate::{
     launch::Error,
     supervisor::{Target, architecture::Architecture},
 };
 use obelisk_core::launch::LaunchTarget;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::HashMap,
     fs,
     io::Read as _,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::Duration,
 };
 
-/// The prerequisites a prefix ran, one id per line.
-const PREREQUISITES: &str = "obelisk-prerequisites";
 /// The Wine Mono whose .NET registration the prefix holds.
 const MONO: &str = "obelisk-mono";
 /// The runtime's graphics backends whose DLLs the prefix holds placeholders
@@ -39,14 +36,8 @@ const PLACEHOLDERS: [(&str, &str); 2] = [
 const LOADER_LOG_BYTES: u64 = 1024 * 1024;
 /// D3DMetal's library, which its unix libraries load.
 const D3DMETAL_FRAMEWORK: &str = "lib/external/D3DMetal.framework/D3DMetal";
-/// Their output, rewritten by each launch that runs one.
-const PREREQUISITES_LOG: &str = "obelisk-prerequisites.log";
 /// The registry GStreamer keeps of the runtime's plugins.
 const GSTREAMER_REGISTRY: &str = "obelisk-gstreamer-registry.bin";
-/// An installer still running after this long is stopped.
-const PREREQUISITE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-/// Success, "a newer version is already installed" and "restart required".
-const INSTALLED: [i32; 3] = [0, 1638, 3010];
 /// DXMT's options, `key=value` each, separated by `;`.
 const DXMT_CONFIG: &str = "DXMT_CONFIG";
 
@@ -133,11 +124,18 @@ impl Adapter for RosettaWine {
         &self,
         config: &Config,
         locations: &crate::Locations,
+        install: &Path,
         storefront: &dyn Furnisher,
     ) -> Result<(), Error> {
         boot(config, &locations.home)?;
         storefront.furnish_prefix(config)?;
-        install_prerequisites(config, &locations.home, &storefront.prerequisites_to_run()?)?;
+        super::prerequisites::install(
+            self,
+            config,
+            &locations.home,
+            install,
+            &storefront.prerequisites_to_run()?,
+        )?;
         match config.log.parent() {
             Some(logs) => Ok(crate::files::private_directory(logs)?),
             None => Err(Error::Storage),
@@ -701,126 +699,6 @@ fn unlink_home_folders(profile: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-/// The prerequisites `prefix` ran, as its record keeps them.
-fn ran_prerequisites(prefix: &Path) -> std::io::Result<BTreeSet<String>> {
-    match fs::read_to_string(prefix.join(PREREQUISITES)) {
-        Ok(text) => Ok(text.lines().map(str::to_owned).collect()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeSet::new()),
-        Err(error) => Err(error),
-    }
-}
-
-/// Records `ran` as the prerequisites `prefix` ran.
-fn record_prerequisites(prefix: &Path, ran: &BTreeSet<String>) -> std::io::Result<()> {
-    let text: Vec<_> = ran.iter().map(String::as_str).collect();
-    obelisk_core::write_atomic(&prefix.join(PREREQUISITES), text.join("\n").as_bytes())
-}
-
-/// Forgets the prerequisites `forget` picks among those `prefix` ran.
-pub(super) fn forget_prerequisites(
-    prefix: &Path,
-    forget: impl Fn(&str) -> bool,
-) -> std::io::Result<()> {
-    let mut ran = ran_prerequisites(prefix)?;
-    let before = ran.len();
-    ran.retain(|id| !forget(id));
-    if ran.len() == before {
-        return Ok(());
-    }
-    record_prerequisites(prefix, &ran)
-}
-
-/// Runs, in order, the prerequisites this prefix has not run yet. One that
-/// fails or outlasts its timeout runs again on the next launch; the game still
-/// starts, and may tell what it misses.
-fn install_prerequisites(
-    config: &Config,
-    home: &Path,
-    prerequisites: &[Prerequisite],
-) -> Result<(), Error> {
-    let mut ran = ran_prerequisites(&config.prefix)?;
-    let pending: Vec<_> = prerequisites
-        .iter()
-        .filter(|prerequisite| !prerequisite.id.contains('\n') && !ran.contains(&prerequisite.id))
-        .collect();
-    if pending.is_empty() {
-        return Ok(());
-    }
-    let log = fs::File::create(config.prefix.join(PREREQUISITES_LOG))?;
-    for prerequisite in pending {
-        if run_prerequisite(config, home, prerequisite, &log)? {
-            ran.insert(prerequisite.id.clone());
-            record_prerequisites(&config.prefix, &ran)?;
-        }
-    }
-    // The game must not start while an installer's processes still run.
-    wineserver(&config.runtime, &config.prefix, "-w")?;
-    Ok(())
-}
-
-/// Whether every program of `prerequisite` ran and reported success.
-fn run_prerequisite(
-    config: &Config,
-    home: &Path,
-    prerequisite: &Prerequisite,
-    log: &fs::File,
-) -> Result<bool, Error> {
-    for (program, arguments) in &prerequisite.programs {
-        let Ok(program) = program.canonicalize() else {
-            return Ok(false);
-        };
-        let mut command = Command::new(wine(config));
-        // Wine starts scripts only through cmd, which reads Windows paths.
-        let script = program
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| {
-                matches!(extension.to_ascii_lowercase().as_str(), "cmd" | "bat")
-            });
-        if script {
-            command
-                .args(["cmd", "/c"])
-                .arg(super::windows_path(&program));
-        } else {
-            command.arg(&program);
-        }
-        let mut environment = environment(config);
-        // Wine's msvcp140, msvcp140_2 and vcruntime140_1 claim the version of
-        // the newest Visual C++ runtime, so its installer keeps them over
-        // Microsoft's. With their versions hidden, it installs Microsoft's,
-        // which a game whose profile loads them native first then gets.
-        if visual_cpp_installer(&program) {
-            environment.insert("CX_HIDE_BUILTIN_VERSION_RESOURCES".into(), "1".into());
-        }
-        command
-            .args(super::command_line(arguments))
-            .current_dir(program.parent().unwrap_or(&config.prefix))
-            .env_clear()
-            .envs(crate::native::environment(home))
-            .envs(environment)
-            .stdin(Stdio::null())
-            .stdout(log.try_clone()?)
-            .stderr(log.try_clone()?);
-        let code = super::wait(command.spawn()?, PREREQUISITE_TIMEOUT)?;
-        if code.is_none() {
-            wineserver(&config.runtime, &config.prefix, "-k")?;
-        }
-        if !code.is_some_and(|code| INSTALLED.contains(&code)) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// Whether `program` installs a Visual C++ runtime, as Microsoft names its
-/// installers: vc_redist or, before 2015, vcredist.
-fn visual_cpp_installer(program: &Path) -> bool {
-    program
-        .file_name()
-        .map(|name| name.to_string_lossy().to_ascii_lowercase())
-        .is_some_and(|name| name.starts_with("vc_redist") || name.starts_with("vcredist"))
-}
-
 /// Waits for, or stops, the Wine server of `prefix`. Neither starts a server,
 /// so no Wine setting is needed.
 fn wineserver(runtime: &Path, prefix: &Path, argument: &str) -> Result<(), Error> {
@@ -833,6 +711,47 @@ fn wineserver(runtime: &Path, prefix: &Path, argument: &str) -> Result<(), Error
         .stderr(Stdio::null())
         .status()?;
     Ok(())
+}
+
+impl super::prerequisites::Runner for RosettaWine {
+    fn command(
+        &self,
+        config: &Config,
+        home: &Path,
+        _install: &Path,
+        program: &Path,
+    ) -> Result<Command, Error> {
+        let mut command = Command::new(wine(config));
+        // Wine starts scripts only through cmd, which reads Windows paths.
+        if super::prerequisites::script(program) {
+            command
+                .args(["cmd", "/c"])
+                .arg(super::windows_path(program));
+        } else {
+            command.arg(program);
+        }
+        let mut environment = environment(config);
+        // Wine's msvcp140, msvcp140_2 and vcruntime140_1 claim the version of
+        // the newest Visual C++ runtime, so its installer keeps them over
+        // Microsoft's. With their versions hidden, it installs Microsoft's,
+        // which a game whose profile loads them native first then gets.
+        if super::prerequisites::visual_cpp_installer(program) {
+            environment.insert("CX_HIDE_BUILTIN_VERSION_RESOURCES".into(), "1".into());
+        }
+        command
+            .env_clear()
+            .envs(crate::native::environment(home))
+            .envs(environment);
+        Ok(command)
+    }
+
+    fn wait(&self, config: &Config, _home: &Path) -> Result<(), Error> {
+        wineserver(&config.runtime, &config.prefix, "-w")
+    }
+
+    fn kill(&self, config: &Config) -> Result<(), Error> {
+        wineserver(&config.runtime, &config.prefix, "-k")
+    }
 }
 
 #[cfg(test)]
