@@ -19,6 +19,7 @@ use std::{
 };
 
 pub(crate) mod linux_engine;
+mod prerequisites;
 mod rosetta;
 
 /// The user every prefix of CrossOver's Wine names its profile after.
@@ -277,6 +278,7 @@ trait Adapter {
         &self,
         config: &Config,
         locations: &crate::Locations,
+        install: &Path,
         storefront: &dyn Furnisher,
     ) -> Result<(), Error>;
     /// How `program`, checked inside `game.install`, starts with
@@ -488,7 +490,9 @@ fn prepare<S: Storefront>(
     storefront: &S,
 ) -> Result<(), Error> {
     program(install, target, S::SEALED)?;
-    config.adapter().ready(config, locations, storefront)
+    config
+        .adapter()
+        .ready(config, locations, install, storefront)
 }
 
 /// What a Game session shares with its game's Wine while the game runs: a
@@ -573,6 +577,25 @@ pub struct Prerequisite {
 /// Mac's root.
 pub(crate) fn windows_path(path: &Path) -> String {
     format!("Z:{}", path.to_string_lossy().replace('/', "\\"))
+}
+
+/// Windows path of `path` in the guest of the Linux engine, which sees the
+/// installation as `/opt/game` and its prefix as `/home/user/prefix`.
+pub(crate) fn guest_windows_path(path: &Path, install: &Path) -> String {
+    let slash = |path: &Path| path.to_string_lossy().replace('/', "\\");
+    if let Ok(relative) = path.strip_prefix(install) {
+        return format!("Z:\\opt\\game\\{}", slash(relative));
+    }
+    let prefix = linux_engine::guest_prefix();
+    if let Ok(relative) = path.strip_prefix(prefix.join("drive_c")) {
+        return format!("C:\\{}", slash(relative));
+    }
+    if let Ok(relative) = path.strip_prefix(&prefix) {
+        // The guest's home is the prefix's parent, bound at /home/user.
+        let home = Path::new(linux_engine::HOME);
+        return format!("Z:{}", slash(&home.join(relative)));
+    }
+    format!("Z:{}", slash(path))
 }
 
 /// One Windows installation: its game runs in Wine, in the installation's own
@@ -666,7 +689,7 @@ pub(crate) fn forget_prerequisites(
     let Ok(rosetta) = prefix(&locations.wine_prefixes, install) else {
         return Ok(());
     };
-    rosetta::forget_prerequisites(&rosetta, forget)
+    prerequisites::forget(&rosetta, forget)
 }
 
 /// Deletes the prefixes of the uninstalled Windows installation in `install`,

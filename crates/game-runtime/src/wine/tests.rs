@@ -2167,3 +2167,25 @@ fn what_a_game_session_shares_reaches_the_unix_side_of_either_engine_s_wine() {
             .all(|bind| !bind.starts_with("/run/obelisk-session"))
     );
 }
+
+#[test]
+fn the_linux_guest_sees_the_installation_and_the_mac_but_not_the_host_prefix() {
+    let install = Path::new("/library/steam/game");
+    assert_eq!(
+        guest_windows_path(&install.join("redist/setup.exe"), install),
+        "Z:\\opt\\game\\redist\\setup.exe"
+    );
+    // The prefix runs in the guest, whose own path is in guest_prefix(): the
+    // host folder of the same prefix is only a Mac folder to the guest.
+    assert_eq!(
+        guest_windows_path(
+            &linux_engine::guest_prefix().join("drive_c/setup.exe"),
+            install
+        ),
+        "C:\\setup.exe"
+    );
+    assert_eq!(
+        guest_windows_path(Path::new("/elsewhere/tool.exe"), install),
+        "Z:\\elsewhere\\tool.exe"
+    );
+}
