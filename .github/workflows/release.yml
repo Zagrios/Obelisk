@@ -18,6 +18,10 @@ on:
         description: The tag the beta's notes start from
         required: true
         type: string
+      commit:
+        description: The commit of main the beta builds
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -39,6 +43,7 @@ jobs:
       # A beta's notes read the history since the tag `since`.
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.commit }}
           fetch-depth: 0
 
       - name: Check the tag against the app version
@@ -144,8 +149,8 @@ jobs:
             exit 0
           fi
           scripts/beta.sh --notes "$SINCE" > "$RUNNER_TEMP/notes.md"
-          gh release create "v$VERSION" --prerelease --target "$GITHUB_SHA" --title "Obelisk ${VERSION/.beta/ beta }" \
-            --notes-file "$RUNNER_TEMP/notes.md" "${assets[@]}"
+          gh release create "v$VERSION" --prerelease --target "$(git rev-parse HEAD)" \
+            --title "Obelisk ${VERSION/.beta/ beta }" --notes-file "$RUNNER_TEMP/notes.md" "${assets[@]}"
 
       - name: Remove the signing material
         if: always()
