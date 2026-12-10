@@ -852,6 +852,11 @@ uint64_t uniffi_obelisk_bridge_fn_method_steamsession_cloud_transfer_probe(uint6
 uint64_t uniffi_obelisk_bridge_fn_method_steamsession_details(uint64_t ptr, uint32_t app_id, RustBuffer language
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_STEAMSESSION_DLC
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_STEAMSESSION_DLC
+uint64_t uniffi_obelisk_bridge_fn_method_steamsession_dlc(uint64_t ptr, uint32_t app_id, RustBuffer platform, RustBuffer language, RustBuffer directory
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_STEAMSESSION_GAMES
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_STEAMSESSION_GAMES
 uint64_t uniffi_obelisk_bridge_fn_method_steamsession_games(uint64_t ptr
@@ -2214,6 +2219,12 @@ uint16_t uniffi_obelisk_bridge_checksum_method_steamsession_cloud_transfer_probe
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_STEAMSESSION_DETAILS
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_STEAMSESSION_DETAILS
 uint16_t uniffi_obelisk_bridge_checksum_method_steamsession_details(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_STEAMSESSION_DLC
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_STEAMSESSION_DLC
+uint16_t uniffi_obelisk_bridge_checksum_method_steamsession_dlc(void
     
 );
 #endif

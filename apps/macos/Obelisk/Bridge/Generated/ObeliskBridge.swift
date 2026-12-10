@@ -3781,6 +3781,12 @@ public protocol SteamSessionProtocol: AnyObject, Sendable {
     
     func details(appId: UInt32, language: String) async throws  -> SteamGameDetails
     
+    /**
+     * The game's DLC for its `platform` build in `language`, with whether
+     * the installation in `directory`, if any, holds each.
+     */
+    func dlc(appId: UInt32, platform: GamePlatform, language: String, directory: String?) async throws  -> [SteamDlc]
+    
     func games() async throws  -> [SteamGame]
     
     /**
@@ -4130,6 +4136,26 @@ open func details(appId: UInt32, language: String)async throws  -> SteamGameDeta
             completeFunc: ffi_obelisk_bridge_rust_future_complete_rust_buffer,
             freeFunc: ffi_obelisk_bridge_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeSteamGameDetails_lift,
+            errorHandler: FfiConverterTypeSteamError_lift
+        )
+}
+    
+    /**
+     * The game's DLC for its `platform` build in `language`, with whether
+     * the installation in `directory`, if any, holds each.
+     */
+open func dlc(appId: UInt32, platform: GamePlatform, language: String, directory: String?)async throws  -> [SteamDlc]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_method_steamsession_dlc(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(appId),FfiConverterTypeGamePlatform_lower(platform),FfiConverterString.lower(language),FfiConverterOptionString.lower(directory)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_rust_buffer,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_rust_buffer,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeSteamDlc.lift,
             errorHandler: FfiConverterTypeSteamError_lift
         )
 }
@@ -10259,6 +10285,117 @@ public func FfiConverterTypeSteamCredentials_lift(_ buf: RustBuffer) throws -> S
 #endif
 public func FfiConverterTypeSteamCredentials_lower(_ value: SteamCredentials) -> RustBuffer {
     return FfiConverterTypeSteamCredentials.lower(value)
+}
+
+
+/**
+ * One DLC of a Steam game, as its page lists it.
+ */
+public struct SteamDlc: Equatable, Hashable {
+    public var appId: UInt32
+    /**
+     * Empty when Steam withholds the DLC's own metadata.
+     */
+    public var name: String
+    public var owned: Bool
+    /**
+     * Whether it adds files to the game: one without only unlocks what the
+     * game's own files hold.
+     */
+    public var hasContent: Bool
+    /**
+     * What its files weigh, as Steam states it.
+     */
+    public var sizeBytes: UInt64
+    /**
+     * Whether the installation holds its files. An owned DLC whose files it
+     * lacks comes with the game's next update.
+     */
+    public var installed: Bool
+    /**
+     * A soundtrack, which Steam installs apart from its game.
+     */
+    public var soundtrack: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(appId: UInt32, 
+        /**
+         * Empty when Steam withholds the DLC's own metadata.
+         */name: String, owned: Bool, 
+        /**
+         * Whether it adds files to the game: one without only unlocks what the
+         * game's own files hold.
+         */hasContent: Bool, 
+        /**
+         * What its files weigh, as Steam states it.
+         */sizeBytes: UInt64, 
+        /**
+         * Whether the installation holds its files. An owned DLC whose files it
+         * lacks comes with the game's next update.
+         */installed: Bool, 
+        /**
+         * A soundtrack, which Steam installs apart from its game.
+         */soundtrack: Bool) {
+        self.appId = appId
+        self.name = name
+        self.owned = owned
+        self.hasContent = hasContent
+        self.sizeBytes = sizeBytes
+        self.installed = installed
+        self.soundtrack = soundtrack
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SteamDlc: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSteamDlc: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SteamDlc {
+        return
+            try SteamDlc(
+                appId: FfiConverterUInt32.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                owned: FfiConverterBool.read(from: &buf), 
+                hasContent: FfiConverterBool.read(from: &buf), 
+                sizeBytes: FfiConverterUInt64.read(from: &buf), 
+                installed: FfiConverterBool.read(from: &buf), 
+                soundtrack: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SteamDlc, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.appId, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterBool.write(value.owned, into: &buf)
+        FfiConverterBool.write(value.hasContent, into: &buf)
+        FfiConverterUInt64.write(value.sizeBytes, into: &buf)
+        FfiConverterBool.write(value.installed, into: &buf)
+        FfiConverterBool.write(value.soundtrack, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSteamDlc_lift(_ buf: RustBuffer) throws -> SteamDlc {
+    return try FfiConverterTypeSteamDlc.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSteamDlc_lower(_ value: SteamDlc) -> RustBuffer {
+    return FfiConverterTypeSteamDlc.lower(value)
 }
 
 
@@ -17610,6 +17747,31 @@ fileprivate struct FfiConverterSequenceTypeSteamChatSession: FfiConverterRustBuf
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeSteamDlc: FfiConverterRustBuffer {
+    typealias SwiftType = [SteamDlc]
+
+    public static func write(_ value: [SteamDlc], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSteamDlc.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SteamDlc] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SteamDlc]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSteamDlc.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeSteamFriend: FfiConverterRustBuffer {
     typealias SwiftType = [SteamFriend]
 
@@ -18621,6 +18783,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_steamsession_details() != 22596) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_steamsession_dlc() != 25682) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_steamsession_games() != 3409) {

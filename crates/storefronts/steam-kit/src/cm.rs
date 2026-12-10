@@ -662,7 +662,10 @@ impl SteamConnection {
     /// packages Steam does not describe to the account are left out and
     /// listed in the rights, except its free license, which costs only its
     /// own games.
-    pub async fn content_licenses(&self) -> Result<ContentLicenses, CmError> {
+    ///
+    /// Also returns the license list they were read from, as Steam pushed
+    /// it: `license_list` tells when Steam pushed another since.
+    pub async fn content_licenses(&self) -> Result<(Bytes, ContentLicenses), CmError> {
         self.ensure_logged_on()?;
         // Steam pushes the license list after logon, and again when it changes.
         let mut pushed = self.licenses.clone();
@@ -733,7 +736,13 @@ impl SteamConnection {
                 }
             }
         }
-        Ok(rights)
+        Ok((body, rights))
+    }
+
+    /// The last license list Steam pushed, as received: it pushes another as
+    /// soon as the account's licenses change, such as when it buys a DLC.
+    pub(crate) fn license_list(&self) -> Option<Bytes> {
+        self.licenses.borrow().clone()
     }
 
     pub async fn app_info(&self, app_id: u32) -> Result<AppInfo, CmError> {

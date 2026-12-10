@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use bytes::Bytes;
 use futures_util::future::BoxFuture;
 use obelisk_core::{
     build_choice::{BuildChoice, MAC_REFUSED, NOT_NATIVE, Unavailable},
@@ -36,6 +37,7 @@ mod build_choice;
 mod cloud;
 #[cfg(test)]
 mod depots_tests;
+mod dlc;
 mod installed_app;
 
 use build::{Kept, PreparedDepot, Revision, Selection};
@@ -53,6 +55,7 @@ const TYPING_INTERVAL: Duration = Duration::from_secs(10);
 pub use crate::cm::OwnedGameInfo as OwnedGame;
 pub use crate::cm::achievements::Achievement;
 pub use crate::cm::{GameInviteKind, History, HistoryMessage, MessageSession, SentMessage};
+pub use dlc::Dlc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GamePlatforms {
@@ -225,8 +228,10 @@ pub struct Client {
     typing: Mutex<HashMap<u64, Instant>>,
     connection_abort: tokio::task::AbortHandle,
     cloud_authorized: std::sync::atomic::AtomicBool,
-    /// App and depot IDs expanded through PICS licenses, filled on first content query.
-    catalog: AsyncMutex<Option<Arc<ContentLicenses>>>,
+    /// App and depot IDs expanded through PICS licenses, filled on first
+    /// content query, with the license list they were read from: a list
+    /// Steam pushed since, as after a purchase, expands them again.
+    catalog: AsyncMutex<Option<(Bytes, Arc<ContentLicenses>)>>,
     app_infos: Mutex<HashMap<u32, (Instant, Arc<AppInfo>)>>,
     /// Each Mac build's verdict, and the depot manifests the last native one
     /// read, by depot and manifest, which its installation starts from.
@@ -657,15 +662,19 @@ impl Client {
     /// The licenses as far as Steam describes them: a package it withholds
     /// costs the library only its own games. One caller expands them; the
     /// others wait for its catalog, which only a complete expansion becomes,
-    /// so rights missing a package ask Steam again.
+    /// so rights missing a package ask Steam again, as does a license list
+    /// Steam pushed since, such as after a DLC's purchase.
     async fn readable_licenses(&self) -> Result<Arc<ContentLicenses>, ClientError> {
         let mut catalog = self.catalog.lock().await;
-        if let Some(owned) = catalog.as_ref() {
+        if let Some((list, owned)) = catalog.as_ref()
+            && self.cm.license_list().as_ref() == Some(list)
+        {
             return Ok(Arc::clone(owned));
         }
-        let owned = Arc::new(self.cm.content_licenses().await?);
+        let (list, owned) = self.cm.content_licenses().await?;
+        let owned = Arc::new(owned);
         if owned.complete().is_ok() {
-            *catalog = Some(Arc::clone(&owned));
+            *catalog = Some((list, Arc::clone(&owned)));
         } else {
             eprintln!(
                 "steam-kit: licenses leave out the packages Steam withholds: {:?} {:?}",
@@ -753,6 +762,45 @@ impl Client {
             windows_bytes,
             macos_bytes,
         })
+    }
+
+    /// The game's DLC, for its build for `platform` in `language`: each one
+    /// Steam released or the account owns, with whether the installation in
+    /// `directory`, if any, holds it. A download installs every owned DLC's
+    /// depots; one bought after its game installed comes with its next
+    /// update.
+    pub async fn dlc(
+        &self,
+        app_id: u32,
+        platform: Platform,
+        language: &str,
+        directory: Option<&Path>,
+    ) -> Result<Vec<Dlc>, ClientError> {
+        let owned = self.licensed_content().await?;
+        let app = self.app_info(app_id).await?;
+        let listed = app.listed_dlc();
+        if listed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let installed: HashSet<u32> = match directory {
+            Some(directory) => installation::read_receipt::<Installation>(directory)?
+                .filter(|receipt| receipt.app_id == app_id && receipt.platform == platform)
+                .map(|receipt| {
+                    receipt
+                        .manifests
+                        .iter()
+                        .map(|depot| depot.depot_id)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            None => HashSet::new(),
+        };
+        // Steam withholds some DLC's metadata: they show without a name.
+        let dlc_apps = self.cm.readable_app_infos(&listed).await?;
+        let dlc_apps = dlc_apps.iter().map(|dlc| (dlc.app_id, dlc)).collect();
+        Ok(dlc::describe(
+            &app, &owned, platform, language, &dlc_apps, &installed,
+        ))
     }
 
     pub fn cancel_download(&self) {

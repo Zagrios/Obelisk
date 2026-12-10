@@ -73,6 +73,36 @@ impl AppInfo {
         root.at(&["config", "installdir"]).and_then(kv::Kv::text)
     }
 
+    /// The DLC Steam lists for the game, each once: its store's list, in its
+    /// order, then those its depots name that the list leaves out.
+    pub(crate) fn listed_dlc(&self) -> Vec<u32> {
+        let root = self.tree.get("appinfo").unwrap_or(&self.tree);
+        let store = root
+            .at(&["extended", "listofdlc"])
+            .and_then(kv::Kv::text)
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|id| id.trim().parse::<u32>().ok());
+        let depots = self.depots.iter().filter_map(|depot| depot.dlc_app_id);
+        let mut seen = BTreeSet::new();
+        store
+            .chain(depots)
+            .filter(|id| *id != 0 && *id != self.app_id && seen.insert(*id))
+            .collect()
+    }
+
+    /// Steam's type of the app, such as Game, DLC or Music.
+    pub(crate) fn kind(&self) -> Option<&str> {
+        self.common("type")
+    }
+
+    /// Whether Steam released the app: a DLC it has yet to release, or no
+    /// longer sells, states another release state.
+    pub(crate) fn released(&self) -> bool {
+        self.common("releasestate")
+            .is_none_or(|state| state.eq_ignore_ascii_case("released"))
+    }
+
     fn common(&self, field: &str) -> Option<&str> {
         let root = self.tree.get("appinfo").unwrap_or(&self.tree);
         root.at(&["common", field]).and_then(kv::Kv::text)

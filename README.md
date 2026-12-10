@@ -104,6 +104,7 @@ Obelisk is signed and notarized by Apple, so it opens without a security warning
 - **Other** holds the games and applications you add yourself from outside any store, such as osu!: a Mac application, a Windows program, or a Windows installer (`.exe` or `.msi`) that Obelisk runs first in its own Windows environment, before keeping the program it installed. Each one shows its icon until you choose a cover and a banner for it, Obelisk counts its playtime, and Home shows them beside your stores' games.
 - A game's page shows your playtime, when you last played, its size, its achievements, its news on Steam and its details on Epic Games, GOG and Xbox.
 - It also shows the game's **Expected FPS** on your Mac: see [How games run](#how-games-run).
+- A Steam game's page lists its **DLC**: which ones you own, what each adds to download and whether it is installed. A DLC you own installs with its game. One you buy after the game is installed comes with its next update, or right away with **Download** next to it. A DLC you do not own links to its store page.
 
 ### Downloads and updates
 
@@ -151,6 +152,7 @@ Some controllers, such as the Steam Controller, get full support once Obelisk is
 | Windows games             |  ✅   |     ✅     | ✅  | ✅ (see [Known limitations](#known-limitations)) |
 | PC Game Pass              |       |            |     |  ✅  |
 | Automatic updates         |  ✅   |     ✅     | ✅  |  ✅  |
+| DLC list on a game's page |  ✅   |     ❌     | ❌  |  ❌  |
 | Cloud saves               |  ✅   |     ✅     | ❌  |  ❌  |
 | Achievements              |  ✅   |     ✅     | ✅  |  ❌  |
 | Friends list              |  ✅   |     ✅     | ❌  |  ❌  |
