@@ -4,7 +4,7 @@
 //! anti-cheat then loads its Linux module. Only the games whose Launch settings
 //! name the engine run there, by their profile's choice or their player's;
 //! every other Windows game keeps Rosetta's Wine.
-use super::{Adapter, Additions, Config, Facts, Furnisher, Game, Graphics, Programs};
+use super::{Adapter, Additions, Config, Facts, Furnisher, Game, Graphics, Program, Programs};
 use crate::{
     launch::Error,
     supervisor::{Target, architecture::Architecture},
@@ -210,11 +210,15 @@ impl Adapter for LinuxEngine {
         config: &Config,
         game: &Game<'_>,
         launched: &LaunchTarget,
-        program: PathBuf,
+        program: Program,
         additions: Additions,
         environment: HashMap<String, String>,
         shared: Option<&super::Shared<'_>>,
     ) -> Result<Target, Error> {
+        // Only Rosetta's Wine installs a package, as it runs every installer.
+        let Program::Executable(program) = program else {
+            return Err(Error::NotExecutable);
+        };
         let guest = Guest::of(config, additions.steam_client);
         let executable = guest_path(game.install, &program).ok_or(Error::NotExecutable)?;
         let mut environment = environment;

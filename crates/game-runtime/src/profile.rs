@@ -48,6 +48,11 @@ pub enum Game<'a> {
     Xbox {
         product_id: &'a str,
     },
+    /// An Added program, by its id: no table entry names one by a storefront's
+    /// id, only by a file of its installation.
+    Added {
+        id: &'a str,
+    },
 }
 
 /// The ids a table entry names its game by, one for each storefront that
@@ -73,6 +78,7 @@ impl Game<'_> {
                 .is_some_and(|epic| epic.namespace == namespace && epic.app_name == app_name),
             Game::Gog { product_id } => names.gog == Some(product_id),
             Game::Xbox { product_id } => names.xbox == Some(product_id),
+            Game::Added { .. } => false,
         }
     }
 }

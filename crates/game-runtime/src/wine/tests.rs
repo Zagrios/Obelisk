@@ -37,8 +37,9 @@ pub(crate) fn windows_of(
     game: crate::profile::Game<'_>,
     install: &Path,
 ) -> Installation {
-    let launch_settings = crate::launch_settings::of(&locations.library, game, install, None, None);
-    Installation::new(locations, game, install, launch_settings).unwrap()
+    let launch_settings =
+        crate::launch_settings::of(&locations.library, game, Install::new(install), None, None);
+    Installation::new(locations, game, Install::new(install), launch_settings).unwrap()
 }
 
 /// Obelisk's folders under `root`: its library, its bundle and its home.
@@ -282,6 +283,40 @@ fn a_storefront_s_helper_and_session_variables_reach_its_game_on_either_engine()
 }
 
 #[test]
+fn a_windows_installer_package_installs_through_msiexec_in_rosetta_s_wine_alone() {
+    let (_directory, root) = installation();
+    let install = root.join("Downloads");
+    fs::create_dir_all(&install).unwrap();
+    let package = install.join("Game Setup.msi");
+    fs::write(&package, crate::msi::tests::Fixture::of("Game").bytes()).unwrap();
+    let launched = target(&package, &[]);
+    let (rosetta, linux) = (config(&root), linux_config(&root));
+
+    let installs =
+        super::target::<Plain>(&rosetta, &plain(&install), &launched, HashMap::new(), None)
+            .unwrap();
+    assert_eq!(
+        installs.arguments,
+        [
+            "msiexec".to_owned(),
+            "/i".to_owned(),
+            windows_path(&package)
+        ]
+    );
+    assert!(installs.arguments[2].starts_with(r"Z:\"));
+    assert!(installs.arguments[2].ends_with(r"\Downloads\Game Setup.msi"));
+    assert_eq!(
+        installs.program.as_deref().and_then(Path::file_name),
+        Some("msiexec.exe".as_ref()),
+        "quitting asks Windows Installer to close"
+    );
+    assert!(matches!(
+        super::target::<Plain>(&linux, &plain(&install), &launched, HashMap::new(), None),
+        Err(Error::NotExecutable)
+    ));
+}
+
+#[test]
 fn the_player_s_arguments_follow_the_storefront_s_on_either_engine() {
     for offer in crate::launch_settings::ENGINES {
         let (_directory, root) = installation();
@@ -467,8 +502,15 @@ fn a_missing_runtime_is_reported_before_any_prefix_is_created_on_either_engine()
             engine: Some(offer.engine),
             ..Default::default()
         };
-        crate::launch_settings::choose(&locations.library, OTHER, &install, None, None, choices)
-            .unwrap();
+        crate::launch_settings::choose(
+            &locations.library,
+            OTHER,
+            Install::new(&install),
+            None,
+            None,
+            choices,
+        )
+        .unwrap();
         let windows = windows_of(&locations, OTHER, &install);
 
         assert!(matches!(
@@ -1163,8 +1205,15 @@ fn launch_settings_move_a_game_to_the_engine_and_backend_its_player_chose() {
         performance_hud: true,
         ..Default::default()
     };
-    crate::launch_settings::choose(&locations.library, OTHER, &install, None, None, choices)
-        .unwrap();
+    crate::launch_settings::choose(
+        &locations.library,
+        OTHER,
+        Install::new(&install),
+        None,
+        None,
+        choices,
+    )
+    .unwrap();
 
     let windows = windows_of(&locations, OTHER, &install);
 
@@ -1594,14 +1643,15 @@ fn a_windows_installation_runs_in_the_prefix_named_after_its_folder_whatever_the
         );
     }
     let root = Path::new("/");
-    let launch_settings = crate::launch_settings::of(&locations.library, OTHER, root, None, None);
+    let launch_settings =
+        crate::launch_settings::of(&locations.library, OTHER, Install::new(root), None, None);
     assert!(
-        Installation::new(&locations, OTHER, root, launch_settings).is_err(),
+        Installation::new(&locations, OTHER, Install::new(root), launch_settings).is_err(),
         "no folder names no prefix"
     );
     assert!(
         Engine::Rosetta
-            .prefix(&locations.wine_prefixes, root)
+            .prefix(&locations.wine_prefixes, Install::new(root))
             .is_err()
     );
 }
@@ -1617,17 +1667,21 @@ fn each_engine_keeps_its_prefix_of_an_installation_where_its_launch_runs() {
     let prefixes = &locations.wine_prefixes;
 
     assert_eq!(
-        Engine::Rosetta.prefix(prefixes, install).unwrap(),
+        Engine::Rosetta
+            .prefix(prefixes, Install::new(install))
+            .unwrap(),
         Path::new("/library/Prefixes/steam-42-windows")
     );
     assert_eq!(
-        Engine::Linux.prefix(prefixes, install).unwrap(),
+        Engine::Linux
+            .prefix(prefixes, Install::new(install))
+            .unwrap(),
         Path::new("/library/Prefixes/steam-42-windows-linux/prefix")
     );
     for (game, engine) in [(OTHER, Engine::Rosetta), (ELDEN_RING, Engine::Linux)] {
         assert_eq!(
             windows_of(&locations, game, install).prefix(),
-            engine.prefix(prefixes, install).unwrap(),
+            engine.prefix(prefixes, Install::new(install)).unwrap(),
             "{game:?}"
         );
     }
@@ -1777,7 +1831,13 @@ fn an_uninstalled_windows_game_loses_its_prefix_but_never_what_a_link_points_to(
     let (_directory, root) = installation();
     let library = root.join("library");
     let locations = crate::Locations::new(&library, Path::new("/Obelisk.app"), Path::new("/home"));
-    let removed = |name: &str| remove(&locations, &library.join("Games/Steam").join(name)).unwrap();
+    let removed = |name: &str| {
+        remove(
+            &locations,
+            Install::new(&library.join("Games/Steam").join(name)),
+        )
+        .unwrap()
+    };
     let prefix = library.join("Prefixes/steam-42-windows");
     fs::create_dir_all(prefix.join("drive_c/users")).unwrap();
     fs::write(prefix.join("system.reg"), "registry").unwrap();
@@ -1794,7 +1854,7 @@ fn an_uninstalled_windows_game_loses_its_prefix_but_never_what_a_link_points_to(
     ));
     assert!(elsewhere.is_dir());
     assert!(
-        remove(&locations, Path::new("/")).is_none(),
+        remove(&locations, Install::new(Path::new("/"))).is_none(),
         "no folder names no prefix"
     );
 }
@@ -1815,7 +1875,7 @@ fn uninstalling_removes_both_engines_prefixes_and_the_launch_settings() {
     crate::launch_settings::choose(
         &locations.library,
         ELDEN_RING,
-        &install,
+        Install::new(&install),
         None,
         None,
         choices,
@@ -1827,7 +1887,7 @@ fn uninstalling_removes_both_engines_prefixes_and_the_launch_settings() {
     assert!(settings.is_file());
 
     // The player moved the game back to Rosetta: the engine's folder still goes.
-    remove(&locations, &install).unwrap().unwrap();
+    remove(&locations, Install::new(&install)).unwrap().unwrap();
 
     assert!(!rosetta.prefix().exists());
     assert!(!linux.prefix().parent().unwrap().exists());
@@ -1843,13 +1903,16 @@ fn a_moved_installation_forgets_only_the_prerequisites_picked_in_its_rosetta_pre
     fs::create_dir_all(&prefix).unwrap();
     fs::write(prefix.join("obelisk-prerequisites"), "gog:isi:1\nvcredist").unwrap();
 
-    forget_prerequisites(&locations, &install, |id| id.starts_with("gog:isi:")).unwrap();
+    forget_prerequisites(&locations, Install::new(&install), |id| {
+        id.starts_with("gog:isi:")
+    })
+    .unwrap();
 
     assert_eq!(
         fs::read_to_string(prefix.join("obelisk-prerequisites")).unwrap(),
         "vcredist"
     );
-    forget_prerequisites(&locations, Path::new("/"), |_| true).unwrap();
+    forget_prerequisites(&locations, Install::new(Path::new("/")), |_| true).unwrap();
 }
 
 #[test]

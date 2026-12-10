@@ -407,7 +407,7 @@ impl WebAccountSession {
             SessionStorefront::Epic => Account::Epic(Session::sign_in(code, library).await?),
             SessionStorefront::Gog => Account::Gog(Session::sign_in(code, library).await?),
             SessionStorefront::Xbox => Account::Xbox(Session::sign_in(code, library).await?),
-            SessionStorefront::Steam => return Err(not_web()),
+            SessionStorefront::Steam | SessionStorefront::Added => return Err(not_web()),
         };
         Ok(Arc::new(Self { account }))
     }
@@ -424,7 +424,7 @@ impl WebAccountSession {
             SessionStorefront::Epic => Account::Epic(Session::restore(credentials, library).await?),
             SessionStorefront::Gog => Account::Gog(Session::restore(credentials, library).await?),
             SessionStorefront::Xbox => Account::Xbox(Session::restore(credentials, library).await?),
-            SessionStorefront::Steam => return Err(not_web()),
+            SessionStorefront::Steam | SessionStorefront::Added => return Err(not_web()),
         };
         Ok(Arc::new(Self { account }))
     }

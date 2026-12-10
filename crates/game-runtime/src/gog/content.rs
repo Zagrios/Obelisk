@@ -253,7 +253,8 @@ impl<N: Network> installations::Content<Gog> for Content<N> {
         if receipt.platform != Platform::Windows {
             return Ok(());
         }
-        crate::wine::forget_prerequisites(&self.locations, Path::new(&receipt.directory), |id| {
+        let install = crate::wine::Install::new(Path::new(&receipt.directory));
+        crate::wine::forget_prerequisites(&self.locations, install, |id| {
             id.starts_with("gog:isi:") || id.starts_with("gog:installer:")
         })
         .map_err(|error| error.to_string())

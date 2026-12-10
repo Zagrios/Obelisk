@@ -7,7 +7,7 @@
 //! Performance HUD over the game, and whether macOS's Game Mode comes on for
 //! it, on the engines that can keep it off. Only what differs from the
 //! profile is kept, one file per installation in Obelisk's library, named
-//! after the installation's folder as its Wine prefix is. It goes when the
+//! as its Wine prefix is. It goes when the
 //! installation is uninstalled, and a change applies from the game's next
 //! launch.
 //!
@@ -23,7 +23,7 @@
 //! screens change, so that each frame shows for about as many refreshes.
 use crate::{
     profile::{self, Profile},
-    wine::{Engine, Graphics, GraphicsOptions},
+    wine::{Engine, Graphics, GraphicsOptions, Install},
 };
 use obelisk_core::launch::LaunchTarget;
 use serde::{Deserialize, Serialize};
@@ -216,20 +216,21 @@ fn game_mode() -> bool {
     true
 }
 
-/// The launch settings of the Windows installation of `game` in `install`,
+/// The launch settings of the Windows installation `install` of `game`,
 /// by its profile and the choices kept for it in Obelisk's `library`, for a
 /// player whose locale is `locale`, such as `it_IT`, on a screen that
 /// refreshes at `display_rate`. An installation without choices, or whose
-/// file cannot be read, runs as its profile says. It reads the installation's
-/// folders for Easy Anti-Cheat, so it blocks on a slow disk.
+/// file cannot be read, runs as its profile says; one pinned to an engine
+/// runs on it. It reads the installation's folders for Easy Anti-Cheat, so it
+/// blocks on a slow disk.
 pub fn of(
     library: &Path,
     game: profile::Game<'_>,
-    install: &Path,
+    install: Install<'_>,
     locale: Option<&str>,
     display_rate: Option<u32>,
 ) -> View {
-    let profile = profile::of(game, install);
+    let profile = profile::of(game, install.folder());
     View::new(game, &profile, load(library, install), locale, display_rate)
 }
 
@@ -241,26 +242,26 @@ pub fn of(
 pub fn choose(
     library: &Path,
     game: profile::Game<'_>,
-    install: &Path,
+    install: Install<'_>,
     locale: Option<&str>,
     display_rate: Option<u32>,
     choices: Choices,
 ) -> std::io::Result<View> {
-    let profile = profile::of(game, install);
-    let choices = choices.normalized(&profile);
+    let profile = profile::of(game, install.folder());
+    let choices = pinned(install, choices).normalized(&profile);
     save(library, install, &choices)?;
     Ok(View::new(game, &profile, choices, locale, display_rate))
 }
 
-/// The engine the Windows installation of `game` in `install` runs on from
+/// The engine the Windows installation `install` of `game` runs on from
 /// its next launch, as `of` gives it: its player's, else its profile's,
 /// reading no more of the profile than that engine takes. Only a game its
 /// table does not name has its installation read for Easy Anti-Cheat, which
 /// blocks on a slow disk.
-pub(crate) fn engine(library: &Path, game: profile::Game<'_>, install: &Path) -> Engine {
+pub(crate) fn engine(library: &Path, game: profile::Game<'_>, install: Install<'_>) -> Engine {
     load(library, install)
         .engine
-        .unwrap_or_else(|| profile::engine(game, install))
+        .unwrap_or_else(|| profile::engine(game, install.folder()))
 }
 
 /// What starts `game` in the player's language, `locale` such as `it_IT`,
@@ -579,38 +580,52 @@ fn default_options(profile: &Profile, engine: Engine, graphics: Graphics) -> Gra
 /// The folder of every installation's launch settings in Obelisk's library.
 const FOLDER: &str = "LaunchSettings";
 
-/// The launch settings file of the installation in `install`, in Obelisk's
+/// The launch settings file of the installation `install`, in Obelisk's
 /// `library`.
-fn file(library: &Path, install: &Path) -> Option<PathBuf> {
-    let mut name = install.file_name()?.to_owned();
+fn file(library: &Path, install: Install<'_>) -> Option<PathBuf> {
+    let mut name = install.name()?.to_owned();
     name.push(".json");
     Some(library.join(FOLDER).join(name))
 }
 
-/// The player's choices for the installation in `install`. An installation
-/// without any, or whose file cannot be read, has none.
-fn load(library: &Path, install: &Path) -> Choices {
-    file(library, install)
+/// The player's choices for the installation `install`, on the engine it is
+/// pinned to if it is. An installation without any, or whose file cannot be
+/// read, has none.
+fn load(library: &Path, install: Install<'_>) -> Choices {
+    let choices = file(library, install)
         .and_then(|file| fs::read(file).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    pinned(install, choices)
 }
 
-/// Keeps `choices` for the installation in `install`. No choice at all
-/// leaves no file.
-fn save(library: &Path, install: &Path, choices: &Choices) -> std::io::Result<()> {
+/// `choices` on the engine `install` is pinned to, when it is.
+fn pinned(install: Install<'_>, choices: Choices) -> Choices {
+    Choices {
+        engine: install.engine().or(choices.engine),
+        ..choices
+    }
+}
+
+/// Keeps `choices` for the installation `install`, but for the engine of one
+/// pinned to it. No choice at all leaves no file.
+fn save(library: &Path, install: Install<'_>, choices: &Choices) -> std::io::Result<()> {
     let Some(file) = file(library, install) else {
         return Err(std::io::ErrorKind::InvalidInput.into());
+    };
+    let choices = Choices {
+        engine: choices.engine.filter(|_| install.engine().is_none()),
+        ..choices.clone()
     };
     if choices.is_empty() {
         return remove(library, install);
     }
     fs::create_dir_all(library.join(FOLDER))?;
-    obelisk_core::write_atomic(&file, &serde_json::to_vec_pretty(choices)?)
+    obelisk_core::write_atomic(&file, &serde_json::to_vec_pretty(&choices)?)
 }
 
-/// Forgets the choices for the uninstalled installation in `install`.
-pub fn remove(library: &Path, install: &Path) -> std::io::Result<()> {
+/// Forgets the choices for the uninstalled installation `install`.
+pub fn remove(library: &Path, install: Install<'_>) -> std::io::Result<()> {
     let Some(file) = file(library, install) else {
         return Ok(());
     };

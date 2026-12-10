@@ -56,7 +56,7 @@ struct LibraryCoverCard<Artwork: View>: View {
         .overlay(alignment: .topLeading) {
             if hovered {
                 HStack(spacing: 6) {
-                    if let logo = store?.logoAssetName { LibraryCardBadge(logo: logo) }
+                    if let store { LibraryCardBadge(section: store) }
                     if namesBuild, let build = action.build { LibraryCardBuild(build: build) }
                 }
                 .padding(Self.barInset + 2)
@@ -251,21 +251,40 @@ private struct LibraryCardProgress: View {
     }
 }
 
-/// A game's storefront, in glass over its cover.
+/// A game's library, in glass over its cover.
 struct LibraryCardBadge: View {
-    let logo: String
+    let section: LibrarySection
 
     var body: some View {
-        Image(logo)
-            .renderingMode(.template)
-            .resizable()
-            .scaledToFit()
-            .frame(width: 12, height: 12)
+        LibrarySectionMark(section: section, size: 12)
             .frame(width: 26, height: 26)
             .glassEffect(.regular, in: .circle)
             .environment(\.colorScheme, .dark)
             .accessibilityHidden(true)
             .allowsHitTesting(false)
+    }
+}
+
+/// A library's mark: its storefront's logo, or the symbol of Obelisk's own
+/// section, as the Added programs' is.
+struct LibrarySectionMark: View {
+    let section: LibrarySection
+    let size: CGFloat
+
+    var body: some View {
+        if let logo = section.logoAssetName {
+            Image(logo)
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: size, height: size)
+        } else {
+            Image(systemName: section.symbol)
+                .resizable()
+                .scaledToFit()
+                .fontWeight(.semibold)
+                .frame(width: size, height: size)
+        }
     }
 }
 

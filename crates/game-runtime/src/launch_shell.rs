@@ -7,7 +7,7 @@ mod request;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use crate::{installations, launch, profile, supervisor, wine};
+use crate::{launch, profile, supervisor, wine};
 use obelisk_core::{Platform, launch::LaunchTarget};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::path::Path;
@@ -80,10 +80,10 @@ pub(crate) struct Installed {
 #[derive(Serialize, Deserialize)]
 pub(crate) struct NoCredential {}
 
-/// What a storefront adds to the launch shell. Implemented on the marker
-/// types.
+/// What a storefront, or the Added programs, add to the launch shell.
+/// Implemented on the marker types.
 pub(crate) trait Launchable:
-    installations::Storefront<Account = String, Error: Refusals>
+    crate::sessions::Storefront<Account = String, Error: Refusals>
 {
     /// What a Game session starts, as the handoff carries it.
     type Configuration: Clone + Serialize + DeserializeOwned + Send + Sync + 'static;

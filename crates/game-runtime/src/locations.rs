@@ -14,6 +14,10 @@ pub struct Locations {
     pub epic_sessions: PathBuf,
     pub gog_sessions: PathBuf,
     pub xbox_sessions: PathBuf,
+    /// The Game sessions of the Added programs, which no storefront holds.
+    pub added_sessions: PathBuf,
+    /// The catalog of the Added programs, and each one's artwork.
+    pub added: PathBuf,
     /// The bundled native host every supervisor runs as.
     pub helper: PathBuf,
     pub helpers: PathBuf,
@@ -24,7 +28,8 @@ pub struct Locations {
     /// The Voile runtimes that run Windows games: the pinned release and a
     /// development runtime.
     pub voile: PathBuf,
-    /// One Wine prefix per Windows installation, named after its folder.
+    /// One Wine prefix per Windows installation, named as `wine::Install`
+    /// names it.
     pub wine_prefixes: PathBuf,
 }
 
@@ -38,6 +43,8 @@ impl Locations {
             epic_sessions: library.join("EpicSessions"),
             gog_sessions: library.join("GOGSessions"),
             xbox_sessions: library.join("XboxSessions"),
+            added_sessions: library.join("AddedSessions"),
+            added: library.join("Added"),
             helper: helpers.join(crate::package::HOST),
             helpers,
             steam_runtime_package: crate::valve::payload(&steam_runtime_cache),

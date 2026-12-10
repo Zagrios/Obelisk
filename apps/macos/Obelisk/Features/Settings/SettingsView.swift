@@ -1054,7 +1054,7 @@ private struct SettingsStoreRow: View {
                         .foregroundStyle(.primary)
                     Text(verbatim: "·")
                 }
-                Text([L10n.string("ui.library.game_count", Int64(games)),
+                Text([section.gameCount(games),
                       installed > 0 ? L10n.string("ui.home.installed_count", Int64(installed)) : nil]
                     .compactMap { $0 }
                     .joined(separator: " · "))

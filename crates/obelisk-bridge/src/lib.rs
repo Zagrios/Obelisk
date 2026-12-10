@@ -26,6 +26,8 @@ mod cloud;
 pub use cloud::*;
 mod game_session;
 pub use game_session::*;
+mod added;
+pub use added::*;
 mod locations;
 pub use locations::*;
 mod diagnostics;

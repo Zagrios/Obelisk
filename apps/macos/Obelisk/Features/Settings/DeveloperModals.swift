@@ -206,6 +206,33 @@ struct DeveloperModal: Identifiable {
                     Variant("Xbox") { $0.store(.xbox, url: XboxGames.storeURL.absoluteString) },
                 ]),
             DeveloperModal(
+                id: "add-program", title: "Add a program",
+                detail: "From the Other section's + button, once the player picked a file. Adds nothing here.",
+                symbol: "plus.app",
+                variants: [
+                    Variant("Windows program") {
+                        $0.addProgram("osu!.exe", AddedPick(title: "osu!", form: .program(installer: false)))
+                    },
+                    Variant("Installer") {
+                        $0.addProgram("setup.exe", AddedPick(title: "setup", form: .program(installer: true)))
+                    },
+                    Variant("Windows Installer package") {
+                        $0.addProgram("7z2409-x64.msi", AddedPick(title: "7-Zip 24.09 (x64 edition)", form: .package))
+                    },
+                    Variant("Mac application") {
+                        $0.addProgram("Balatro.app", AddedPick(title: "Balatro", form: .application))
+                    },
+                    Variant("ARM program") {
+                        $0.addProgram("game-arm64.exe") { throw DeveloperModals.failure("backend.added.arm") }
+                    },
+                    Variant("Reading") {
+                        $0.addProgram("game.exe") {
+                            try await Task.sleep(for: .seconds(3600))
+                            throw CancellationError()
+                        }
+                    },
+                ]),
+            DeveloperModal(
                 id: "games-folder", title: "Games folder",
                 detail: "From Settings › Storage, once the player picked another folder. Moves nothing here.",
                 symbol: "externaldrive.fill",
@@ -428,6 +455,16 @@ final class DeveloperModals {
         OfferedVersion(version: GameVersion(branch: "Next-gen"), buildName: "4.04b", description: nil, buildId: nil,
                        updatedAt: 1_716_795_867, sizeBytes: nil),
     ]
+
+    func addProgram(_ fileName: String, _ pick: AddedPick) {
+        addProgram(fileName) { pick }
+    }
+
+    func addProgram(_ fileName: String, _ read: @escaping () async throws -> AddedPick) {
+        present { close in AddProgramSheet(fileName: fileName, read: read, add: { _, _ in }, close: close) }
+    }
+
+    nonisolated static func failure(_ key: String) -> Error { GameSessionError.Failure(reason: key) }
 
     func launchSettings(_ load: @escaping () async throws -> LaunchSettings?) {
         let model = LaunchSettingsModel(load: load) { Self.launchSettings($0) }

@@ -250,23 +250,7 @@ struct GameActions<Store: InstallationStorefront> {
     private func title(of kind: GameAction.Kind) -> String {
         // Only a Cloud sync outranks the sessions' recovery.
         if isRecovering && kind != .step(.cloudSync) { return L10n.string(Store.recoveringSession) }
-        return switch kind {
-        case .launch: L10n.string(place == .page ? "model.game.launch" : "ui.game.play")
-        case .download(.install): L10n.string("model.game.download")
-        case .download(.resume): L10n.string("model.game.resume")
-        case .download(.update): L10n.string("model.game.update")
-        case .queued: L10n.string("model.game.queued")
-        // The Transfer names itself once its progress shows.
-        case .transferring(.files): L10n.string("ui.transfer.preparing_short")
-        case .transferring(.launch), .waiting(.verification): L10n.string("model.game.verifying")
-        case .waiting(.uninstall): L10n.string("model.game.uninstalling")
-        case .waiting(.launch): L10n.string("model.game.launching")
-        case .waiting(.closing): L10n.string("model.game.closing")
-        case .step(.cloudSync): L10n.string("ui.cloud.sync_short")
-        case .step(.runtime(.voile)): L10n.string("model.game.installingVoile")
-        case .step(.runtime(.steamComponents)): L10n.string("model.game.installingSteamComponents")
-        case let .running(stage): stage?.title ?? L10n.string("model.game.running")
-        }
+        return kind.title(in: place)
     }
 
     /// The Reservation gate is read here, for each game: it changes with an
@@ -307,6 +291,30 @@ struct GameActions<Store: InstallationStorefront> {
             return { installations.install(offer, of: game, build: build, version: version) }
         case .running, .queued, .transferring, .waiting, .step:
             return {}
+        }
+    }
+}
+
+extension GameAction.Kind {
+    /// What a button showing this kind says where it shows: a game's page
+    /// launches, a library plays.
+    func title(in place: GameActionPlace) -> String {
+        switch self {
+        case .launch: L10n.string(place == .page ? "model.game.launch" : "ui.game.play")
+        case .download(.install): L10n.string("model.game.download")
+        case .download(.resume): L10n.string("model.game.resume")
+        case .download(.update): L10n.string("model.game.update")
+        case .queued: L10n.string("model.game.queued")
+        // The Transfer names itself once its progress shows.
+        case .transferring(.files): L10n.string("ui.transfer.preparing_short")
+        case .transferring(.launch), .waiting(.verification): L10n.string("model.game.verifying")
+        case .waiting(.uninstall): L10n.string("model.game.uninstalling")
+        case .waiting(.launch): L10n.string("model.game.launching")
+        case .waiting(.closing): L10n.string("model.game.closing")
+        case .step(.cloudSync): L10n.string("ui.cloud.sync_short")
+        case .step(.runtime(.voile)): L10n.string("model.game.installingVoile")
+        case .step(.runtime(.steamComponents)): L10n.string("model.game.installingSteamComponents")
+        case let .running(stage): stage?.title ?? L10n.string("model.game.running")
         }
     }
 }

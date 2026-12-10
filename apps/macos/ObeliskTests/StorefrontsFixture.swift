@@ -305,6 +305,7 @@ extension DownloadItem {
         case .epic: StorefrontsFixture.epicAccount
         case .gog: StorefrontsFixture.gogAccount
         case .xbox: StorefrontsFixture.xboxAccount
+        case .added: AddedGames.player
         }
         return DownloadItem(id: 1, storefront: storefront, account: account ?? signedIn, game: game, name: name,
                             kind: .install, automatic: false, launching: false, paused: false)

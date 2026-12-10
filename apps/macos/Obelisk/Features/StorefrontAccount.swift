@@ -104,6 +104,33 @@ extension StorefrontAccount {
     var tab: LibraryTab { .account(slot) }
 }
 
+// MARK: Launch prompts
+
+extension GameSessions {
+    /// The question a launch asks over the whole window before any of its
+    /// storefront's own: a newer Voile, then Rosetta.
+    func launchPrompt(rosetta: RosettaModel<GameSessions<Store>>) -> AccountPrompt.Kind? {
+        if voileUpdate != nil { return .voile }
+        if rosetta.prompt != nil { return .rosetta }
+        return nil
+    }
+
+    /// The sheet that asks `kind` of a launch of the library `section`; nil
+    /// for a question its storefront asks itself.
+    func launchPromptSheet(_ kind: AccountPrompt.Kind, rosetta: RosettaModel<GameSessions<Store>>,
+                           section: LibrarySection) -> AnyView? {
+        switch kind {
+        case .voile:
+            guard let offer = voileUpdate else { return AnyView(EmptyView()) }
+            return AnyView(VoileUpdateSheet(offer: offer, answer: self.answerVoileUpdate))
+        case .rosetta:
+            return AnyView(RosettaPromptView(model: rosetta, storefront: section.rawValue))
+        case .cloud:
+            return nil
+        }
+    }
+}
+
 // MARK: Library storefronts
 
 extension LibraryStorefront {
@@ -118,22 +145,14 @@ extension LibraryStorefront {
     var isFetchingFirstGames: Bool { isLoadingGames && library.games.isEmpty }
 
     var pendingPrompt: AccountPrompt.Kind? {
-        if gameSessions.voileUpdate != nil { return .voile }
-        if rosetta.prompt != nil { return .rosetta }
+        if let kind = gameSessions.launchPrompt(rosetta: rosetta) { return kind }
         if Store.syncsCloud, cloud.question != nil { return .cloud }
         return nil
     }
 
     func promptSheet(_ kind: AccountPrompt.Kind) -> AnyView {
-        switch kind {
-        case .voile:
-            guard let offer = gameSessions.voileUpdate else { return AnyView(EmptyView()) }
-            return AnyView(VoileUpdateSheet(offer: offer, answer: gameSessions.answerVoileUpdate))
-        case .rosetta:
-            return AnyView(RosettaPromptView(model: rosetta, storefront: section.rawValue))
-        case .cloud:
-            return AnyView(CloudQuestionSheet(model: self))
-        }
+        gameSessions.launchPromptSheet(kind, rosetta: rosetta, section: section)
+            ?? AnyView(CloudQuestionSheet(model: self))
     }
 
     /// The guard stays: a bare `closeGame()` assigns observed state.

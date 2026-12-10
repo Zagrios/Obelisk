@@ -101,6 +101,7 @@ Obelisk is signed and notarized by Apple, so it opens without a security warning
 
 - **Home** shows your last game, your recently played games and the games installed on this Mac, and searches all your libraries at once.
 - Each store has its own library with cover art, sorted by last played, name or playtime, and filtered to installed games, games compatible with macOS or games you have already played.
+- **Other** holds the games and applications you add yourself from outside any store, such as osu!: a Mac application, a Windows program, or a Windows installer (`.exe` or `.msi`) that Obelisk runs first in its own Windows environment, before keeping the program it installed. Each one shows its icon until you choose a cover and a banner for it, Obelisk counts its playtime, and Home shows them beside your stores' games.
 - A game's page shows your playtime, when you last played, its size, its achievements, its news on Steam and its details on Epic Games, GOG and Xbox.
 - It also shows the game's **Expected FPS** on your Mac: see [How games run](#how-games-run).
 
@@ -220,7 +221,7 @@ Obelisk has no account of its own and does not track what you do in it. It talks
 
 ## Known limitations
 
-- Only games you own through Steam, Epic Games, GOG or Xbox appear. Adding other games by hand is not supported yet.
+- Other: Windows programs and packages built for ARM, and Mac applications built only for Intel Macs, are not supported yet. Games added there do not show in the in-game overlay yet.
 - Steam: Workshop content and beta branches are not available yet.
 - GOG: Cloud saves, friends and GOG Galaxy's online features are not available yet. Games only offered in GOG's older download format cannot be installed yet.
 - Xbox: this store is new, and many of its games do not start yet. Voile's Xbox runtime answers only part of what a game may ask of Xbox, so a game may stop at its first screen. Only the games the Microsoft Store packages for PC in its MSIXVC format appear: older Microsoft Store games, games in the newer MSIXVC2 format, and games that start through their publisher's own launcher, such as EA's or Ubisoft's, cannot be installed yet. Cloud saves, playtime, achievements in Obelisk and friends are not available yet. An edition that bundles games, such as a game with its expansions, appears as the games it bundles. With PC Game Pass or Game Pass Ultimate, the library lists every PC Game Pass game Obelisk can install; another subscription's games are those your account already claimed. A game you hold through a subscription plays for as long as the subscription includes it.

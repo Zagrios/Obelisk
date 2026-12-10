@@ -55,7 +55,7 @@ pub(crate) type Opened<S> = (Opening<S>, Option<wine::Config>);
 /// of its own, and the handoff as the wire spells it. Spelled out here, not
 /// derived from the types under test.
 pub(crate) trait Setup: 'static {
-    type G: Launchable;
+    type G: Launchable + crate::installations::Storefront;
     const SUPERVISE: &'static str;
     /// The key of the storefront's `Unsupported`.
     const UNSUPPORTED: &'static str;
@@ -998,7 +998,7 @@ pub(crate) async fn a_windows_launch_readies_its_prefix_before_it_asks_for_a_cre
     // launch settings were resolved.
     assert_eq!(
         L::G::build(&library.configuration(&receipt, Some(prefix.clone()))).game,
-        <L::G as installations::Storefront>::profile_game(&receipt.product),
+        <L::G as crate::installations::Storefront>::profile_game(&receipt.product),
     );
     assert_eq!(handed.request["account_id"], L::account());
     for (field, value) in L::credential_json().as_object().unwrap() {
@@ -1011,7 +1011,7 @@ pub(crate) async fn a_windows_launch_readies_its_prefix_before_it_asks_for_a_cre
     let settings = crate::launch_settings::of(
         &locations.library,
         L::GAME,
-        Path::new(&receipt.directory),
+        crate::wine::Install::new(Path::new(&receipt.directory)),
         crate::native::player_locale().as_deref(),
         crate::launch_settings::display_rate(),
     )
@@ -1171,7 +1171,7 @@ pub(crate) async fn hand_off_makes_a_windows_launch_wait_for_the_voile_release_i
     let windows = wine::Installation::new(
         library.locations(),
         L::GAME,
-        Path::new(&receipt.directory),
+        crate::wine::Install::new(Path::new(&receipt.directory)),
         named,
     )
     .unwrap();

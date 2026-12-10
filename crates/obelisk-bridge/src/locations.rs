@@ -14,6 +14,10 @@ pub struct ObeliskLocations {
     pub epic_sessions: String,
     pub gog_sessions: String,
     pub xbox_sessions: String,
+    /// The Game sessions of the Added programs, which no storefront holds.
+    pub added_sessions: String,
+    /// The catalog of the Added programs, and each one's artwork.
+    pub added: String,
     /// The bundled native host every supervisor runs as.
     pub helper: String,
     pub helpers: String,
@@ -24,7 +28,8 @@ pub struct ObeliskLocations {
     /// The Voile runtimes that run Windows games: the pinned release and a
     /// development runtime.
     pub voile: String,
-    /// One Wine prefix per Windows installation, named after its folder.
+    /// One Wine prefix per Windows installation, named as `wine::Install`
+    /// names it.
     pub wine_prefixes: String,
 }
 
@@ -41,6 +46,8 @@ pub fn obelisk_locations(library: String, bundle: String, home: String) -> Obeli
         epic_sessions: path(locations.epic_sessions),
         gog_sessions: path(locations.gog_sessions),
         xbox_sessions: path(locations.xbox_sessions),
+        added_sessions: path(locations.added_sessions),
+        added: path(locations.added),
         helper: path(locations.helper),
         helpers: path(locations.helpers),
         steam_runtime_package: path(locations.steam_runtime_package),
@@ -83,6 +90,8 @@ impl From<&ObeliskLocations> for game_runtime::Locations {
             epic_sessions: (&locations.epic_sessions).into(),
             gog_sessions: (&locations.gog_sessions).into(),
             xbox_sessions: (&locations.xbox_sessions).into(),
+            added_sessions: (&locations.added_sessions).into(),
+            added: (&locations.added).into(),
             helper: (&locations.helper).into(),
             helpers: (&locations.helpers).into(),
             steam_runtime_package: (&locations.steam_runtime_package).into(),
@@ -156,6 +165,8 @@ mod tests {
         assert_eq!(locations.epic_sessions, "/library/EpicSessions");
         assert_eq!(locations.gog_sessions, "/library/GOGSessions");
         assert_eq!(locations.xbox_sessions, "/library/XboxSessions");
+        assert_eq!(locations.added_sessions, "/library/AddedSessions");
+        assert_eq!(locations.added, "/library/Added");
         assert_eq!(
             locations.helpers,
             "/Obelisk.app/Contents/Helpers/SteamNative"
@@ -182,7 +193,9 @@ mod tests {
         assert_eq!(
             game_runtime::wine::prefix(
                 &runtime.wine_prefixes,
-                Path::new("/library/Games/Steam/steam-42-windows")
+                game_runtime::wine::Install::new(Path::new(
+                    "/library/Games/Steam/steam-42-windows"
+                ))
             )
             .unwrap(),
             Path::new("/library/Prefixes/steam-42-windows")

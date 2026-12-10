@@ -38,6 +38,8 @@ pub fn game_note(storefront: SessionStorefront, id: String, language: String) ->
             },
             &language,
         ),
+        // The table names no Added program.
+        SessionStorefront::Added => None,
     }
 }
 

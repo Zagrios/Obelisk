@@ -1,6 +1,8 @@
 //! Voile's Wine for macOS, which Rosetta runs: the engine of every Windows
 //! game whose Launch settings name no other.
-use super::{Adapter, Additions, Config, Facts, Furnisher, Game, Graphics, Prerequisite, Programs};
+use super::{
+    Adapter, Additions, Config, Facts, Furnisher, Game, Graphics, Prerequisite, Program, Programs,
+};
 use crate::{
     launch::Error,
     supervisor::{Target, architecture::Architecture},
@@ -54,6 +56,8 @@ const DXMT_CONFIG: &str = "DXMT_CONFIG";
 const DXMT_SHADER_CACHE: &str = "obelisk-dxmt-cache";
 /// The game's application bundle, in its prefix.
 const GAME_BUNDLE: &str = "obelisk-game.app";
+/// Windows Installer's program in a prefix, which installs a package.
+const WINDOWS_INSTALLER: &str = "drive_c/windows/system32/msiexec.exe";
 /// The runtime's folder of Wine's loader and the ntdll.so it loads.
 const WINE_UNIX: &str = "lib/wine/x86_64-unix";
 /// Wine starts the game again from its bundle's loader, at this path.
@@ -149,13 +153,28 @@ impl Adapter for RosettaWine {
         config: &Config,
         game: &Game<'_>,
         launched: &LaunchTarget,
-        program: PathBuf,
+        program: Program,
         additions: Additions,
         environment: HashMap<String, String>,
         shared: Option<&super::Shared<'_>>,
     ) -> Result<Target, Error> {
         let mut arguments: Vec<String> = additions.helper.map(str::to_owned).into_iter().collect();
-        arguments.push(program.to_string_lossy().into_owned());
+        let program = match program {
+            Program::Executable(program) => {
+                arguments.push(program.to_string_lossy().into_owned());
+                program
+            }
+            // Windows Installer installs it, reading it through the Z:
+            // drive; quitting asks Windows Installer to close.
+            Program::Package(package) => {
+                arguments.extend([
+                    "msiexec".to_owned(),
+                    "/i".to_owned(),
+                    super::windows_path(&package),
+                ]);
+                config.prefix.join(WINDOWS_INSTALLER)
+            }
+        };
         arguments.extend(launched.arguments.iter().cloned());
         let mut environment = environment;
         environment.extend(self::environment(config));

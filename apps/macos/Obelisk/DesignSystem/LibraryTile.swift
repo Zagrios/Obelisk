@@ -25,7 +25,7 @@ struct LibraryTile: View {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 9) {
-                        mark(size: 20)
+                        LibrarySectionMark(section: section, size: 20)
                         Text(title)
                             .font(.system(size: 17, weight: .bold))
                             .lineLimit(1)
@@ -65,16 +65,6 @@ struct LibraryTile: View {
         .onHover { hovered = $0 }
     }
 
-    @ViewBuilder private func mark(size: CGFloat) -> some View {
-        if let logo = section.logoAssetName {
-            Image(logo)
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .frame(width: size, height: size)
-        }
-    }
-
     /// What the tile tells of the library, read aloud as its value.
     private var summary: String {
         switch status {
@@ -86,7 +76,7 @@ struct LibraryTile: View {
     }
 
     private func counts(games: Int, installed: Int) -> String {
-        [L10n.string("ui.library.game_count", Int64(games)),
+        [section.gameCount(games),
          installed > 0 ? L10n.string("ui.home.installed_count", Int64(installed)) : nil]
             .compactMap { $0 }
             .joined(separator: " · ")
@@ -145,7 +135,7 @@ struct LibraryTile: View {
         let height = width / ObeliskStyle.coverAspectRatio
         ZStack {
             if covers.isEmpty {
-                mark(size: 48)
+                LibrarySectionMark(section: section, size: 48)
                     .foregroundStyle(section.tint.opacity(0.35))
             } else {
                 ForEach(Array(covers.prefix(3).enumerated()), id: \.offset) { index, cover in

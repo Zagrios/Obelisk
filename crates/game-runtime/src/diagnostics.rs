@@ -20,42 +20,52 @@ const REPORTS: [&str; 2] = ["launch", "failed"];
 const RECENT: Duration = Duration::from_secs(24 * 3600);
 
 /// A game as its diagnostics name it: Steam's by app ID, Epic's by app name,
-/// GOG's and Xbox's by product ID.
+/// GOG's and Xbox's by product ID, an Added program by its id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Game<'a> {
     Steam(u32),
     Epic(&'a str),
     Gog(&'a str),
     Xbox(&'a str),
+    Added(&'a str),
 }
 impl<'a> From<crate::profile::Game<'a>> for Game<'a> {
     fn from(game: crate::profile::Game<'a>) -> Self {
-        use crate::profile::Game::{Epic, Gog, Steam, Xbox};
+        use crate::profile::Game::{Added, Epic, Gog, Steam, Xbox};
         // An Epic game's namespace names none of its files.
         match game {
             Steam { app_id } => Self::Steam(app_id),
             Epic { app_name, .. } => Self::Epic(app_name),
             Gog { product_id } => Self::Gog(product_id),
             Xbox { product_id } => Self::Xbox(product_id),
+            Added { id } => Self::Added(id),
         }
     }
 }
 impl Game<'_> {
-    fn store(self) -> Storefront {
-        match self {
-            Self::Steam(_) => Storefront::Steam,
-            Self::Epic(_) => Storefront::Epic,
-            Self::Gog(_) => Storefront::Gog,
-            Self::Xbox(_) => Storefront::Xbox,
-        }
+    /// Its diagnostics folder under `home`: its storefront's, or the Added
+    /// programs' own.
+    fn folder(self, home: &Path) -> PathBuf {
+        let name = match self {
+            Self::Steam(_) => folder_name(Storefront::Steam),
+            Self::Epic(_) => folder_name(Storefront::Epic),
+            Self::Gog(_) => folder_name(Storefront::Gog),
+            Self::Xbox(_) => folder_name(Storefront::Xbox),
+            Self::Added(_) => ADDED,
+        };
+        home.join(LOGS).join(name)
     }
     fn id(self) -> String {
         match self {
             Self::Steam(app_id) => app_id.to_string(),
-            Self::Epic(id) | Self::Gog(id) | Self::Xbox(id) => id.to_owned(),
+            Self::Epic(id) | Self::Gog(id) | Self::Xbox(id) | Self::Added(id) => id.to_owned(),
         }
     }
 }
+
+/// The diagnostics folder of the Added programs, named as the sidebar names
+/// them.
+const ADDED: &str = "Other";
 
 /// Every build, in the order that wins a tie between their logs.
 const BUILDS: [Platform; 2] = [Platform::Windows, Platform::Mac];
@@ -71,22 +81,28 @@ fn word(build: Platform) -> &'static str {
 
 /// `store`'s diagnostics folder under `home`.
 pub fn folder(home: &Path, store: Storefront) -> PathBuf {
-    home.join(LOGS).join(match store {
+    home.join(LOGS).join(folder_name(store))
+}
+
+/// The name of `store`'s diagnostics folder.
+fn folder_name(store: Storefront) -> &'static str {
+    match store {
         Storefront::Steam => "Steam",
         Storefront::Epic => "Epic",
         Storefront::Gog => "GOG",
         Storefront::Xbox => "Xbox",
-    })
+    }
 }
 
 /// The file a `build` of `game` writes its standard error to while it runs.
 pub fn game_log(home: &Path, game: Game<'_>, build: Platform) -> PathBuf {
-    folder(home, game.store()).join(format!("{}-{}.log", word(build), game.id()))
+    game.folder(home)
+        .join(format!("{}-{}.log", word(build), game.id()))
 }
 
 /// The note of why `game` has no Cloud.
 pub(crate) fn cloud_note(home: &Path, game: Game<'_>) -> PathBuf {
-    folder(home, game.store()).join(format!("cloud-{}.log", game.id()))
+    game.folder(home).join(format!("cloud-{}.log", game.id()))
 }
 
 /// Writes `text` as `note`, in its game's diagnostics folder. A failure to
@@ -233,7 +249,7 @@ fn game_files(home: &Path, game: Game<'_>) -> Vec<PathBuf> {
                 .filter(|path| modified(path).is_some()),
         );
     }
-    let listing = listing(&folder(home, game.store()));
+    let listing = listing(&game.folder(home));
     for word in REPORTS {
         let prefix = report_prefix(word, game.id());
         let mut newest: Option<&(String, PathBuf, SystemTime)> = None;

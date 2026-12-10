@@ -217,6 +217,7 @@ extension GameIdentity {
         case let .epic(accountId, _, _): .epic(accountId: accountId)
         case let .gog(accountId, _): .gog(userId: accountId)
         case let .xbox(accountId, _): .xbox(xuid: accountId)
+        case .added: .added
         }
     }
 }

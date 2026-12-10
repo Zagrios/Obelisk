@@ -1,28 +1,63 @@
 //! What Obelisk reads of a Windows program, a PE file: the machine its code
-//! is for, whether it is a .NET program, the DLLs it imports and the
-//! description its version resource gives. Only the headers and the parts
+//! is for, whether it is a .NET program, the DLLs it imports, what its
+//! version resource says of it and its icon. Only the headers and the parts
 //! they point to are read, each within bounds, so a game's largest program
 //! reads as fast as its smallest; a file that is no PE, or whose headers
 //! point outside it, reads as nothing.
+use crate::bytes::{read, u16_at, u32_at, utf16};
 use std::{fs::File, os::unix::fs::FileExt, path::Path};
 
-/// The machine of x86-64 code.
+/// The machines of 32-bit x86, x86-64 and arm64 code, as a PE header names
+/// them. An ARM64X program, which holds arm64 and ARM64EC code, names arm64.
+const I386: u16 = 0x14c;
 const AMD64: u16 = 0x8664;
+const ARM64: u16 = 0xaa64;
 /// The data directories Obelisk reads, by index.
 const IMPORTS: usize = 1;
 const RESOURCES: usize = 2;
+const LOAD_CONFIG: usize = 10;
 const DELAY_IMPORTS: usize = 13;
 /// .NET's header: a program with one is a .NET program.
 const CLR: usize = 14;
-/// The resource type of a version resource.
+/// Where a 64-bit load configuration keeps the address of its hybrid
+/// metadata, which only ARM64EC code has: such a program names x86-64 as its
+/// machine, yet runs only where Windows runs arm64 code.
+const HYBRID_METADATA: usize = 200;
+/// The resource types of an icon, a group of icons and a version resource.
+const ICON: u32 = 3;
+const GROUP_ICON: u32 = 14;
 const VERSION: u32 = 16;
 /// At most this many sections, DLLs imported, resource entries a directory
-/// lists, and bytes a DLL's name or a version resource holds.
+/// lists, and bytes a DLL's name, a version resource or an icon holds.
 const SECTIONS: usize = 96;
 const DLLS: usize = 1024;
 const ENTRIES: usize = 1024;
 const NAME: usize = 256;
 const VERSION_SIZE: u32 = 64 * 1024;
+const ICON_SIZE: u32 = 4 * 1024 * 1024;
+
+/// The processor a Windows program's code is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Machine {
+    /// 32-bit x86.
+    X86,
+    X86_64,
+    /// arm64, an ARM64X program's too.
+    Arm64,
+    /// ARM64EC: arm64 code that calls x86-64 code, which only Windows on arm64
+    /// runs, though its header names x86-64.
+    Arm64Ec,
+    /// Any other, such as Itanium's.
+    Other,
+}
+
+impl Machine {
+    /// Whether Voile's Wine runs its code: x86 and x86-64 alone, as no engine
+    /// has an arm64 Wine yet.
+    pub fn runs_in_wine(self) -> bool {
+        matches!(self, Self::X86 | Self::X86_64)
+    }
+}
 
 /// A Windows program, read from its file as each question is asked.
 pub(crate) struct Program {
@@ -98,9 +133,34 @@ impl Program {
         })
     }
 
-    /// Whether its code is x86-64.
-    pub(crate) fn is_x86_64(&self) -> bool {
-        self.machine == AMD64
+    /// The processor its code is for.
+    pub(crate) fn machine(&self) -> Machine {
+        match self.machine {
+            I386 => Machine::X86,
+            AMD64 if self.is_hybrid() => Machine::Arm64Ec,
+            AMD64 => Machine::X86_64,
+            ARM64 => Machine::Arm64,
+            _ => Machine::Other,
+        }
+    }
+
+    /// Whether its load configuration points at hybrid metadata, which only
+    /// ARM64EC code has.
+    fn is_hybrid(&self) -> bool {
+        let Some(at) = self
+            .directory(LOAD_CONFIG)
+            .and_then(|address| self.offset(address))
+        else {
+            return false;
+        };
+        let end = HYBRID_METADATA + 8;
+        // The configuration's first field is its size: an older one ends
+        // before the hybrid metadata.
+        read(&self.file, at, 4)
+            .and_then(|size| u32_at(&size, 0))
+            .filter(|&size| size as usize >= end)
+            .and_then(|_| read(&self.file, at + HYBRID_METADATA as u64, 8))
+            .is_some_and(|address| address.iter().any(|&byte| byte != 0))
     }
 
     /// Whether it is a .NET program, which a .NET runtime starts.
@@ -140,19 +200,64 @@ impl Program {
     /// Bootstrapper (EOS)": the FileDescription of its first string table
     /// that gives one.
     pub(crate) fn description(&self) -> Option<String> {
-        let version = self.version()?;
-        let (_, info) = block(&version, 0)?;
-        children(&version, info.children)
-            .filter(|(key, _)| key == "StringFileInfo")
-            .flat_map(|(_, file_info)| children(&version, file_info.children))
-            .flat_map(|(_, table)| children(&version, table.children))
-            .filter(|(key, _)| key == "FileDescription")
-            .map(|(_, string)| text(&version, string.value))
-            .find(|description| !description.is_empty())
+        self.version_text("FileDescription")
     }
 
-    /// Its version resource: the first one, in its first language.
-    fn version(&self) -> Option<Vec<u8>> {
+    /// The name of the product its version resource says it belongs to, such
+    /// as "osu!".
+    pub(crate) fn product_name(&self) -> Option<String> {
+        self.version_text("ProductName")
+    }
+
+    /// The text `key` names in the first string table of its version
+    /// resource that gives one.
+    fn version_text(&self, key: &str) -> Option<String> {
+        let version = self.resource(VERSION, None, VERSION_SIZE)?;
+        let (_, info) = block(&version, 0)?;
+        children(&version, info.children)
+            .filter(|(name, _)| name == "StringFileInfo")
+            .flat_map(|(_, file_info)| children(&version, file_info.children))
+            .flat_map(|(_, table)| children(&version, table.children))
+            .filter(|(name, _)| name == key)
+            .map(|(_, string)| text(&version, string.value))
+            .find(|value| !value.is_empty())
+    }
+
+    /// Its icon as an icon file holds it: the largest image of its first
+    /// group of icons, the deepest of those as large.
+    pub(crate) fn icon(&self) -> Option<Vec<u8>> {
+        // A group lists its images after a six-byte header, fourteen bytes
+        // each: width, height, colours, a reserved byte, planes, bits per
+        // pixel, size and the id of the icon resource that holds it.
+        let group = self.resource(GROUP_ICON, None, VERSION_SIZE)?;
+        let count = usize::from(u16_at(&group, 4)?);
+        let (entry, id) = (0..count.min(ENTRIES))
+            .filter_map(|index| {
+                let entry = group.get(6 + index * 14..6 + index * 14 + 14)?;
+                Some((entry, u16_at(entry, 12)?))
+            })
+            .max_by_key(|(entry, _)| {
+                // A width of 0 is 256 pixels.
+                let width = match entry[0] {
+                    0 => 256,
+                    width => u16::from(width),
+                };
+                (width, u16_at(entry, 6).unwrap_or(0))
+            })?;
+        let image = self.resource(ICON, Some(u32::from(id)), ICON_SIZE)?;
+        // An icon file holds the same entry, its last field the offset of
+        // the image, which follows the file's header and its one entry.
+        let mut file = vec![0, 0, 1, 0, 1, 0];
+        file.extend_from_slice(&entry[..8]);
+        file.extend_from_slice(&u32::try_from(image.len()).ok()?.to_le_bytes());
+        file.extend_from_slice(&22u32.to_le_bytes());
+        file.extend_from_slice(&image);
+        Some(file)
+    }
+
+    /// The data of its resource of type `kind`, named `name` or else its first
+    /// one, in its first language, when it holds at most `limit` bytes.
+    fn resource(&self, kind: u32, name: Option<u32>, limit: u32) -> Option<Vec<u8>> {
         let root = self.offset(self.directory(RESOURCES)?)?;
         let mut at = root;
         // A resource is three directories deep: by type, by name, by
@@ -161,11 +266,16 @@ impl Program {
             let header = read(&self.file, at, 16)?;
             let count = usize::from(u16_at(&header, 12)?) + usize::from(u16_at(&header, 14)?);
             let entries = read(&self.file, at + 16, count.min(ENTRIES) * 8)?;
+            let wanted = match depth {
+                0 => Some(kind),
+                1 => name,
+                _ => None,
+            };
             let target = entries
                 .as_chunks::<8>()
                 .0
                 .iter()
-                .find(|entry| depth > 0 || u32_at(*entry, 0) == Some(VERSION))
+                .find(|entry| wanted.is_none_or(|wanted| u32_at(*entry, 0) == Some(wanted)))
                 .and_then(|entry| u32_at(entry, 4))?;
             let directory = target & 0x8000_0000 != 0;
             if directory != (depth < 2) {
@@ -175,7 +285,7 @@ impl Program {
         }
         let data = read(&self.file, at, 8)?;
         let size = u32_at(&data, 4)?;
-        if size > VERSION_SIZE {
+        if size > limit {
             return None;
         }
         read(&self.file, self.offset(u32_at(&data, 0)?)?, size as usize)
@@ -273,41 +383,10 @@ fn text(version: &[u8], range: std::ops::Range<usize>) -> String {
     utf16(&version[range]).trim().to_owned()
 }
 
-/// The UTF-16 text `bytes` hold, up to its NUL.
-fn utf16(bytes: &[u8]) -> String {
-    let units: Vec<u16> = bytes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|unit| u16::from_le_bytes(*unit))
-        .take_while(|&unit| unit != 0)
-        .collect();
-    String::from_utf16_lossy(&units)
-}
-
 /// `at` rounded up to a multiple of four, as a version resource aligns its
 /// parts.
 fn aligned(at: usize) -> usize {
     at.next_multiple_of(4)
-}
-
-/// `length` bytes of `file` from `offset`, when it holds them all.
-fn read(file: &File, offset: u64, length: usize) -> Option<Vec<u8>> {
-    let mut bytes = vec![0; length];
-    file.read_exact_at(&mut bytes, offset).ok()?;
-    Some(bytes)
-}
-
-fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(
-        bytes.get(at..at.checked_add(2)?)?.try_into().ok()?,
-    ))
-}
-
-fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(
-        bytes.get(at..at.checked_add(4)?)?.try_into().ok()?,
-    ))
 }
 
 #[cfg(test)]

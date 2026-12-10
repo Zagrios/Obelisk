@@ -57,6 +57,10 @@ pub fn diagnostic_files(
             storefront: SessionStorefront::Xbox,
             id,
         } => Some(Game::Xbox(id)),
+        DiagnosticsSubject::Game {
+            storefront: SessionStorefront::Added,
+            id,
+        } => Some(Game::Added(id)),
     };
     diagnostics::files(Path::new(&locations.home), game, now)
         .into_iter()

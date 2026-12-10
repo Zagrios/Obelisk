@@ -18,6 +18,7 @@ struct RootView: View {
                 // A view of its own for each account: nothing one shows
                 // carries over to another's.
                 case .account(let slot): AccountLibraryView(model: model, slot: slot).id(slot)
+                case .other: OtherView(model: model.added)
                 case .settings: SettingsView(model: model)
                 }
             }
@@ -85,7 +86,7 @@ private struct AccountLibraryView: View {
             if let account = model.gog[slot] { GogView(model: account) }
         case .xbox:
             if let account = model.xbox[slot] { XboxView(model: account) }
-        case .home, .settings:
+        case .home, .other, .settings:
             EmptyView()
         }
     }

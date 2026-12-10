@@ -119,6 +119,38 @@ extension LibraryStorefront {
     }
 }
 
+extension AddedProgramsModel {
+    /// The Added programs as Home shows them, as one more library: all of
+    /// them are on the Mac, but for an installer that installed nothing yet.
+    func homeLibrary() -> HomeLibrary {
+        let order = programs(by: .lastPlayed)
+        return HomeLibrary(
+            featured: featured.map(homeGame),
+            recent: order.prefix { $0.lastPlayed != nil }.prefix(HomeShelves.shelfLimit + 1).map(homeGame),
+            installed: order.filter(StorefrontLibraryFilter.installed.keeps).map(homeGame),
+            verified: [],
+            covers: order.prefix(3).map(homeGame)
+        )
+    }
+
+    /// The programs whose title matches `query`, by name.
+    func homeResults(matching query: String) -> [HomeGame] {
+        programs(by: .name, matching: query).map(homeGame)
+    }
+
+    private func homeGame(_ program: AddedProgram) -> HomeGame {
+        HomeGame(
+            id: HomeGame.ID(slot: Self.slot, game: program.id), title: program.title,
+            lastPlayed: program.lastPlayedDate, playtime: program.playtimeDuration,
+            action: action(for: program, in: .library),
+            cover: { AnyView(AddedCover(program: program)) },
+            hero: HomeGame.Hero(artwork: { AnyView(AddedHeroArtwork(program: program)) },
+                                logo: { AnyView(AddedHeroLogo(program: program)) }),
+            open: { [weak self] in self?.open(program) }
+        )
+    }
+}
+
 /// What Home shows of every library at once.
 @MainActor
 struct HomeShelves {
