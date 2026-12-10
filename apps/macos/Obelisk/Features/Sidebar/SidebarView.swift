@@ -93,26 +93,37 @@ struct SidebarView: View {
 }
 
 /// Keeps the sidebar shown: dragging its divider does not collapse it, nor
-/// does a narrower window.
+/// does a narrower window. At its fixed width, AppKit then shows the cursor
+/// of a divider that cannot go left, as Music's does. SwiftUI has no setting
+/// for this, so the lock reaches the split view item behind the
+/// NavigationSplitView.
 private struct SidebarCollapseLock: NSViewRepresentable {
     func makeNSView(context: Context) -> LockView { LockView() }
 
     func updateNSView(_ nsView: LockView, context: Context) { nsView.lock() }
 
     final class LockView: NSView {
+        /// SwiftUI makes the sidebar collapsible again each time it updates
+        /// the split view, after this view's own update: the lock answers
+        /// each of those changes.
+        private var collapsible: NSKeyValueObservation?
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             lock()
         }
 
         func lock() {
+            guard collapsible == nil else { return }
             var view = superview
             while let current = view, !(current is NSSplitView) { view = current.superview }
             guard let controller = (view as? NSSplitView)?.delegate as? NSSplitViewController,
                   let sidebar = controller.splitViewItems.first(where: { $0.behavior == .sidebar })
             else { return }
-            if sidebar.canCollapse { sidebar.canCollapse = false }
             if sidebar.isCollapsed { sidebar.isCollapsed = false }
+            collapsible = sidebar.observe(\.canCollapse, options: .initial) { item, _ in
+                if item.canCollapse { item.canCollapse = false }
+            }
         }
     }
 }
