@@ -2230,3 +2230,19 @@ fn what_a_game_session_shares_reaches_the_unix_side_of_either_engine_s_wine() {
             .all(|bind| !bind.starts_with("/run/obelisk-session"))
     );
 }
+
+#[test]
+fn a_backtrace_is_as_private_as_the_game_s_log() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("wine-42.backtrace.log");
+    fs::write(&file, "older").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    let mut command = std::process::Command::new("/bin/echo");
+    command.arg("bt all");
+
+    backtrace(command, &file).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), "bt all\n");
+    let mode = fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}

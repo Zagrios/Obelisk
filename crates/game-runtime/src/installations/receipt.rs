@@ -90,7 +90,7 @@ impl<S: Storefront> Receipt<S> {
 
     /// Its installation as its Wine prefix and launch settings know it:
     /// named after its folder.
-    fn install(&self) -> crate::wine::Install<'_> {
+    pub(super) fn install(&self) -> crate::wine::Install<'_> {
         crate::wine::Install::new(Path::new(&self.directory))
     }
 
@@ -120,6 +120,15 @@ impl<S: Storefront> Receipt<S> {
             crate::native::player_locale().as_deref(),
             crate::launch_settings::display_rate(),
             choices,
+        )
+    }
+
+    /// The log Wine writes its game's run to, among `home`'s diagnostics.
+    pub(crate) fn wine_log(&self, home: &Path) -> PathBuf {
+        crate::diagnostics::game_log(
+            home,
+            S::profile_game(&self.product).into(),
+            Platform::Windows,
         )
     }
 
@@ -194,12 +203,13 @@ impl<S: Storefront> Receipt<S> {
             .map_err(|error| error.to_string())
     }
 
-    /// Deletes its Wine prefix once its folder is gone. `None` when it has
-    /// none.
+    /// Deletes its Wine prefix once its folder is gone, and what its last run
+    /// went wrong on. `None` when it has no prefix.
     pub(crate) fn remove_prefix(&self, locations: &crate::Locations) -> Option<Result<(), String>> {
         if self.platform != Platform::Windows {
             return None;
         }
+        crate::explain::forget(&self.wine_log(&locations.home), Path::new(&self.directory));
         crate::wine::remove(locations, self.install())
             .map(|removed| removed.map_err(|error| error.to_string()))
     }

@@ -48,6 +48,23 @@ final class PerformanceReportsTests: XCTestCase {
         XCTAssertEqual(reported.first?.1, Self.windows)
     }
 
+    func testAStrainedRunsNoteGoesOnceAnotherSessionStarts() async throws {
+        let core = FakeSessions()
+        let sessions = EpicGameSessions(core, history: LaunchHistory(cache: LibraryCache(directory: directory.path)))
+        sessions.reportPlayed = { [weak sessions] game, _ in sessions?.strainedGame = game }
+        var hot = GameSessionState.epic(account: "epic-a", appName: "Sugar", phase: .finalizing)
+        hot.played = Self.windows
+        core.show(hot)
+        try await eventually { sessions.active?.phase == .finalizing }
+        XCTAssertEqual(sessions.strainedGame, "namespace:Sugar", "the ending session keeps its own note")
+        core.publish { $0.active = nil }
+        try await eventually { sessions.active == nil }
+
+        core.show(.epic(account: "epic-a", appName: "Sugar", phase: .preparing))
+        try await eventually { sessions.active?.phase == .preparing }
+        XCTAssertNil(sessions.strainedGame)
+    }
+
     func testAReportNamesItsFieldsAsTheSiteReadsThemAndLeavesOutWhatIsUnknown() throws {
         let native = GamePlayed(seconds: 3, frames: 0, medianFps: nil, low1pctFps: nil, hitches: 0, exitCode: nil,
                                 exitSignal: 11, endedByObelisk: false, engine: nil, graphics: nil, voile: nil)

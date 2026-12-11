@@ -298,6 +298,9 @@ final class GameSessions<Store: GameStorefront> {
     @ObservationIgnored private var recordedLaunch: String?
     /// Told once of each session whose game ran and exited, with what it played.
     @ObservationIgnored var reportPlayed: ((Store.GameID, GamePlayed) -> Void)?
+    /// The game whose last run the Mac slowed down, by heat or Low Power
+    /// Mode, as its page notes.
+    var strainedGame: Store.GameID?
     /// The last session `reportPlayed` was told of.
     @ObservationIgnored private var reportedSession: String?
     @ObservationIgnored private var revision: UInt64 = 0
@@ -338,6 +341,8 @@ final class GameSessions<Store: GameStorefront> {
         revision = state.revision
         let active = state.active.flatMap(Session.init)
         let last = state.last.flatMap(Session.init)
+        // The Mac's strain was the last run's; a launch that never runs has none.
+        if let active, active.id != self.active?.id { strainedGame = nil }
         // The last session is the one observed most recently: a short game may
         // show only there, already finished, as Rust publishes only its latest
         // state.

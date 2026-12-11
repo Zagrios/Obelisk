@@ -21,6 +21,7 @@ use std::{
 
 pub(crate) mod linux_engine;
 mod rosetta;
+pub(crate) use rosetta::dll_not_found;
 
 /// The user every prefix of CrossOver's Wine names its profile after.
 const USER: &str = "crossover";
@@ -741,6 +742,50 @@ pub(crate) fn forget_prerequisites(
         return Ok(());
     };
     rosetta::forget_prerequisites(&rosetta, forget)
+}
+
+/// Whether the prefix of `config`'s game ran any prerequisite, which only
+/// Rosetta's Wine runs.
+pub(crate) fn prerequisites_ran(config: &Config) -> bool {
+    config.settings.engine == Engine::Rosetta && rosetta::prerequisites_ran(&config.prefix)
+}
+
+/// Whether Rosetta's Wine in `config`'s runtime carries `dll`: a launch that
+/// did not find it puts its placeholder back by itself.
+pub(crate) fn carries(config: &Config, dll: &str) -> bool {
+    config.settings.engine == Engine::Rosetta && rosetta::carries(config, dll)
+}
+
+/// The command printing the backtrace of every thread of `config`'s game,
+/// which runs with `environment`; none on the Linux engine, whose Wine runs
+/// apart.
+pub(crate) fn backtrace_command(
+    config: &Config,
+    environment: &HashMap<String, String>,
+) -> Option<Command> {
+    (config.settings.engine == Engine::Rosetta)
+        .then(|| rosetta::backtrace_command(config, environment))
+}
+
+/// Runs `command` to its end, its output written to `file`, which only the
+/// player reads, as the game's log. winedbg is never killed: Wine ends what
+/// a debugger was attached to when the debugger goes, so the game would go
+/// with it. Stopping the game ends every process of the prefix, winedbg too.
+pub(crate) fn backtrace(mut command: Command, file: &Path) -> Result<(), Error> {
+    use std::os::unix::fs::OpenOptionsExt;
+    // An older file would keep its own mode.
+    let _ = fs::remove_file(file);
+    let output = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(file)?;
+    command
+        .stdin(Stdio::null())
+        .stdout(output.try_clone()?)
+        .stderr(output)
+        .status()?;
+    Ok(())
 }
 
 /// Deletes the prefixes of the uninstalled Windows installation `install`,
