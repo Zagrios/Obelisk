@@ -16,6 +16,17 @@ final class LaunchSettingsModel: Identifiable {
     private var isKeeping = false
     /// The arguments as the player types them, until the field is done.
     private var typedArguments: String?
+    /// The variables and the DLL overrides as the player types them, one per
+    /// line, until their field is done.
+    private var typedVariables: String?
+    private var typedOverrides: String?
+    /// The variables and the DLL overrides the player last asked for, which
+    /// Rust refuses when Obelisk sets them itself.
+    private var askedVariables: [String: String] = [:]
+    private var askedOverrides: [String: String] = [:]
+    /// The lines of each field that were no entry at all.
+    private var malformedVariables: [String] = []
+    private var malformedOverrides: [String] = []
     /// Where the player holds the render resolution's thumb, until they let go.
     private var heldRenderPercent: UInt32?
     private(set) var holdsRenderPercent = false
@@ -53,6 +64,12 @@ final class LaunchSettingsModel: Identifiable {
     /// Forgets every choice: the game runs as Obelisk knows it best.
     func reset() {
         chosen = LaunchChoices()
+        typedVariables = nil
+        typedOverrides = nil
+        askedVariables = [:]
+        askedOverrides = [:]
+        malformedVariables = []
+        malformedOverrides = []
         keep()
     }
 
@@ -70,6 +87,75 @@ final class LaunchSettingsModel: Identifiable {
         typedArguments = nil
         let arguments = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         choose { $0.arguments = arguments.isEmpty ? nil : arguments }
+    }
+
+    /// The game's environment variables as their field shows them, one
+    /// `NAME=value` per line: what the player types, else the ones last chosen.
+    var variables: String {
+        get { typedVariables ?? Self.lines(chosen.variables) }
+        set { typedVariables = newValue }
+    }
+
+    /// The game's DLL overrides as their field shows them, one `name=mode` per
+    /// line: what the player types, else the ones last chosen.
+    var dllOverrides: String {
+        get { typedOverrides ?? Self.lines(chosen.dllOverrides) }
+        set { typedOverrides = newValue }
+    }
+
+    /// Keeps what the player typed as the game's variables and DLL
+    /// overrides, once their field is done.
+    func keepEntries() {
+        if let typed = typedVariables {
+            typedVariables = nil
+            (askedVariables, malformedVariables) = Self.entries(typed)
+            choose { $0.variables = askedVariables }
+        }
+        if let typed = typedOverrides {
+            typedOverrides = nil
+            (askedOverrides, malformedOverrides) = Self.entries(typed)
+            choose { $0.dllOverrides = askedOverrides }
+        }
+    }
+
+    /// The variables and DLL overrides the player asked for that the game
+    /// does not get: those Obelisk sets itself, and malformed ones.
+    var refusedEntries: [String] {
+        guard let settings, !isKeeping, error == nil else { return [] }
+        let variables = askedVariables.filter { settings.variables[$0.key] != $0.value }.keys
+        // Rust keeps a DLL by the name a profile gives it.
+        let overrides = askedOverrides.filter { settings.dllOverrides[Self.dllName($0.key)] != $0.value }.keys
+        return variables.sorted() + malformedVariables + overrides.sorted() + malformedOverrides
+    }
+
+    /// `text`'s lines as names and values, each split at its first `=`, and
+    /// the lines that are no entry: without `=`, or without a name.
+    nonisolated static func entries(_ text: String) -> (entries: [String: String], malformed: [String]) {
+        var entries: [String: String] = [:]
+        var malformed: [String] = []
+        for line in text.split(whereSeparator: \.isNewline) {
+            let line = line.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { continue }
+            let parts = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            let name = parts[0].trimmingCharacters(in: .whitespaces)
+            guard parts.count == 2, !name.isEmpty else {
+                malformed.append(line)
+                continue
+            }
+            entries[name] = parts[1].trimmingCharacters(in: .whitespaces)
+        }
+        return (entries, malformed)
+    }
+
+    /// The name Rust keeps a DLL by: in lower case, without `.dll`.
+    nonisolated static func dllName(_ name: String) -> String {
+        let lowered = name.lowercased()
+        return lowered.hasSuffix(".dll") ? String(lowered.dropLast(4)) : lowered
+    }
+
+    /// `entries` one per line, by name.
+    nonisolated static func lines(_ entries: [String: String]) -> String {
+        entries.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "\n")
     }
 
     /// The render resolution as the slider shows it: where the thumb is held,
@@ -118,9 +204,15 @@ final class LaunchSettingsModel: Identifiable {
                     error = nil
                 } catch {
                     self.error = error.localizedDescription
-                    // The field keeps the arguments Rust could not keep, to try again.
+                    // The fields keep what Rust could not keep, to try again.
                     if waiting == nil, typedArguments == nil, choices.arguments != settings?.choices.arguments {
                         typedArguments = choices.arguments ?? ""
+                    }
+                    if waiting == nil, typedVariables == nil, choices.variables != settings?.choices.variables {
+                        typedVariables = Self.lines(choices.variables)
+                    }
+                    if waiting == nil, typedOverrides == nil, choices.dllOverrides != settings?.choices.dllOverrides {
+                        typedOverrides = Self.lines(choices.dllOverrides)
                     }
                 }
                 // Nothing newer waits: the choices are the ones Rust has.
@@ -162,12 +254,16 @@ final class LaunchSettingsModel: Identifiable {
 /// The sheet behind a Windows game's Launch Settings: the arguments added to
 /// its command line, its engine, then the CPU translator that engine has,
 /// then the graphics backend and its options, each as the chosen engine
-/// allows, the render resolution where the engine offers one, and Metal's
-/// Performance HUD, every one said in a sentence.
+/// allows, the render resolution where the engine offers one, Metal's
+/// Performance HUD, every one said in a sentence, and, behind Advanced, the
+/// environment variables and DLL overrides its Wine gets.
 struct LaunchSettingsSheet: View {
     @Bindable var model: LaunchSettingsModel
     let gameName: String
     @FocusState private var editsArguments: Bool
+    @FocusState private var editsVariables: Bool
+    @FocusState private var editsOverrides: Bool
+    @State private var showsAdvanced = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -186,7 +282,16 @@ struct LaunchSettingsSheet: View {
         .onChange(of: editsArguments) { _, editing in
             if !editing { model.keepArguments() }
         }
-        .onDisappear { model.keepArguments() }
+        .onChange(of: editsVariables) { _, editing in
+            if !editing { model.keepEntries() }
+        }
+        .onChange(of: editsOverrides) { _, editing in
+            if !editing { model.keepEntries() }
+        }
+        .onDisappear {
+            model.keepArguments()
+            model.keepEntries()
+        }
         .accessibilityIdentifier("launch-settings-sheet")
     }
 
@@ -225,6 +330,10 @@ struct LaunchSettingsSheet: View {
                                 ObeliskCardDivider()
                                 rayTracingRow(settings)
                             }
+                            if model.graphicsOffer?.options.contains(.dlssOnMetalFx) == true {
+                                ObeliskCardDivider()
+                                dlssOnMetalfxRow(settings)
+                            }
                             if model.graphicsOffer?.options.contains(.metalFxSpatial) == true {
                                 ObeliskCardDivider()
                                 metalfxSpatialRow(settings)
@@ -249,6 +358,7 @@ struct LaunchSettingsSheet: View {
                             performanceHudRow(settings)
                         }
                     }
+                    advanced(settings)
                 }
                 .padding(.horizontal, 24)
                 .padding(.bottom, 22)
@@ -310,6 +420,74 @@ struct LaunchSettingsSheet: View {
                 .frame(height: 36)
                 .modifier(SignInWell(isFocused: editsArguments))
                 .accessibilityIdentifier("launch-settings-arguments")
+        }
+    }
+
+    /// The environment variables and DLL overrides, folded away unless the
+    /// player set some.
+    private func advanced(_ settings: LaunchSettings) -> some View {
+        DisclosureGroup(isExpanded: $showsAdvanced) {
+            VStack(alignment: .leading, spacing: 12) {
+                ObeliskCard {
+                    entriesRow(title: L10n.string("ui.launch_settings.variables"),
+                               detail: L10n.string("ui.launch_settings.variables_detail"),
+                               symbol: "list.bullet.rectangle", text: $model.variables,
+                               placeholder: "DXMT_LOG_LEVEL=info", focus: $editsVariables,
+                               identifier: "launch-settings-variables")
+                    ObeliskCardDivider()
+                    entriesRow(title: L10n.string("ui.launch_settings.dll_overrides"),
+                               detail: L10n.string("ui.launch_settings.dll_overrides_detail"),
+                               symbol: "shippingbox.fill", text: $model.dllOverrides,
+                               placeholder: "d3dcompiler_47=n,b", focus: $editsOverrides,
+                               identifier: "launch-settings-dll-overrides")
+                }
+                let refused = model.refusedEntries
+                if !refused.isEmpty {
+                    SheetNotice(kind: .warning, text: L10n.string("ui.launch_settings.refused",
+                                                                  refused.formatted(.list(type: .and))))
+                }
+            }
+            .padding(.top, 10)
+        } label: {
+            Text(L10n.string("ui.launch_settings.advanced"))
+                .font(.system(size: 15, weight: .bold))
+                .accessibilityAddTraits(.isHeader)
+        }
+        .onAppear {
+            showsAdvanced = !settings.choices.variables.isEmpty || !settings.choices.dllOverrides.isEmpty
+        }
+        .accessibilityIdentifier("launch-settings-advanced")
+    }
+
+    /// Names and values, one per line.
+    private func entriesRow(title: String, detail: String, symbol: String, text: Binding<String>,
+                            placeholder: String, focus: FocusState<Bool>.Binding,
+                            identifier: String) -> some View {
+        wideRow(title: title) {
+            SymbolTile(name: symbol, colors: TileColors.graphite)
+        } detail: {
+            Text(detail)
+        } control: {
+            TextEditor(text: text)
+                .font(.system(size: 13, design: .monospaced))
+                .scrollContentBackground(.hidden)
+                .autocorrectionDisabled()
+                .focused(focus)
+                .overlay(alignment: .topLeading) {
+                    if text.wrappedValue.isEmpty {
+                        Text(placeholder)
+                            .font(.system(size: 13, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                            .padding(.leading, 5)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 8)
+                .frame(height: 76)
+                .modifier(SignInWell(isFocused: focus.wrappedValue))
+                .accessibilityLabel(title)
+                .accessibilityIdentifier(identifier)
         }
     }
 
@@ -385,6 +563,14 @@ struct LaunchSettingsSheet: View {
                   detail: L10n.string("ui.launch_settings.ray_tracing_detail"),
                   symbol: "sparkles", colors: TileColors.gold,
                   identifier: "launch-settings-ray-tracing", isOn: settings.rayTracing) { $0.rayTracing = $1 }
+    }
+
+    private func dlssOnMetalfxRow(_ settings: LaunchSettings) -> some View {
+        toggleRow(title: L10n.string("ui.launch_settings.dlss_on_metalfx"),
+                  detail: L10n.string(settings.dlssOnMetalfxStopped && !settings.dlssOnMetalfx
+                      ? "ui.launch_settings.dlss_on_metalfx_stopped" : "ui.launch_settings.dlss_on_metalfx_detail"),
+                  symbol: "wand.and.stars", colors: TileColors.blue,
+                  identifier: "launch-settings-dlss-on-metalfx", isOn: settings.dlssOnMetalfx) { $0.dlssOnMetalfx = $1 }
     }
 
     private func metalfxSpatialRow(_ settings: LaunchSettings) -> some View {

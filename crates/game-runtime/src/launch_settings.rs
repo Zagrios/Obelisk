@@ -4,8 +4,9 @@
 //! translator that engine has, then the graphics backend that renders its
 //! Direct3D there and that backend's options, each offered as the engine
 //! allows, the render resolution on the engines that offer one, Metal's
-//! Performance HUD over the game, and whether macOS's Game Mode comes on for
-//! it, on the engines that can keep it off. Only what differs from the
+//! Performance HUD over the game, whether macOS's Game Mode comes on for it,
+//! on the engines that can keep it off, and the environment variables and
+//! DLL overrides its Wine gets over its profile's. Only what differs from the
 //! profile is kept, one file per installation in Obelisk's library, named
 //! as its Wine prefix is. It goes when the
 //! installation is uninstalled, and a change applies from the game's next
@@ -230,8 +231,9 @@ pub fn of(
     locale: Option<&str>,
     display_rate: Option<u32>,
 ) -> View {
-    let profile = profile::of(game, install.folder());
-    View::new(game, &profile, load(library, install), locale, display_rate)
+    let choices = load(library, install);
+    let profile = profile_for(library, game, install, &choices);
+    View::new(game, &profile, choices, locale, display_rate)
 }
 
 /// Keeps `choices` for that installation, without those its profile or its
@@ -247,10 +249,28 @@ pub fn choose(
     display_rate: Option<u32>,
     choices: Choices,
 ) -> std::io::Result<View> {
-    let profile = profile::of(game, install.folder());
-    let choices = pinned(install, choices).normalized(&profile);
+    let choices = pinned(install, choices);
+    let profile = profile_for(library, game, install, &choices);
+    let choices = choices.normalized(&profile);
     save(library, install, &choices)?;
     Ok(View::new(game, &profile, choices, locale, display_rate))
+}
+
+/// The profile of `game`, installed as `install`, run with `choices`. Only a
+/// backend that takes DLSS on MetalFX, with a runtime in Obelisk's `library`
+/// that has D3DMetal's NGX, has the installation searched for DLSS, which may
+/// read thousands of folders.
+fn profile_for(
+    library: &Path,
+    game: profile::Game<'_>,
+    install: Install<'_>,
+    choices: &Choices,
+) -> Profile {
+    let profile = profile::of(game, install.folder());
+    let dlss = choices.apply(&profile).takes(GraphicsOption::DlssOnMetalFx)
+        && crate::wine::ships_nvngx(&crate::voile::root(library))
+        && profile::ships_dlss(install.folder());
+    Profile { dlss, ..profile }
 }
 
 /// The engine the Windows installation `install` of `game` runs on from
@@ -314,6 +334,9 @@ pub struct Choices {
     /// `graphics`, so a file that keeps it still opens in an older build.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub compatibility: bool,
+    /// Only `Some(true)` is kept: no profile turns it on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dlss_on_metalfx: Option<bool>,
     /// A plain integer, so an older build still reads the file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub render_percent: Option<u32>,
@@ -342,6 +365,15 @@ pub struct Choices {
     /// the game starts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame_cap: Option<u32>,
+    /// Environment variables the player gives the game's Wine, over its
+    /// profile's. One Obelisk sets itself, or that loads code, is refused
+    /// as it is in a profile.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub variables: BTreeMap<String, String>,
+    /// How Wine loads the DLLs the player names, over its profile's, as
+    /// `WINEDLLOVERRIDES` spells it. A DLL Obelisk sets itself is refused.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub dll_overrides: BTreeMap<String, String>,
 }
 
 /// What translates a game's x86 code on one engine.
@@ -355,6 +387,8 @@ pub enum Translator {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GraphicsOption {
     RayTracing,
+    /// For a game whose installation ships DLSS.
+    DlssOnMetalFx,
     /// MetalFX Spatial upscales the picture its swapchain presents.
     MetalFxSpatial,
     /// Its swapchain queues at most one frame ahead of the screen.
@@ -400,7 +434,11 @@ pub const ENGINES: [EngineOffer; 2] = [
         graphics: &[
             GraphicsOffer {
                 graphics: Graphics::D3DMetal,
-                options: &[GraphicsOption::RayTracing, GraphicsOption::FrameCap],
+                options: &[
+                    GraphicsOption::RayTracing,
+                    GraphicsOption::DlssOnMetalFx,
+                    GraphicsOption::FrameCap,
+                ],
             },
             GraphicsOffer {
                 graphics: Graphics::Dxmt,
@@ -478,6 +516,7 @@ impl Choices {
             graphics,
             options: GraphicsOptions {
                 ray_tracing: self.ray_tracing.unwrap_or(options.ray_tracing),
+                dlss_on_metalfx: false,
             },
             compatibility: self.compatibility && offered.compatibility,
             metalfx_spatial: false,
@@ -491,8 +530,8 @@ impl Choices {
             bootstrapper: profile.bootstrapper.clone(),
             profile_arguments: profile.arguments.to_vec(),
             arguments: crate::wine::command_line(self.arguments.as_deref().unwrap_or_default()),
-            variables: profile.variables.clone(),
-            dll_overrides: profile.dll_overrides.clone(),
+            variables: over(profile.variables, self.allowed_variables()),
+            dll_overrides: over(profile.dll_overrides, self.allowed_overrides()),
             performance_hud: self.performance_hud,
             render_percent: self
                 .render_percent
@@ -508,6 +547,9 @@ impl Choices {
         settings.metalfx_spatial =
             self.metalfx_spatial && settings.takes(GraphicsOption::MetalFxSpatial);
         settings.low_latency = self.low_latency && settings.takes(GraphicsOption::LowLatency);
+        settings.options.dlss_on_metalfx = profile.dlss
+            && self.dlss_on_metalfx.unwrap_or(options.dlss_on_metalfx)
+            && settings.takes(GraphicsOption::DlssOnMetalFx);
         settings
     }
 
@@ -529,6 +571,8 @@ impl Choices {
             ray_tracing: (applied.options.ray_tracing != options.ray_tracing)
                 .then_some(applied.options.ray_tracing),
             compatibility: applied.compatibility,
+            dlss_on_metalfx: (applied.options.dlss_on_metalfx != options.dlss_on_metalfx)
+                .then_some(applied.options.dlss_on_metalfx),
             render_percent: (applied.render_percent != FULL_RENDER_PERCENT)
                 .then_some(applied.render_percent),
             metalfx_spatial: applied.metalfx_spatial,
@@ -540,13 +584,58 @@ impl Choices {
             game_mode: (applied.game_mode != default_game_mode(profile, applied.engine))
                 .then_some(applied.game_mode),
             frame_cap: self.frame_cap,
+            variables: changed(profile.variables, self.allowed_variables()),
+            dll_overrides: changed(profile.dll_overrides, self.allowed_overrides()),
         }
+    }
+
+    /// The player's variables a profile could set too, with a value that
+    /// fits on one line of the game's log and in an environment.
+    fn allowed_variables(&self) -> impl Iterator<Item = (String, String)> {
+        self.variables
+            .iter()
+            .filter(|(name, value)| {
+                profile::variable_allowed(name) && !value.contains(['\0', '\n', '\r'])
+            })
+            .map(|(name, value)| (name.clone(), value.clone()))
+    }
+
+    /// The player's DLL overrides a profile could set too, each DLL named as
+    /// a profile names it: in lower case and without `.dll`, which Wine finds
+    /// it by either way. So none names one of Obelisk's, and one replaces the
+    /// profile's override of its DLL however it is spelled.
+    fn allowed_overrides(&self) -> impl Iterator<Item = (String, String)> {
+        self.dll_overrides.iter().filter_map(|(dll, mode)| {
+            let lowered = dll.to_ascii_lowercase();
+            let bare = lowered.strip_suffix(".dll").unwrap_or(&lowered);
+            profile::dll_allowed(bare, mode).then(|| (bare.to_owned(), mode.clone()))
+        })
     }
 
     /// Whether the player changed nothing.
     fn is_empty(&self) -> bool {
         *self == Self::default()
     }
+}
+
+/// The profile's `own` entries with the player's `chosen` over them.
+fn over(
+    own: &BTreeMap<String, String>,
+    chosen: impl Iterator<Item = (String, String)>,
+) -> BTreeMap<String, String> {
+    let mut entries = own.clone();
+    entries.extend(chosen);
+    entries
+}
+
+/// The player's `chosen` entries the profile's `own` does not already give.
+fn changed(
+    own: &BTreeMap<String, String>,
+    chosen: impl Iterator<Item = (String, String)>,
+) -> BTreeMap<String, String> {
+    chosen
+        .filter(|(name, value)| own.get(name) != Some(value))
+        .collect()
 }
 
 /// What renders `profile`'s game on `engine` without choices: what its
@@ -607,6 +696,62 @@ fn pinned(install: Install<'_>, choices: Choices) -> Choices {
     }
 }
 
+/// The player's choices for the installation `install`, with DLSS on
+/// MetalFX off when its game failed early with it on after its player last
+/// chose, as the file `stopped` its Game session left says, and whether it is
+/// off for that. A player who turns it on again after keeps it.
+fn without_stopped_dlss_on_metalfx(
+    library: &Path,
+    install: Install<'_>,
+    stopped: &Path,
+) -> (Choices, bool) {
+    let modified = |path: &Path| fs::metadata(path).and_then(|file| file.modified()).ok();
+    let mut choices = load(library, install);
+    let Some(at) = modified(stopped) else {
+        return (choices, false);
+    };
+    if choices.dlss_on_metalfx != Some(true) {
+        return (choices, true);
+    }
+    let chosen = file(library, install).and_then(|file| modified(&file));
+    if chosen.is_some_and(|chosen| chosen > at) {
+        return (choices, false);
+    }
+    choices.dlss_on_metalfx = None;
+    (choices, true)
+}
+
+/// `of`, with DLSS on MetalFX off when the game failed early with it on, as
+/// the file `stopped` its Game session left says, and
+/// `dlss_on_metalfx_stopped` telling so. It changes no choice: the launch
+/// that reads them keeps it through `stop_dlss_on_metalfx`.
+pub(crate) fn of_after_stop(
+    library: &Path,
+    game: profile::Game<'_>,
+    install: Install<'_>,
+    locale: Option<&str>,
+    display_rate: Option<u32>,
+    stopped: &Path,
+) -> View {
+    let (choices, dlss_on_metalfx_stopped) =
+        without_stopped_dlss_on_metalfx(library, install, stopped);
+    let profile = profile_for(library, game, install, &choices);
+    View {
+        dlss_on_metalfx_stopped,
+        ..View::new(game, &profile, choices, locale, display_rate)
+    }
+}
+
+/// Keeps DLSS on MetalFX off in the choices for the installation `install`
+/// when `of_after_stop` turns it off.
+pub(crate) fn stop_dlss_on_metalfx(library: &Path, install: Install<'_>, stopped: &Path) {
+    let (choices, dlss_on_metalfx_stopped) =
+        without_stopped_dlss_on_metalfx(library, install, stopped);
+    if dlss_on_metalfx_stopped && choices != load(library, install) {
+        let _ = save(library, install, &choices);
+    }
+}
+
 /// Keeps `choices` for the installation `install`, but for the engine of one
 /// pinned to it. No choice at all leaves no file.
 fn save(library: &Path, install: Install<'_>, choices: &Choices) -> std::io::Result<()> {
@@ -650,6 +795,11 @@ pub struct View {
     /// whatever the player chose: its launch waits for one when an older one
     /// is in place.
     pub minimum_voile: Option<&'static str>,
+    /// Its installation ships DLSS, and its backend and runtime can run it on
+    /// MetalFX.
+    pub dlss: bool,
+    /// DLSS on MetalFX went off by itself: the game failed early with it on.
+    pub dlss_on_metalfx_stopped: bool,
 }
 
 impl View {
@@ -679,6 +829,8 @@ impl View {
             default_engine: profile.engine,
             default_graphics: ENGINES.map(|offer| default_graphics(profile, offer.engine)),
             minimum_voile: profile.minimum_voile,
+            dlss: profile.dlss,
+            dlss_on_metalfx_stopped: false,
         }
     }
 }
