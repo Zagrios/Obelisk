@@ -21,6 +21,7 @@ use std::{
 
 pub(crate) mod linux_engine;
 mod rosetta;
+pub(crate) use rosetta::dll_not_found;
 
 /// The user every prefix of CrossOver's Wine names its profile after.
 const USER: &str = "crossover";
@@ -741,6 +742,18 @@ pub(crate) fn forget_prerequisites(
         return Ok(());
     };
     rosetta::forget_prerequisites(&rosetta, forget)
+}
+
+/// Whether the prefix of `config`'s game ran any prerequisite, which only
+/// Rosetta's Wine runs.
+pub(crate) fn prerequisites_ran(config: &Config) -> bool {
+    config.settings.engine == Engine::Rosetta && rosetta::prerequisites_ran(&config.prefix)
+}
+
+/// Whether Rosetta's Wine in `config`'s runtime carries `dll`: a launch that
+/// did not find it puts its placeholder back by itself.
+pub(crate) fn carries(config: &Config, dll: &str) -> bool {
+    config.settings.engine == Engine::Rosetta && rosetta::carries(config, dll)
 }
 
 /// Deletes the prefixes of the uninstalled Windows installation `install`,

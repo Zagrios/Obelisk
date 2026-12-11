@@ -664,10 +664,22 @@ fn lost_placeholder(config: &Config) -> bool {
 
 /// The DLL's file name, when `line` of Wine's log says a program did not
 /// find it.
-fn dll_not_found(line: &str) -> Option<String> {
+pub(crate) fn dll_not_found(line: &str) -> Option<String> {
     let (_, found) = line.split_once(":err:module:import_dll Library ")?;
     let (dll, _) = found.split_once(" (which is needed by ")?;
     (found.ends_with(") not found") && !dll.contains(['/', '\\'])).then(|| dll.to_ascii_lowercase())
+}
+
+/// Whether the runtime carries `dll`, which a prefix then holds a placeholder
+/// for, in either architecture.
+pub(super) fn carries(config: &Config, dll: &str) -> bool {
+    let mut folders = backends(config);
+    folders.push(config.runtime.join(WINE_DLLS));
+    folders.iter().any(|folder| {
+        PLACEHOLDERS
+            .iter()
+            .any(|(architecture, _)| folder.join(architecture).join(dll).is_file())
+    })
 }
 
 /// Runs wineboot in the prefix and waits until its server stops writing the
@@ -727,6 +739,11 @@ fn ran_prerequisites(prefix: &Path) -> std::io::Result<BTreeSet<String>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeSet::new()),
         Err(error) => Err(error),
     }
+}
+
+/// Whether `prefix` ran any prerequisite.
+pub(super) fn prerequisites_ran(prefix: &Path) -> bool {
+    ran_prerequisites(prefix).is_ok_and(|ran| !ran.is_empty())
 }
 
 /// Records `ran` as the prerequisites `prefix` ran.

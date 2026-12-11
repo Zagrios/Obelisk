@@ -746,6 +746,10 @@ async fn run<L: Launch>(
         .prepare_host(session, &target, cloud.as_ref())
         .await?;
     let wine = launch.wine();
+    // What the last run went wrong on holds only until this one.
+    if let (Some(wine), Some(install)) = (&wine, &target.installation) {
+        crate::explain::forget(&wine.log, install);
+    }
     // A game in Wine for macOS reads the Mac's gamepads through the input
     // service while it runs.
     let input = wine
@@ -877,6 +881,22 @@ async fn run<L: Launch>(
     } else {
         None
     };
+    if let Some(wine) = session.wine.get().cloned().flatten()
+        && let Some(install) = target.installation.clone()
+    {
+        let end = crate::explain::End {
+            started,
+            seconds,
+            exit_code: status.code(),
+            exit_signal: std::os::unix::process::ExitStatusExt::signal(&status),
+            ended_by_obelisk: session.ended_by_obelisk.load(Ordering::Acquire),
+        };
+        let program = target.program.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::explain::record(&wine, &install, program.as_deref(), end)
+        })
+        .await;
+    }
     // After exit every write is best effort: finalization always runs, and a
     // success never turns into a failure.
     let _ = session.update(|r| {
