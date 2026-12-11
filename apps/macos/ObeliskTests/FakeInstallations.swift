@@ -99,6 +99,8 @@ final class FakeInstallations<Store: InstallationStorefront>: InstallationsBacke
     func launchSettings(_ receipt: InstallationReceipt<Store.GameID>) async throws -> LaunchSettings? { nil }
     func setLaunchSettings(_ receipt: InstallationReceipt<Store.GameID>, choices: LaunchChoices) async throws
         -> LaunchSettings? { nil }
+    func runFinding(_ receipt: InstallationReceipt<Store.GameID>) async -> RunFinding? { nil }
+    func fixRun(_ receipt: InstallationReceipt<Store.GameID>) async throws -> Bool { false }
 
     /// The actions Swift forwarded, without diagnostics or update settings
     /// and checks.

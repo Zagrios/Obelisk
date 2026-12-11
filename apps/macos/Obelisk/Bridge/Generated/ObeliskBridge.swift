@@ -721,6 +721,12 @@ public protocol AccountInstallationsProtocol: AnyObject, Sendable {
     func discard(installation: String) 
     
     /**
+     * Applies the fix of that finding from the game's next launch, and
+     * forgets the finding. Returns whether there was one.
+     */
+    func fixRun(installation: String) async throws  -> Bool
+    
+    /**
      * Installs what `offer` names, or updates the game's installation; a
      * Transfer of the game that stopped resumes instead. An offer of the
      * other storefront does nothing. `build` is the one its player chose
@@ -761,6 +767,12 @@ public protocol AccountInstallationsProtocol: AnyObject, Sendable {
     func maintainCloud(game: String, installation: String?) 
     
     /**
+     * What the last run of the Windows `installation` went wrong on, until
+     * its game launches again; `None` when its log told nothing plain.
+     */
+    func runFinding(installation: String) async  -> RunFinding?
+    
+    /**
      * Whether each newer build installs as soon as it is known, rather
      * than at the game's next launch.
      */
@@ -774,7 +786,7 @@ public protocol AccountInstallationsProtocol: AnyObject, Sendable {
     /**
      * Keeps `choices` as the player's launch settings of the Windows
      * `installation`, from its game's next launch, and returns them as they
-     * then apply.
+     * then apply. Its last run's finding goes.
      */
     func setLaunchSettings(installation: String, choices: LaunchChoices) async throws  -> LaunchSettings?
     
@@ -987,6 +999,26 @@ open func discard(installation: String)  {try! rustCall() {
 }
     
     /**
+     * Applies the fix of that finding from the game's next launch, and
+     * forgets the finding. Returns whether there was one.
+     */
+open func fixRun(installation: String)async throws  -> Bool  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_method_accountinstallations_fix_run(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(installation)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_i8,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_i8,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_i8,
+            liftFunc: FfiConverterBool.lift,
+            errorHandler: FfiConverterTypeGameSessionError_lift
+        )
+}
+    
+    /**
      * Installs what `offer` names, or updates the game's installation; a
      * Transfer of the game that stopped resumes instead. An offer of the
      * other storefront does nothing. `build` is the one its player chose
@@ -1080,6 +1112,27 @@ open func maintainCloud(game: String, installation: String?)  {try! rustCall() {
 }
     
     /**
+     * What the last run of the Windows `installation` went wrong on, until
+     * its game launches again; `None` when its log told nothing plain.
+     */
+open func runFinding(installation: String)async  -> RunFinding?  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_method_accountinstallations_run_finding(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(installation)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_rust_buffer,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_rust_buffer,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionTypeRunFinding.lift,
+            errorHandler: nil
+            
+        )
+}
+    
+    /**
      * Whether each newer build installs as soon as it is known, rather
      * than at the game's next launch.
      */
@@ -1107,7 +1160,7 @@ open func setDiagnostic(running: Bool)  {try! rustCall() {
     /**
      * Keeps `choices` as the player's launch settings of the Windows
      * `installation`, from its game's next launch, and returns them as they
-     * then apply.
+     * then apply. Its last run's finding goes.
      */
 open func setLaunchSettings(installation: String, choices: LaunchChoices)async throws  -> LaunchSettings?  {
     return
@@ -8675,6 +8728,7 @@ public struct LaunchChoices: Equatable, Hashable {
     public var graphics: LaunchGraphics?
     public var rayTracing: Bool?
     public var compatibility: Bool
+    public var dlssOnMetalfx: Bool?
     public var renderPercent: UInt32?
     public var metalfxSpatial: Bool
     public var lowLatency: Bool
@@ -8692,7 +8746,7 @@ public struct LaunchChoices: Equatable, Hashable {
     public init(
         /**
          * What the player adds to the game's command line, as typed.
-         */arguments: String? = nil, engine: LaunchEngine? = nil, graphics: LaunchGraphics? = nil, rayTracing: Bool? = nil, compatibility: Bool = false, renderPercent: UInt32? = nil, metalfxSpatial: Bool = false, lowLatency: Bool = false, emulateModes: Bool = false, scrollPercent: UInt16? = nil, performanceHud: Bool = false, gameMode: Bool? = nil, 
+         */arguments: String? = nil, engine: LaunchEngine? = nil, graphics: LaunchGraphics? = nil, rayTracing: Bool? = nil, compatibility: Bool = false, dlssOnMetalfx: Bool? = nil, renderPercent: UInt32? = nil, metalfxSpatial: Bool = false, lowLatency: Bool = false, emulateModes: Bool = false, scrollPercent: UInt16? = nil, performanceHud: Bool = false, gameMode: Bool? = nil, 
         /**
          * The most frames a second, 0 for the screen's refresh rate.
          */frameCap: UInt32? = nil) {
@@ -8701,6 +8755,7 @@ public struct LaunchChoices: Equatable, Hashable {
         self.graphics = graphics
         self.rayTracing = rayTracing
         self.compatibility = compatibility
+        self.dlssOnMetalfx = dlssOnMetalfx
         self.renderPercent = renderPercent
         self.metalfxSpatial = metalfxSpatial
         self.lowLatency = lowLatency
@@ -8732,6 +8787,7 @@ public struct FfiConverterTypeLaunchChoices: FfiConverterRustBuffer {
                 graphics: FfiConverterOptionTypeLaunchGraphics.read(from: &buf), 
                 rayTracing: FfiConverterOptionBool.read(from: &buf), 
                 compatibility: FfiConverterBool.read(from: &buf), 
+                dlssOnMetalfx: FfiConverterOptionBool.read(from: &buf), 
                 renderPercent: FfiConverterOptionUInt32.read(from: &buf), 
                 metalfxSpatial: FfiConverterBool.read(from: &buf), 
                 lowLatency: FfiConverterBool.read(from: &buf), 
@@ -8749,6 +8805,7 @@ public struct FfiConverterTypeLaunchChoices: FfiConverterRustBuffer {
         FfiConverterOptionTypeLaunchGraphics.write(value.graphics, into: &buf)
         FfiConverterOptionBool.write(value.rayTracing, into: &buf)
         FfiConverterBool.write(value.compatibility, into: &buf)
+        FfiConverterOptionBool.write(value.dlssOnMetalfx, into: &buf)
         FfiConverterOptionUInt32.write(value.renderPercent, into: &buf)
         FfiConverterBool.write(value.metalfxSpatial, into: &buf)
         FfiConverterBool.write(value.lowLatency, into: &buf)
@@ -8963,6 +9020,15 @@ public struct LaunchSettings: Equatable, Hashable {
      */
     public var compatibility: Bool
     /**
+     * The game's DLSS runs on MetalFX, on D3DMetal for a game that ships
+     * DLSS in a runtime that has D3DMetal's NGX: the backend then offers it.
+     */
+    public var dlssOnMetalfx: Bool
+    /**
+     * DLSS on MetalFX went off by itself: the game failed early with it on.
+     */
+    public var dlssOnMetalfxStopped: Bool
+    /**
      * The share of the screen's pixels the game renders at, in whole percent.
      */
     public var renderPercent: UInt32
@@ -9020,6 +9086,13 @@ public struct LaunchSettings: Equatable, Hashable {
          * `graphics`.
          */compatibility: Bool = false, 
         /**
+         * The game's DLSS runs on MetalFX, on D3DMetal for a game that ships
+         * DLSS in a runtime that has D3DMetal's NGX: the backend then offers it.
+         */dlssOnMetalfx: Bool = false, 
+        /**
+         * DLSS on MetalFX went off by itself: the game failed early with it on.
+         */dlssOnMetalfxStopped: Bool = false, 
+        /**
          * The share of the screen's pixels the game renders at, in whole percent.
          */renderPercent: UInt32, 
         /**
@@ -9058,6 +9131,8 @@ public struct LaunchSettings: Equatable, Hashable {
         self.graphics = graphics
         self.rayTracing = rayTracing
         self.compatibility = compatibility
+        self.dlssOnMetalfx = dlssOnMetalfx
+        self.dlssOnMetalfxStopped = dlssOnMetalfxStopped
         self.renderPercent = renderPercent
         self.metalfxSpatial = metalfxSpatial
         self.lowLatency = lowLatency
@@ -9091,6 +9166,8 @@ public struct FfiConverterTypeLaunchSettings: FfiConverterRustBuffer {
                 graphics: FfiConverterTypeLaunchGraphics.read(from: &buf), 
                 rayTracing: FfiConverterBool.read(from: &buf), 
                 compatibility: FfiConverterBool.read(from: &buf), 
+                dlssOnMetalfx: FfiConverterBool.read(from: &buf), 
+                dlssOnMetalfxStopped: FfiConverterBool.read(from: &buf), 
                 renderPercent: FfiConverterUInt32.read(from: &buf), 
                 metalfxSpatial: FfiConverterBool.read(from: &buf), 
                 lowLatency: FfiConverterBool.read(from: &buf), 
@@ -9110,6 +9187,8 @@ public struct FfiConverterTypeLaunchSettings: FfiConverterRustBuffer {
         FfiConverterTypeLaunchGraphics.write(value.graphics, into: &buf)
         FfiConverterBool.write(value.rayTracing, into: &buf)
         FfiConverterBool.write(value.compatibility, into: &buf)
+        FfiConverterBool.write(value.dlssOnMetalfx, into: &buf)
+        FfiConverterBool.write(value.dlssOnMetalfxStopped, into: &buf)
         FfiConverterUInt32.write(value.renderPercent, into: &buf)
         FfiConverterBool.write(value.metalfxSpatial, into: &buf)
         FfiConverterBool.write(value.lowLatency, into: &buf)
@@ -9627,6 +9706,64 @@ public func FfiConverterTypeRosettaPromptState_lift(_ buf: RustBuffer) throws ->
 #endif
 public func FfiConverterTypeRosettaPromptState_lower(_ value: RosettaPromptState) -> RustBuffer {
     return FfiConverterTypeRosettaPromptState.lower(value)
+}
+
+
+/**
+ * What a Windows game's last run went wrong on, as its log says, and the
+ * one change that may fix it.
+ */
+public struct RunFinding: Equatable, Hashable {
+    public var cause: RunCause
+    public var fix: RunFix?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(cause: RunCause, fix: RunFix?) {
+        self.cause = cause
+        self.fix = fix
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension RunFinding: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRunFinding: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RunFinding {
+        return
+            try RunFinding(
+                cause: FfiConverterTypeRunCause.read(from: &buf), 
+                fix: FfiConverterOptionTypeRunFix.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: RunFinding, into buf: inout [UInt8]) {
+        FfiConverterTypeRunCause.write(value.cause, into: &buf)
+        FfiConverterOptionTypeRunFix.write(value.fix, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRunFinding_lift(_ buf: RustBuffer) throws -> RunFinding {
+    return try FfiConverterTypeRunFinding.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRunFinding_lower(_ value: RunFinding) -> RustBuffer {
+    return FfiConverterTypeRunFinding.lower(value)
 }
 
 
@@ -14236,6 +14373,7 @@ public func FfiConverterTypeLaunchGraphics_lower(_ value: LaunchGraphics) -> Rus
 public enum LaunchGraphicsOption: Equatable, Hashable {
     
     case rayTracing
+    case dlssOnMetalFx
     case metalFxSpatial
     case lowLatency
     case frameCap
@@ -14262,11 +14400,13 @@ public struct FfiConverterTypeLaunchGraphicsOption: FfiConverterRustBuffer {
         
         case 1: return .rayTracing
         
-        case 2: return .metalFxSpatial
+        case 2: return .dlssOnMetalFx
         
-        case 3: return .lowLatency
+        case 3: return .metalFxSpatial
         
-        case 4: return .frameCap
+        case 4: return .lowLatency
+        
+        case 5: return .frameCap
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -14280,16 +14420,20 @@ public struct FfiConverterTypeLaunchGraphicsOption: FfiConverterRustBuffer {
             writeInt(&buf, Int32(1))
         
         
-        case .metalFxSpatial:
+        case .dlssOnMetalFx:
             writeInt(&buf, Int32(2))
         
         
-        case .lowLatency:
+        case .metalFxSpatial:
             writeInt(&buf, Int32(3))
         
         
-        case .frameCap:
+        case .lowLatency:
             writeInt(&buf, Int32(4))
+        
+        
+        case .frameCap:
+            writeInt(&buf, Int32(5))
         
         }
     }
@@ -14456,6 +14600,200 @@ public func FfiConverterTypeOnlineStatus_lift(_ buf: RustBuffer) throws -> Onlin
 #endif
 public func FfiConverterTypeOnlineStatus_lower(_ value: OnlineStatus) -> RustBuffer {
     return FfiConverterTypeOnlineStatus.lower(value)
+}
+
+
+
+
+public enum RunCause: Equatable, Hashable {
+    
+    /**
+     * Wine found no `dll`, which the game imports.
+     */
+    case missingDll(dll: String
+    )
+    case illegalInstruction
+    case deviceRemoved
+    case outOfMemory
+    /**
+     * The game asked DXMT for Direct3D 12.
+     */
+    case direct3D12
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension RunCause: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRunCause: FfiConverterRustBuffer {
+    typealias SwiftType = RunCause
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RunCause {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .missingDll(dll: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 2: return .illegalInstruction
+        
+        case 3: return .deviceRemoved
+        
+        case 4: return .outOfMemory
+        
+        case 5: return .direct3D12
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: RunCause, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .missingDll(dll):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(dll, into: &buf)
+            
+        
+        case .illegalInstruction:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .deviceRemoved:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .outOfMemory:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .direct3D12:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRunCause_lift(_ buf: RustBuffer) throws -> RunCause {
+    return try FfiConverterTypeRunCause.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRunCause_lower(_ value: RunCause) -> RustBuffer {
+    return FfiConverterTypeRunCause.lower(value)
+}
+
+
+
+/**
+ * A change applied from the game's next launch.
+ */
+
+public enum RunFix: Equatable, Hashable {
+    
+    /**
+     * The prefix runs its prerequisites again.
+     */
+    case prerequisites
+    case graphics(graphics: LaunchGraphics
+    )
+    /**
+     * The game moves to `engine`, which starts it in its own Wine prefix.
+     */
+    case engine(engine: LaunchEngine
+    )
+    case renderPercent(percent: UInt32
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension RunFix: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRunFix: FfiConverterRustBuffer {
+    typealias SwiftType = RunFix
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RunFix {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .prerequisites
+        
+        case 2: return .graphics(graphics: try FfiConverterTypeLaunchGraphics.read(from: &buf)
+        )
+        
+        case 3: return .engine(engine: try FfiConverterTypeLaunchEngine.read(from: &buf)
+        )
+        
+        case 4: return .renderPercent(percent: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: RunFix, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .prerequisites:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .graphics(graphics):
+            writeInt(&buf, Int32(2))
+            FfiConverterTypeLaunchGraphics.write(graphics, into: &buf)
+            
+        
+        case let .engine(engine):
+            writeInt(&buf, Int32(3))
+            FfiConverterTypeLaunchEngine.write(engine, into: &buf)
+            
+        
+        case let .renderPercent(percent):
+            writeInt(&buf, Int32(4))
+            FfiConverterUInt32.write(percent, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRunFix_lift(_ buf: RustBuffer) throws -> RunFix {
+    return try FfiConverterTypeRunFix.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRunFix_lower(_ value: RunFix) -> RustBuffer {
+    return FfiConverterTypeRunFix.lower(value)
 }
 
 
@@ -16627,6 +16965,30 @@ fileprivate struct FfiConverterOptionTypeRosettaPromptState: FfiConverterRustBuf
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeRunFinding: FfiConverterRustBuffer {
+    typealias SwiftType = RunFinding?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeRunFinding.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeRunFinding.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeRuntimeInstallState: FfiConverterRustBuffer {
     typealias SwiftType = RuntimeInstallState?
 
@@ -16955,6 +17317,30 @@ fileprivate struct FfiConverterOptionTypeLaunchGraphics: FfiConverterRustBuffer 
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeLaunchGraphics.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeRunFix: FfiConverterRustBuffer {
+    typealias SwiftType = RunFix?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeRunFix.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeRunFix.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -18521,6 +18907,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_obelisk_bridge_checksum_method_accountinstallations_discard() != 52529) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_obelisk_bridge_checksum_method_accountinstallations_fix_run() != 41858) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_obelisk_bridge_checksum_method_accountinstallations_install() != 3173) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -18539,13 +18928,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_obelisk_bridge_checksum_method_accountinstallations_maintain_cloud() != 65363) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_obelisk_bridge_checksum_method_accountinstallations_run_finding() != 13509) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_obelisk_bridge_checksum_method_accountinstallations_set_automatic_updates() != 42470) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_accountinstallations_set_diagnostic() != 46065) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_obelisk_bridge_checksum_method_accountinstallations_set_launch_settings() != 55881) {
+    if (uniffi_obelisk_bridge_checksum_method_accountinstallations_set_launch_settings() != 55489) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_accountinstallations_signed_out() != 26245) {

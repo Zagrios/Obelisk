@@ -19,6 +19,11 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
     @State private var launchSettings: LaunchSettingsModel?
     /// The Versions sheet of the build the page shows, while open.
     @State private var versions: GameVersionsModel?
+    /// What the installed Windows build's last run went wrong on.
+    @State private var runFinding: RunFinding?
+    /// DLSS on MetalFX went off by itself after the installed Windows build's
+    /// last run.
+    @State private var dlssOnMetalfxStopped = false
     @State private var isCompact = false
     @Environment(\.gameTransition) private var transition
     @Environment(\.storefrontBar) private var bar
@@ -100,6 +105,19 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         }
         .sheet(item: $launchSettings) { LaunchSettingsSheet(model: $0, gameName: name) }
         .sheet(item: $versions) { GameVersionsSheet(model: $0, gameName: name) }
+        // Read again as a Game session ends or the launch settings close; a
+        // launch clears the last finding, and so does a change of its settings.
+        .task(id: findingSource) {
+            // Another installation's finding and note never show meanwhile.
+            runFinding = nil
+            dlssOnMetalfxStopped = false
+            guard findingSource != nil, let receipt = installations.selectedReceipt else { return }
+            let found = await installations.runFinding(receipt)
+            let settings = try? await installations.launchSettings(receipt)
+            guard !Task.isCancelled else { return }
+            runFinding = found
+            dlssOnMetalfxStopped = settings.map { $0.dlssOnMetalfxStopped && !$0.dlssOnMetalfx } ?? false
+        }
     }
 
     /// Opens the Versions sheet of the build the page shows: what its
@@ -148,6 +166,25 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         }
     }
 
+    /// The installed Windows build whose finding and launch settings the page
+    /// notes, none while a game of the storefront runs or its launch settings
+    /// are open.
+    private var findingSource: String? {
+        guard !installations.sessions.isBusy, launchSettings == nil,
+              let receipt = installations.selectedReceipt, receipt.platform == .windows else { return nil }
+        return receipt.id
+    }
+
+    private var finding: GameRunFinding? {
+        guard let runFinding, let receipt = installations.selectedReceipt else { return nil }
+        return GameRunFinding(finding: runFinding, installation: receipt.id) { [installations] in
+            let fixed = try await installations.fixRun(receipt)
+            // Without a fix left to apply, the finding is gone too.
+            if !fixed { self.runFinding = nil }
+            return fixed
+        }
+    }
+
     private var hero: some View {
         HeroBackdrop {
             context.heroArtwork
@@ -171,7 +208,9 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
                 // other installed versions stand.
                 Color.clear.frame(height: Self.coverOverlap)
                     .overlay(alignment: .bottomLeading) { versionShelf(versions) }
-                GameLaunchRow(metrics: metrics, note: note) {
+                GameLaunchRow(metrics: metrics, note: note, finding: finding,
+                              wasStrained: !installations.sessions.isBusy
+                                  && installations.sessions.strainedGame == game.id) {
                     GamePageAction(installations: installations, gameName: name)
                     if let choice = installations.selectedBuildChoice {
                         GameBuildSwitch(choice: choice, choose: installations.chooseBuild)
@@ -278,7 +317,11 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
 
     /// Obelisk's note on the game, in Obelisk's language.
     private var note: String? {
-        gameNote(storefront: Model.Store.storefront, id: Model.Store.name(game.id), language: L10n.languageCode)
+        let notes = [
+            gameNote(storefront: Model.Store.storefront, id: Model.Store.name(game.id), language: L10n.languageCode),
+            dlssOnMetalfxStopped ? L10n.string("ui.game.dlss_on_metalfx_stopped") : nil,
+        ].compactMap { $0 }
+        return notes.isEmpty ? nil : notes.joined(separator: "\n\n")
     }
 
     private var metrics: GameMetrics {
