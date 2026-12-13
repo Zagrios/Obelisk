@@ -95,6 +95,9 @@ impl<'a> Selection<'a> {
                 supports_platform(&depot.os_list, platform)
                     && !(redistributable && SKIPPED_REDISTRIBUTABLES.contains(&depot.depot_id))
                     && (app.free_to_download
+                        // A package may grant a DLC app without listing its primary
+                        // depot separately. The DLC ownership check below still applies.
+                        || depot.dlc_app_id == Some(depot.depot_id)
                         || owned.depots.contains(&depot.depot_id)
                         || redistributable)
                     && depot.dlc_app_id.is_none_or(|dlc| owned.apps.contains(&dlc))
