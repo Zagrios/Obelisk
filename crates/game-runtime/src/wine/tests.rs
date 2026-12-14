@@ -1538,6 +1538,19 @@ fn a_placeholder_a_launch_found_missing_comes_back_before_the_next_one() {
 }
 
 #[test]
+fn mach9_repairs_a_missing_system32_dll_from_its_arm64x_libraries() {
+    let (_directory, root) = installation();
+    let mut config = recording_runtime(&root);
+    config.settings.engine = Engine::Arm64;
+    carried(&config, "lib/wine/aarch64-windows", "propsys.dll");
+    prefix_after_a_launch_without(&config, &root, "propsys.dll");
+
+    prepare_plain(&config, &root);
+
+    assert_eq!(calls(&root), ["wineboot --init", "wineboot --update"]);
+}
+
+#[test]
 fn a_32_bit_placeholder_or_a_backend_s_comes_back_too() {
     for (folder, dll) in [
         ("lib/wine/i386-windows", "propsys.dll"),
@@ -1862,7 +1875,7 @@ fn an_uninstalled_windows_game_loses_its_prefix_but_never_what_a_link_points_to(
 }
 
 #[test]
-fn uninstalling_removes_both_engines_prefixes_and_the_launch_settings() {
+fn uninstalling_removes_all_engines_prefixes_and_leaves_other_branches_alone() {
     let (_directory, root) = installation();
     let locations = locations(&root);
     let install = root.join("library/Games/Steam/steam-1245620-windows");
@@ -1870,6 +1883,12 @@ fn uninstalling_removes_both_engines_prefixes_and_the_launch_settings() {
     fs::create_dir_all(rosetta.prefix().join("drive_c")).unwrap();
     let linux = windows_of(&locations, ELDEN_RING, &install);
     fs::create_dir_all(linux.prefix().join("drive_c")).unwrap();
+    let arm = Engine::Arm64
+        .prefix(&locations.wine_prefixes, Install::new(&install))
+        .unwrap();
+    let branch = locations.wine_prefixes.join("steam-1245620-windows-arm64");
+    fs::create_dir_all(&branch).unwrap();
+    fs::create_dir_all(&arm).unwrap();
     let choices = crate::launch_settings::Choices {
         engine: Some(Engine::Rosetta),
         ..Default::default()
@@ -1891,19 +1910,24 @@ fn uninstalling_removes_both_engines_prefixes_and_the_launch_settings() {
     // The player moved the game back to Rosetta: the engine's folder still goes.
     remove(&locations, Install::new(&install)).unwrap().unwrap();
 
+    assert!(branch.is_dir());
+    assert!(!arm.exists());
     assert!(!rosetta.prefix().exists());
     assert!(!linux.prefix().parent().unwrap().exists());
     assert!(!settings.exists());
 }
 
 #[test]
-fn a_moved_installation_forgets_only_the_prerequisites_picked_in_its_rosetta_prefix() {
+fn a_moved_installation_forgets_the_selected_prerequisites_in_both_macos_prefixes() {
     let (_directory, root) = installation();
     let locations = locations(&root);
     let install = root.join("library/Games/GOG/gog-1207658924-windows");
     let prefix = locations.wine_prefixes.join("gog-1207658924-windows");
-    fs::create_dir_all(&prefix).unwrap();
-    fs::write(prefix.join("obelisk-prerequisites"), "gog:isi:1\nvcredist").unwrap();
+    let arm = macos::arm_prefix(&prefix).unwrap();
+    for folder in [&prefix, &arm] {
+        fs::create_dir_all(folder).unwrap();
+        fs::write(folder.join("obelisk-prerequisites"), "gog:isi:1\nvcredist").unwrap();
+    }
 
     forget_prerequisites(&locations, Install::new(&install), |id| {
         id.starts_with("gog:isi:")
@@ -1912,6 +1936,10 @@ fn a_moved_installation_forgets_only_the_prerequisites_picked_in_its_rosetta_pre
 
     assert_eq!(
         fs::read_to_string(prefix.join("obelisk-prerequisites")).unwrap(),
+        "vcredist"
+    );
+    assert_eq!(
+        fs::read_to_string(arm.join("obelisk-prerequisites")).unwrap(),
         "vcredist"
     );
     forget_prerequisites(&locations, Install::new(Path::new("/")), |_| true).unwrap();
@@ -2247,7 +2275,7 @@ fn the_arm64_engine_keeps_its_own_prefix_and_refuses_steam_without_its_bridge() 
 
     assert_eq!(
         adapter.prefix(Path::new("/prefixes/game")).unwrap(),
-        Path::new("/prefixes/game-arm64")
+        Path::new("/prefixes/arm64-game")
     );
     let locations = locations(root.path());
     for storefront in [&Behind as &dyn super::Furnisher, &Client] {
@@ -2275,11 +2303,38 @@ fn the_arm64_engine_places_its_steam_bridge_in_a_prefix() {
     // A file of another size, as an older bridge leaves, is replaced.
     fs::write(prefix.join("drive_c/windows/system32/steam.exe"), "old").unwrap();
 
-    arm64::place_bridge(&bridge, &prefix).unwrap();
+    // An upgrade can change the bytes without changing the file size.
+    fs::write(
+        prefix.join("drive_c/windows/system32/lsteamclient.dll"),
+        "AARCH64-windows",
+    )
+    .unwrap();
+    macos::mach9::place_bridge(&bridge, &prefix).unwrap();
 
     let read = |file: &str| fs::read_to_string(prefix.join("drive_c/windows").join(file)).unwrap();
     assert_eq!(read("system32/steam.exe"), "aarch64-windows");
     assert_eq!(read("syswow64/steam.exe"), "i386-windows");
     assert_eq!(read("system32/lsteamclient.dll"), "bridge");
     assert_eq!(read("syswow64/lsteamclient.dll"), "bridge");
+}
+
+#[test]
+fn mach9_starts_in_the_cloud_profile_with_the_bridge_outside_the_signed_wine() {
+    let (_directory, root) = installation();
+    let config = engine_config(&root, Engine::Arm64);
+    let (install, launched) = game(&root);
+    let target =
+        super::target::<Client>(&config, &plain(&install), &launched, HashMap::new(), None)
+            .unwrap();
+    assert_eq!(target.environment["USER"], "crossover");
+    assert_eq!(
+        Path::new(&target.environment["WINEDLLPATH"]),
+        config.runtime.join("bridge")
+    );
+    assert_eq!(config.architecture(), Architecture::Arm64);
+    assert!(!target.environment.contains_key("ROSETTA_ADVERTISE_AVX"));
+    assert_eq!(
+        config.adapter().libraries(&config),
+        config.runtime.join("lib/wine/aarch64-windows")
+    );
 }

@@ -220,7 +220,9 @@ fn inside(path: &str) -> bool {
 
 impl Known {
     fn allowed(&self) -> bool {
-        !self.name.is_empty()
+        // The ARM engine is experimental and always a player choice.
+        self.engine != Some(Engine::Arm64)
+            && !self.name.is_empty()
             && !self.note.is_empty()
             && (self.steam.is_some()
                 || self.epic.is_some()

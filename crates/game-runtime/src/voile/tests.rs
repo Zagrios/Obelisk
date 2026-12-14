@@ -48,6 +48,10 @@ fn lay(root: &Path, folder: &str, manifest: &str) {
     fs::create_dir_all(runtime.join("linux/wine/bin")).unwrap();
     fs::write(runtime.join("linux/engine/fexdarwin-run"), "engine").unwrap();
     fs::write(runtime.join("linux/wine/bin/wine"), "wine").unwrap();
+    fs::create_dir_all(runtime.join("arm64/bin")).unwrap();
+    for program in ["wine", "wineserver"] {
+        fs::write(runtime.join("arm64/bin").join(program), "mach9").unwrap();
+    }
     fs::write(runtime.join(MANIFEST), manifest).unwrap();
 }
 
@@ -179,15 +183,11 @@ fn a_withdrawn_release_runs_no_game_and_goes_with_the_others_replaced() {
         .join(","),
     );
     fs::create_dir_all(root.join(".unfinished")).unwrap();
-    fs::create_dir_all(root.join(ARM64)).unwrap();
     assert_eq!(runtime(root), Some(root.join("v1.0.0-1")));
 
     remove_replaced(root);
 
-    assert_eq!(
-        names(root),
-        [".unfinished", "arm64", "feed.json", "v1.0.0-1"]
-    );
+    assert_eq!(names(root), [".unfinished", "feed.json", "v1.0.0-1"]);
 }
 
 #[test]
@@ -387,7 +387,7 @@ async fn a_cancelled_install_stops_before_it_starts() {
 }
 
 #[tokio::test]
-async fn the_linux_runtime_comes_with_its_release() {
+async fn the_linux_and_arm_runtimes_come_with_their_release() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("Voile");
     let (archive, release) = release_archive(directory.path(), "v1.0.0-2", "v1.0.0-2");
@@ -397,6 +397,9 @@ async fn the_linux_runtime_comes_with_its_release() {
         .await
         .unwrap();
     assert_eq!(linux_runtime(&root), Some(root.join("v1.0.0-2/linux")));
+    let arm = arm64_runtime(&root).unwrap();
+    assert_eq!(arm, root.join("v1.0.0-2/arm64"));
+    assert_eq!(release_of(&arm).as_deref(), Some("v1.0.0-2"));
 }
 
 #[test]
@@ -586,4 +589,21 @@ fn a_beta_the_feed_no_longer_lists_is_still_left_without_beta_releases() {
         .join(","),
     );
     assert_eq!(runtime(root), Some(root.join("v1.0.0-3.beta1")));
+}
+
+#[test]
+fn mach9_follows_the_selected_release_and_never_uses_a_stale_engine() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    lay(root, "v1.0.0-1", r#"{"version":"v1.0.0-1"}"#);
+    lay(root, "v1.0.0-2", r#"{"version":"v1.0.0-2"}"#);
+    assert_eq!(arm64_runtime(root), Some(root.join("v1.0.0-2/arm64")));
+    fs::remove_dir_all(root.join("v1.0.0-2/arm64")).unwrap();
+    assert_eq!(arm64_runtime(root), None);
+    assert_eq!(runtime(root), Some(root.join("v1.0.0-2")));
+    lay(root, "current", "{}");
+    assert_eq!(arm64_runtime(root), Some(root.join("current/arm64")));
+    remove_replaced(root);
+    assert!(!root.join("v1.0.0-1").exists());
+    assert!(root.join("current/arm64/bin/wine").exists());
 }

@@ -34,6 +34,10 @@ pub struct Locations {
 }
 
 impl Locations {
+    pub(crate) fn voile(library: &Path) -> PathBuf {
+        library.join("Voile")
+    }
+
     pub fn new(library: &Path, bundle: &Path, home: &Path) -> Self {
         let helpers = bundle.join("Contents/Helpers/SteamNative");
         let steam_runtime_cache = home.join("Library/Caches/com.zagrios.obelisk/SteamRuntime");
@@ -49,7 +53,7 @@ impl Locations {
             helpers,
             steam_runtime_package: crate::valve::payload(&steam_runtime_cache),
             steam_runtime_cache,
-            voile: library.join("Voile"),
+            voile: Self::voile(library),
             wine_prefixes: library.join("Prefixes"),
             library: library.to_owned(),
             home: home.to_owned(),

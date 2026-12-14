@@ -247,19 +247,94 @@ fn a_windows_game_saves_under_its_prefix_profile() {
 }
 
 #[test]
-fn libraries_compare_by_their_bytes_across_blocks() {
-    let directory = tempfile::tempdir().unwrap();
-    let write = |name: &str, bytes: &[u8]| {
-        let path = directory.path().join(name);
-        fs::write(&path, bytes).unwrap();
-        path
+#[ignore = "uses a local Voile build and the Mach9 Steam probes"]
+fn mach9_readies_a_steam_prefix_and_starts_the_bridge_on_both_architectures() {
+    use crate::{
+        launch_settings, profile,
+        wine::{Engine, Install},
     };
-    let library = vec![7_u8; BLOCK as usize * 2 + 5];
-    let mut changed = library.clone();
-    *changed.last_mut().unwrap() = 8;
-    let original = write("original", &library);
+    let (_directory, root) = installation();
+    let locations = locations(&root);
+    let release = PathBuf::from(std::env::var_os("OBELISK_TEST_VOILE").unwrap());
+    let probes = PathBuf::from(std::env::var_os("OBELISK_TEST_PROBE").unwrap());
+    fs::create_dir_all(&locations.voile).unwrap();
+    fs::create_dir_all(&locations.home).unwrap();
+    std::os::unix::fs::symlink(&release, locations.voile.join("current")).unwrap();
+    let install = locations.library.join("Games/Steam/steam-42-windows");
+    fs::create_dir_all(&install).unwrap();
+    let receipt = receipt(&install, 42, "Game");
+    let view = launch_settings::choose(
+        &locations.library,
+        profile::Game::Steam { app_id: 42 },
+        Install::new(&install),
+        None,
+        None,
+        launch_settings::Choices {
+            engine: Some(Engine::Arm64),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(view.arm64_available);
+    for name in CLIENTS {
+        fs::copy(release.join("steam").join(name), install.join(name)).unwrap();
+    }
+    for arch in ["x86_64", "i686"] {
+        let program = install.join(format!("{arch}.exe"));
+        fs::copy(probes.join(format!("{arch}.exe")), &program).unwrap();
+        let request = crate::steam::prepare(
+            &locations,
+            &receipt,
+            receipt.windows(&locations).unwrap().as_ref(),
+            &target(&program, &[]),
+        )
+        .unwrap();
+        let config = request.config.wine.as_ref().unwrap();
+        assert_eq!(
+            config.prefix,
+            locations.wine_prefixes.join("arm64-steam-42-windows")
+        );
+        assert_eq!(
+            request.cloud.as_ref().unwrap().prefix.as_ref(),
+            Some(&config.prefix)
+        );
+        assert!(wine::profile(&config.prefix).is_dir());
+        assert!(!wine::profile(&config.prefix).join("Documents").is_symlink());
+        assert!(
+            fs::read_to_string(config.prefix.join("user.reg"))
+                .unwrap()
+                .contains("SteamClientDll64")
+        );
+        assert_eq!(request.target.arguments[0], HELPER);
+        let run = std::process::Command::new(&request.target.executable)
+            .args(&request.target.arguments)
+            .env_clear()
+            .envs(&request.target.environment)
+            .current_dir(&install)
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{arch} {:?} {}",
+            run.status,
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert!(
+            std::process::Command::new(config.runtime.join("bin/wineserver"))
+                .arg("-w")
+                .env("WINEPREFIX", &config.prefix)
+                .status()
+                .unwrap()
+                .success()
+        );
 
-    assert!(same_contents(&original, &write("copy", &library)).unwrap());
-    assert!(!same_contents(&original, &write("changed", &changed)).unwrap());
-    assert!(!same_contents(&original, &write("shorter", &library[1..])).unwrap());
+        let result = config.prefix.join("drive_c/mach9-bridge.ok");
+        let expected = if arch == "x86_64" {
+            "steamclient64.dll"
+        } else {
+            "steamclient.dll"
+        };
+        assert_eq!(fs::read_to_string(&result).unwrap(), expected);
+        fs::remove_file(result).unwrap();
+    }
 }

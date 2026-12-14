@@ -12,7 +12,7 @@
 //! withdrawn release. A development runtime that voile's install-dev.sh put
 //! in `current` takes precedence.
 //!
-//! The release also carries the Linux engine's runtime, in its `linux` folder.
+//! The Linux and ARM engines live inside that same release, in linux/ and arm64/.
 use crate::runtimes::{Standing, Update};
 use obelisk_core::transfer::CancelToken;
 use serde::Deserialize;
@@ -38,10 +38,6 @@ pub use feed::take_prereleases;
 const RELEASE: &str = include_str!("../voile-release.json");
 /// Where install-dev.sh puts a locally built runtime.
 const DEVELOPMENT: &str = "current";
-/// The arm64 engine's runtime in a root, which no release replaces.
-// Put there by hand for now: no release carries it, so nothing downloads
-// or updates it.
-pub(crate) const ARM64: &str = "arm64";
 /// What every release archive describes itself with.
 const MANIFEST: &str = "runtime.json";
 /// Unfinished work in the runtimes folder starts with this, and the next
@@ -130,15 +126,27 @@ fn holds(runtime: &Path, release: &str) -> bool {
     has_wine(runtime) && version(runtime).as_deref() == Some(release)
 }
 
-/// The Linux engine's runtime in `root`: the development runtime's, else the
-/// one inside the release Windows games run in.
-pub fn linux_runtime(root: &Path) -> Option<PathBuf> {
-    let development = root.join(DEVELOPMENT).join(LINUX);
-    if has_engine(&development) {
+/// The engine in the development runtime when built, else the one in
+/// the selected release. Never mix components of two releases.
+fn bundled(root: &Path, folder: &str, present: fn(&Path) -> bool) -> Option<PathBuf> {
+    let development = root.join(DEVELOPMENT).join(folder);
+    if present(&development) {
         return Some(development);
     }
-    let linux = newest(root, &Offer::read(root))?.1.join(LINUX);
-    has_engine(&linux).then_some(linux)
+    let engine = newest(root, &Offer::read(root))?.1.join(folder);
+    present(&engine).then_some(engine)
+}
+
+pub fn linux_runtime(root: &Path) -> Option<PathBuf> {
+    bundled(root, LINUX, has_engine)
+}
+
+/// Mach9 first shipped after the original two engines. An older release
+/// stays usable without it.
+pub(crate) fn arm64_runtime(root: &Path) -> Option<PathBuf> {
+    bundled(root, "arm64", |path| {
+        has_wine(path) && path.join("bin/wineserver").is_file()
+    })
 }
 
 /// The engine and the Wine it runs.
@@ -152,7 +160,7 @@ pub fn installed_release(root: &Path) -> Option<String> {
 }
 
 /// The Voile release `runtime` comes from: a Rosetta runtime, or the Linux
-/// engine's runtime inside one.
+/// or ARM engine's runtime inside one.
 pub(crate) fn release_of(runtime: &Path) -> Option<String> {
     version(runtime).or_else(|| version(runtime.parent()?))
 }
@@ -537,7 +545,6 @@ pub fn remove_replaced(root: &Path) {
         .map(|name| name.to_string_lossy().into_owned());
     remove_entries(root, |name| {
         name != DEVELOPMENT
-            && name != ARM64
             && Some(name) != kept.as_deref()
             && name != feed::KEPT
             && name != feed::PRERELEASES

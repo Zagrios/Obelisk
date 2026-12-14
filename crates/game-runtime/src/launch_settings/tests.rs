@@ -1191,7 +1191,7 @@ fn a_file_with_the_newer_choices_still_opens_in_an_older_build_with_its_own_choi
         }
     );
     assert_eq!(
-        load(library, Install::new(Path::new("/games/game"))),
+        load(library, OTHER, Install::new(Path::new("/games/game"))),
         choices
     );
 }
@@ -1206,7 +1206,7 @@ fn a_file_of_an_older_build_opens_without_the_newer_choices() {
     );
 
     assert_eq!(
-        load(library, Install::new(Path::new("/games/game"))),
+        load(library, OTHER, Install::new(Path::new("/games/game"))),
         Choices {
             arguments: Some("-windowed".into()),
             engine: Some(Engine::Linux),
@@ -1246,4 +1246,21 @@ fn a_chosen_engine_needs_no_profile() {
         engine(&library, OTHER, Install::new(&install)),
         Engine::Rosetta
     );
+}
+
+#[test]
+fn mach9_is_opt_in_and_xbox_keeps_an_engine_with_its_runtime() {
+    let pick = Choices {
+        engine: Some(Engine::Arm64),
+        ..Choices::default()
+    };
+    let view = chosen(OTHER, pick.clone());
+    assert!(!view.arm64_available, "no Mach9 installed in this library");
+    assert_eq!(view.settings.engine, Engine::Arm64);
+    assert_eq!(view.settings.graphics, Graphics::Dxmt);
+    assert_eq!(view.default_engine, Engine::Rosetta);
+    let xbox = chosen(Game::Xbox { product_id: "42" }, pick);
+    assert!(!xbox.arm64_available);
+    assert_eq!(xbox.settings.engine, Engine::Rosetta);
+    assert_eq!(xbox.choices.engine, None);
 }

@@ -134,6 +134,26 @@ fn an_entry_that_sets_what_a_profile_may_not_is_left_out() {
             "epic",
             Some(json!({"namespace": "n", "app_name": "a", "id": "i"})),
         ),
+        (
+            "a forced experimental engine",
+            "engine",
+            Some(json!("Arm64")),
+        ),
+        (
+            "the Steam bridge path",
+            "variables",
+            Some(json!({"WINEDLLPATH": "/tmp"})),
+        ),
+        (
+            "the Windows account",
+            "variables",
+            Some(json!({"USER": "other"})),
+        ),
+        (
+            "the Steam bridge",
+            "dll_overrides",
+            Some(json!({"lsteamclient": "n"})),
+        ),
         ("an unknown engine", "engine", Some(json!("Windows"))),
         (
             "one of Obelisk's variables",

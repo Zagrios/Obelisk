@@ -231,7 +231,14 @@ pub fn of(
     display_rate: Option<u32>,
 ) -> View {
     let profile = profile::of(game, install.folder());
-    View::new(game, &profile, load(library, install), locale, display_rate)
+    View::new(
+        library,
+        game,
+        &profile,
+        load(library, game, install),
+        locale,
+        display_rate,
+    )
 }
 
 /// Keeps `choices` for that installation, without those its profile or its
@@ -248,9 +255,16 @@ pub fn choose(
     choices: Choices,
 ) -> std::io::Result<View> {
     let profile = profile::of(game, install.folder());
-    let choices = pinned(install, choices).normalized(&profile);
+    let choices = pinned(game, install, choices).normalized(&profile);
     save(library, install, &choices)?;
-    Ok(View::new(game, &profile, choices, locale, display_rate))
+    Ok(View::new(
+        library,
+        game,
+        &profile,
+        choices,
+        locale,
+        display_rate,
+    ))
 }
 
 /// The engine the Windows installation `install` of `game` runs on from
@@ -259,7 +273,7 @@ pub fn choose(
 /// table does not name has its installation read for Easy Anti-Cheat, which
 /// blocks on a slow disk.
 pub(crate) fn engine(library: &Path, game: profile::Game<'_>, install: Install<'_>) -> Engine {
-    load(library, install)
+    load(library, game, install)
         .engine
         .unwrap_or_else(|| profile::engine(game, install.folder()))
 }
@@ -605,18 +619,20 @@ fn file(library: &Path, install: Install<'_>) -> Option<PathBuf> {
 /// The player's choices for the installation `install`, on the engine it is
 /// pinned to if it is. An installation without any, or whose file cannot be
 /// read, has none.
-fn load(library: &Path, install: Install<'_>) -> Choices {
+fn load(library: &Path, game: profile::Game<'_>, install: Install<'_>) -> Choices {
     let choices = file(library, install)
         .and_then(|file| fs::read(file).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
-    pinned(install, choices)
+    pinned(game, install, choices)
 }
 
 /// `choices` on the engine `install` is pinned to, when it is.
-fn pinned(install: Install<'_>, choices: Choices) -> Choices {
+fn pinned(game: profile::Game<'_>, install: Install<'_>, choices: Choices) -> Choices {
     Choices {
-        engine: install.engine().or(choices.engine),
+        engine: install.engine().or(choices.engine.filter(|engine| {
+            *engine != Engine::Arm64 || !matches!(game, profile::Game::Xbox { .. })
+        })),
         ..choices
     }
 }
@@ -656,6 +672,9 @@ pub fn remove(library: &Path, install: Install<'_>) -> std::io::Result<()> {
 pub struct View {
     pub settings: Settings,
     pub choices: Choices,
+    /// Only a compatible installation can opt in to Mach9. A previous
+    /// choice keeps its prefix if a Voile rollback takes the engine away.
+    pub arm64_available: bool,
     /// The engine its profile names.
     pub default_engine: Engine,
     /// What renders it on each engine without choices, in `ENGINES`' order.
@@ -672,6 +691,7 @@ impl View {
     /// refreshes at `display_rate`. The player's frame cap stays for a
     /// backend that takes one.
     fn new(
+        library: &Path,
         game: profile::Game<'_>,
         profile: &Profile,
         choices: Choices,
@@ -690,6 +710,8 @@ impl View {
         Self {
             settings,
             choices,
+            arm64_available: !matches!(game, profile::Game::Xbox { .. })
+                && Engine::arm64_available(library),
             default_engine: profile.engine,
             default_graphics: ENGINES.map(|offer| default_graphics(profile, offer.engine)),
             minimum_voile: profile.minimum_voile,

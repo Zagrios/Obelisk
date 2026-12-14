@@ -214,7 +214,9 @@ struct LaunchSettingsSheet: View {
                             gameModeRow(settings)
                         }
                     }
-                    ObeliskCard { scrollPercentRow(settings) }
+                    if settings.engine != .arm64 {
+                        ObeliskCard { scrollPercentRow(settings) }
+                    }
                     SheetSection(title: L10n.string("ui.launch_settings.cpu")) {
                         ObeliskCard { translatorRow }
                     }
