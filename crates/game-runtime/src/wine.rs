@@ -19,6 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod arm64;
 pub(crate) mod linux_engine;
 mod rosetta;
 
@@ -54,6 +55,9 @@ pub enum Engine {
     /// Voile's Wine for Linux, which voile-lkd's engine runs natively; for the
     /// games whose Launch settings name it.
     Linux,
+    /// A Wine built for arm64 macOS, whose FEX runs only the game's x86 code;
+    /// for the games whose Launch settings name it.
+    Arm64,
 }
 
 /// The graphics backend that renders a Windows game's Direct3D 10 to 12
@@ -475,6 +479,7 @@ impl Engine {
         match self {
             Self::Rosetta => &rosetta::RosettaWine,
             Self::Linux => &linux_engine::LinuxEngine,
+            Self::Arm64 => &arm64::Arm64Wine,
         }
     }
 
@@ -756,7 +761,7 @@ pub(crate) fn remove(
     Some(remove_prefixes(locations, install, &rosetta))
 }
 
-/// Deletes both engines' prefixes of the installation `install`, whose
+/// Deletes every engine's prefix of the installation `install`, whose
 /// Rosetta prefix is `rosetta`, then its launch settings.
 fn remove_prefixes(
     locations: &crate::Locations,
@@ -764,7 +769,7 @@ fn remove_prefixes(
     rosetta: &Path,
 ) -> Result<(), obelisk_core::installation::RemovalFailure> {
     use obelisk_core::installation::RemovalFailure;
-    for engine in [Engine::Linux, Engine::Rosetta] {
+    for engine in [Engine::Linux, Engine::Arm64, Engine::Rosetta] {
         let adapter = engine.adapter();
         let prefix = adapter
             .prefix(rosetta)

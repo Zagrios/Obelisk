@@ -14102,6 +14102,10 @@ public enum LaunchEngine: Equatable, Hashable {
      * Wine for Linux, in voile-lkd's engine.
      */
     case linux
+    /**
+     * Wine for arm64 macOS, with FEX inside it.
+     */
+    case arm64
 
 
 
@@ -14127,6 +14131,8 @@ public struct FfiConverterTypeLaunchEngine: FfiConverterRustBuffer {
         
         case 2: return .linux
         
+        case 3: return .arm64
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -14141,6 +14147,10 @@ public struct FfiConverterTypeLaunchEngine: FfiConverterRustBuffer {
         
         case .linux:
             writeInt(&buf, Int32(2))
+        
+        
+        case .arm64:
+            writeInt(&buf, Int32(3))
         
         }
     }

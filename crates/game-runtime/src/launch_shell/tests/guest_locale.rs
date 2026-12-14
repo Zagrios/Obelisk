@@ -116,6 +116,7 @@ fn runtime_for(locations: &Locations, install: &Path, engine: Engine) -> PathBuf
             fs::write(prefix.join("system.reg"), "registry").unwrap();
             runtime
         }
+        Engine::Arm64 => unreachable!("these tests start no game on it"),
     }
 }
 

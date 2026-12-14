@@ -66,7 +66,7 @@ const GAME_BUNDLE_VARIABLE: &str = "WINE_OBELISK_GAME_BUNDLE";
 /// Wine for macOS, under Rosetta.
 pub(super) struct RosettaWine;
 
-static FACTS: Facts = Facts {
+pub(super) static FACTS: Facts = Facts {
     name: "wine-macos",
     // It ships with the Linux engine's host programs, in every runtime.
     input_service: Some("linux/engine/obelisk-input"),
@@ -292,7 +292,7 @@ impl Adapter for RosettaWine {
     }
 }
 
-fn wine(config: &Config) -> PathBuf {
+pub(super) fn wine(config: &Config) -> PathBuf {
     config.runtime.join("bin/wine")
 }
 
@@ -462,7 +462,7 @@ fn overrides(config: &Config) -> String {
     config.with_profile_overrides(own)
 }
 
-fn environment(config: &Config) -> HashMap<String, String> {
+pub(super) fn environment(config: &Config) -> HashMap<String, String> {
     let mut environment = HashMap::from([
         (
             "WINEPREFIX".to_owned(),
@@ -842,7 +842,7 @@ fn visual_cpp_installer(program: &Path) -> bool {
 
 /// Waits for, or stops, the Wine server of `prefix`. Neither starts a server,
 /// so no Wine setting is needed.
-fn wineserver(runtime: &Path, prefix: &Path, argument: &str) -> Result<(), Error> {
+pub(super) fn wineserver(runtime: &Path, prefix: &Path, argument: &str) -> Result<(), Error> {
     Command::new(runtime.join("bin/wineserver"))
         .arg(argument)
         .env_clear()

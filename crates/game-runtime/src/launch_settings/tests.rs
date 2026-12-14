@@ -332,7 +332,7 @@ fn the_view_shows_each_engine_s_defaults_and_the_player_s_choices() {
     assert_eq!(view.default_engine, Engine::Linux);
     assert_eq!(
         view.default_graphics,
-        [Graphics::D3DMetal, Graphics::D3DMetal]
+        [Graphics::D3DMetal, Graphics::D3DMetal, Graphics::Dxmt]
     );
 }
 
@@ -524,10 +524,20 @@ fn each_engine_has_its_translator_and_each_backend_its_options() {
                     GraphicsOption::FrameCap,
                 ],
                 (Engine::Linux, _) => &[GraphicsOption::LowLatency, GraphicsOption::FrameCap],
+                (Engine::Arm64, _) => unreachable!("checked below"),
             };
             assert_eq!(options, expected, "{engine:?} {graphics:?}");
         }
     }
+    assert_eq!(offer(Engine::Arm64).translator, Translator::Fex);
+    assert_eq!(
+        offer(Engine::Arm64)
+            .graphics(Graphics::Dxmt)
+            .unwrap()
+            .options,
+        [GraphicsOption::MetalFxSpatial, GraphicsOption::FrameCap]
+    );
+    assert!(offer(Engine::Arm64).graphics(Graphics::D3DMetal).is_none());
 }
 
 #[test]
@@ -883,7 +893,7 @@ fn the_engine_alone_is_the_launch_settings_engine() {
         );
         let other = match engine_without_choice {
             Engine::Rosetta => Engine::Linux,
-            Engine::Linux => Engine::Rosetta,
+            Engine::Linux | Engine::Arm64 => Engine::Rosetta,
         };
         let choices = Choices {
             engine: Some(other),

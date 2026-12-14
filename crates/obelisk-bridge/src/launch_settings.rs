@@ -91,6 +91,8 @@ pub enum LaunchEngine {
     Rosetta,
     /// Wine for Linux, in voile-lkd's engine.
     Linux,
+    /// Wine for arm64 macOS, with FEX inside it.
+    Arm64,
 }
 
 /// What renders a Windows game's Direct3D.
@@ -253,6 +255,7 @@ impl From<Engine> for LaunchEngine {
         match engine {
             Engine::Rosetta => Self::Rosetta,
             Engine::Linux => Self::Linux,
+            Engine::Arm64 => Self::Arm64,
         }
     }
 }
@@ -262,6 +265,7 @@ impl From<LaunchEngine> for Engine {
         match engine {
             LaunchEngine::Rosetta => Self::Rosetta,
             LaunchEngine::Linux => Self::Linux,
+            LaunchEngine::Arm64 => Self::Arm64,
         }
     }
 }
@@ -325,6 +329,11 @@ mod tests {
                     LaunchTranslator::Fex,
                     LaunchGraphics::Dxmt
                 ),
+                (
+                    LaunchEngine::Arm64,
+                    LaunchTranslator::Fex,
+                    LaunchGraphics::Dxmt
+                ),
             ]
         );
         assert_eq!(
@@ -339,7 +348,7 @@ mod tests {
             .iter()
             .map(|offer| offer.lowest_render_percent)
             .collect();
-        assert_eq!(lowest, [None, Some(1)]);
+        assert_eq!(lowest, [None, Some(1), None]);
     }
 
     /// The settings `choices` give a game without a profile, kept in an
@@ -414,7 +423,7 @@ mod tests {
             .iter()
             .map(|offer| offer.emulate_modes)
             .collect();
-        assert_eq!(offered, [true, false]);
+        assert_eq!(offered, [true, false, false]);
     }
 
     #[test]

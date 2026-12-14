@@ -393,7 +393,7 @@ pub struct GraphicsOffer {
 /// resolution, and its Wine renders through OpenGL too; the Linux engine's
 /// render servers take low input delay and a frame cap, and its Wine has
 /// Neptune's Direct3D alone.
-pub const ENGINES: [EngineOffer; 2] = [
+pub const ENGINES: [EngineOffer; 3] = [
     EngineOffer {
         engine: Engine::Rosetta,
         translator: Translator::Rosetta,
@@ -432,6 +432,20 @@ pub const ENGINES: [EngineOffer; 2] = [
         // wsd keeps the desktop at 640x480 pixels or more: on a Retina MacBook, below about 25 gives the same one.
         lowest_render_percent: Some(1),
         game_mode: true,
+        compatibility: false,
+        emulate_modes: false,
+    },
+    // Its runtime's DXMT reads the same DXMT_CONFIG and MetalFX variable as
+    // Voile's; a low-latency option is not known to reach it.
+    EngineOffer {
+        engine: Engine::Arm64,
+        translator: Translator::Fex,
+        graphics: &[GraphicsOffer {
+            graphics: Graphics::Dxmt,
+            options: &[GraphicsOption::MetalFxSpatial, GraphicsOption::FrameCap],
+        }],
+        lowest_render_percent: None,
+        game_mode: false,
         compatibility: false,
         emulate_modes: false,
     },

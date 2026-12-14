@@ -154,7 +154,7 @@ fn engine_config(root: &Path, engine: Engine) -> Config {
 fn windows_side(config: &Config, target: &Target) -> (Vec<String>, Vec<(String, String)>) {
     use super::linux_engine::tests::{guest_command, options};
     match config.settings.engine {
-        Engine::Rosetta => (
+        Engine::Rosetta | Engine::Arm64 => (
             target.arguments.clone(),
             target.environment.clone().into_iter().collect(),
         ),
@@ -396,7 +396,7 @@ fn a_profile_s_variables_and_dll_overrides_take_effect_on_either_engine() {
             offer.engine
         );
         let own = match offer.engine {
-            Engine::Rosetta => "mscoree,mshtml=;winemenubuilder.exe=d",
+            Engine::Rosetta | Engine::Arm64 => "mscoree,mshtml=;winemenubuilder.exe=d",
             Engine::Linux => "mscoree,mshtml=;winemenubuilder.exe=d;d3d11,dxgi,d3d12=n",
         };
         assert_eq!(
@@ -568,7 +568,9 @@ fn a_private_file_is_read_through_the_z_drive_on_rosetta_and_from_the_c_drive_on
         let (folder, path) = private_file(&config, "ownership.bin", b"token").unwrap();
 
         let file = match config.settings.engine {
-            Engine::Rosetta => PathBuf::from(path.strip_prefix("Z:").unwrap().replace('\\', "/")),
+            Engine::Rosetta | Engine::Arm64 => {
+                PathBuf::from(path.strip_prefix("Z:").unwrap().replace('\\', "/"))
+            }
             Engine::Linux => config
                 .prefix
                 .join("drive_c")
@@ -2229,4 +2231,55 @@ fn what_a_game_session_shares_reaches_the_unix_side_of_either_engine_s_wine() {
             .iter()
             .all(|bind| !bind.starts_with("/run/obelisk-session"))
     );
+}
+
+#[test]
+fn the_arm64_engine_keeps_its_own_prefix_and_refuses_steam_without_its_bridge() {
+    let root = tempfile::tempdir().unwrap();
+    let config = Config {
+        settings: Settings {
+            engine: Engine::Arm64,
+            ..Settings::default()
+        },
+        ..config(root.path())
+    };
+    let adapter = config.adapter();
+
+    assert_eq!(
+        adapter.prefix(Path::new("/prefixes/game")).unwrap(),
+        Path::new("/prefixes/game-arm64")
+    );
+    let locations = locations(root.path());
+    for storefront in [&Behind as &dyn super::Furnisher, &Client] {
+        assert_eq!(
+            adapter.ready(&config, &locations, storefront),
+            Err(Error::WineUnavailable)
+        );
+    }
+    assert!(!config.prefix.exists());
+}
+
+#[test]
+fn the_arm64_engine_places_its_steam_bridge_in_a_prefix() {
+    let root = tempfile::tempdir().unwrap();
+    let (bridge, prefix) = (root.path().join("bridge"), root.path().join("prefix"));
+    for (from, to) in [
+        ("aarch64-windows", "drive_c/windows/system32"),
+        ("i386-windows", "drive_c/windows/syswow64"),
+    ] {
+        fs::create_dir_all(bridge.join(from)).unwrap();
+        fs::create_dir_all(prefix.join(to)).unwrap();
+        fs::write(bridge.join(from).join("steam.exe"), from).unwrap();
+        fs::write(bridge.join(from).join("lsteamclient.dll"), "bridge").unwrap();
+    }
+    // A file of another size, as an older bridge leaves, is replaced.
+    fs::write(prefix.join("drive_c/windows/system32/steam.exe"), "old").unwrap();
+
+    arm64::place_bridge(&bridge, &prefix).unwrap();
+
+    let read = |file: &str| fs::read_to_string(prefix.join("drive_c/windows").join(file)).unwrap();
+    assert_eq!(read("system32/steam.exe"), "aarch64-windows");
+    assert_eq!(read("syswow64/steam.exe"), "i386-windows");
+    assert_eq!(read("system32/lsteamclient.dll"), "bridge");
+    assert_eq!(read("syswow64/lsteamclient.dll"), "bridge");
 }
