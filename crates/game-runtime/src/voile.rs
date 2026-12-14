@@ -38,6 +38,10 @@ pub use feed::take_prereleases;
 const RELEASE: &str = include_str!("../voile-release.json");
 /// Where install-dev.sh puts a locally built runtime.
 const DEVELOPMENT: &str = "current";
+/// The arm64 engine's runtime in a root, which no release replaces.
+// Put there by hand for now: no release carries it, so nothing downloads
+// or updates it.
+pub(crate) const ARM64: &str = "arm64";
 /// What every release archive describes itself with.
 const MANIFEST: &str = "runtime.json";
 /// Unfinished work in the runtimes folder starts with this, and the next
@@ -533,6 +537,7 @@ pub fn remove_replaced(root: &Path) {
         .map(|name| name.to_string_lossy().into_owned());
     remove_entries(root, |name| {
         name != DEVELOPMENT
+            && name != ARM64
             && Some(name) != kept.as_deref()
             && name != feed::KEPT
             && name != feed::PRERELEASES

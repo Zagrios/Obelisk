@@ -179,11 +179,15 @@ fn a_withdrawn_release_runs_no_game_and_goes_with_the_others_replaced() {
         .join(","),
     );
     fs::create_dir_all(root.join(".unfinished")).unwrap();
+    fs::create_dir_all(root.join(ARM64)).unwrap();
     assert_eq!(runtime(root), Some(root.join("v1.0.0-1")));
 
     remove_replaced(root);
 
-    assert_eq!(names(root), [".unfinished", "feed.json", "v1.0.0-1"]);
+    assert_eq!(
+        names(root),
+        [".unfinished", "arm64", "feed.json", "v1.0.0-1"]
+    );
 }
 
 #[test]
