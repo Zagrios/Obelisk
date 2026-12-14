@@ -1,7 +1,7 @@
-//! A Steam game's build for one Platform and language: the depots the
-//! account's licenses select, the public manifest of each and the keys to
-//! download them. The Mac pick, the update check and the download all read a
-//! build from here.
+//! A Steam game's build for one Platform, language and branch: the depots
+//! the account's licenses select, the manifest of each on the branch and the
+//! keys to download them. The Mac pick, the update check and the download all
+//! read a build from here.
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     ops::RangeInclusive,
@@ -36,7 +36,7 @@ const SKIPPED_REDISTRIBUTABLES: RangeInclusive<u32> = 229_000..=229_012;
 /// What a pick of a native Mac build read, by depot and manifest.
 pub(super) type Kept = HashMap<(u32, u64), CachedManifest>;
 
-/// Names one immutable build: its app, and the public manifest of each depot a
+/// Names one immutable build: its app, and the manifest of each depot a
 /// download installs, in the order it installs them. A pick files its verdict
 /// and what it read under it, and the download takes them back by it. It
 /// carries no Platform: a game whose two builds share every depot names both
@@ -48,24 +48,42 @@ pub(super) struct Revision {
     manifests: Vec<(u32, u64)>,
 }
 
-/// The depots the account's licenses select of an app for a Platform and a
-/// language. It reads nothing from Steam: the game's page and the builds
-/// offered ask for nothing more.
+/// The depots the account's licenses select of an app for a Platform, a
+/// language and a branch. It reads nothing from Steam: the game's page and
+/// the builds offered ask for nothing more.
 pub(super) struct Selection<'a> {
     app: &'a AppInfo,
     depots: Vec<&'a DepotInfo>,
+    /// The branch whose manifests it takes, none for `public`.
+    branch: Option<&'a str>,
 }
 
 impl<'a> Selection<'a> {
-    /// A game that does not ship for `platform`, or whose depots the licenses
-    /// do not grant, selects nothing.
+    /// The depots of the public branch, which every player gets.
     pub(super) fn of(
         app: &'a AppInfo,
         owned: &ContentLicenses,
         platform: Platform,
         language: &str,
     ) -> Self {
-        let selected = |depots| Self { app, depots };
+        Self::on(app, owned, platform, language, None)
+    }
+
+    /// The depots of `branch`, none for `public`. A game that does not ship
+    /// for `platform`, or whose depots the licenses do not grant, selects
+    /// nothing.
+    pub(super) fn on(
+        app: &'a AppInfo,
+        owned: &ContentLicenses,
+        platform: Platform,
+        language: &str,
+        branch: Option<&'a str>,
+    ) -> Self {
+        let selected = |depots| Self {
+            app,
+            depots,
+            branch,
+        };
         if !supports_platform(&app.os_list, platform) {
             return selected(Vec::new());
         }
@@ -80,7 +98,7 @@ impl<'a> Selection<'a> {
                         || owned.depots.contains(&depot.depot_id)
                         || redistributable)
                     && depot.dlc_app_id.is_none_or(|dlc| owned.apps.contains(&dlc))
-                    && (depot.public_manifest.is_some() || depot.shared_from_app.is_some())
+                    && (depot.manifest_on(branch).is_some() || depot.shared_from_app.is_some())
             })
             .collect();
         // Shared asset depots often have no OS restriction. They do not establish
@@ -134,12 +152,12 @@ impl<'a> Selection<'a> {
         self.depots.is_empty()
     }
 
-    /// What PICS says the selected depots weigh; a depot that states none
-    /// counts for nothing.
+    /// What PICS says the selected depots weigh on its branch; a depot that
+    /// states none counts for nothing.
     pub(super) fn size_bytes(&self) -> u64 {
         self.depots
             .iter()
-            .filter_map(|depot| depot.size_bytes)
+            .filter_map(|depot| depot.manifest_on(self.branch)?.1)
             .sum()
     }
 
@@ -155,9 +173,10 @@ impl<'a> Selection<'a> {
         sources.into_iter().collect()
     }
 
-    /// Reads each depot's public manifest, from its source app for a shared
-    /// depot without one of its own. A depot with no public manifest is left
-    /// out. `sources` holds the apps `sources` named.
+    /// Reads each depot's manifest on its branch, else its public one, from
+    /// its source app's public branch for a shared depot without one of its
+    /// own. A depot with neither is left out. `sources` holds the apps
+    /// `sources` named.
     ///
     /// Fails `CmError::MissingApp` when `sources` lacks one, and
     /// `backend.steam.client.sharedManifestMissing` when a source lists no
@@ -166,19 +185,32 @@ impl<'a> Selection<'a> {
         let app = self.app;
         let mut depots = Vec::new();
         for depot in &self.depots {
-            let Some(manifest_id) = public_manifest(app, depot, sources)? else {
-                continue;
+            // A manifest of the branch's own needs it named for its request code.
+            let on_branch = self
+                .branch
+                .and_then(|branch| Some((branch, depot.branch_manifests.get(branch)?)));
+            let (manifest_id, branch, size_bytes) = match on_branch {
+                Some((branch, manifest)) => (
+                    manifest.manifest_id,
+                    Some(branch.to_owned()),
+                    manifest.size_bytes,
+                ),
+                None => match public_manifest(app, depot, sources)? {
+                    Some(manifest_id) => (manifest_id, None, depot.size_bytes),
+                    None => continue,
+                },
             };
             depots.push(Depot {
                 depot_id: depot.depot_id,
                 manifest_id,
+                branch,
                 key_app: if is_redistributable(depot) {
                     COMMON_REDISTRIBUTABLES
                 } else {
                     app.app_id
                 },
                 authorizing_app: content_authorizing_app(app, depot),
-                estimated_bytes: depot.size_bytes.unwrap_or(0),
+                estimated_bytes: size_bytes.unwrap_or(0),
             });
         }
         Ok(Build {
@@ -189,7 +221,7 @@ impl<'a> Selection<'a> {
 }
 
 impl Client {
-    /// `selection` at its public manifests. The source apps come in one query
+    /// `selection` at its branch's manifests. The source apps come in one query
     /// through the app info cache, so a second build of the same game asks
     /// Steam nothing.
     pub(super) async fn build_of(&self, selection: Selection<'_>) -> Result<Build, ClientError> {
@@ -198,7 +230,7 @@ impl Client {
     }
 }
 
-/// A selection at its public manifests. It holds no secret.
+/// A selection at its branch's manifests. It holds no secret.
 pub(super) struct Build {
     app_id: u32,
     depots: Vec<Depot>,
@@ -268,12 +300,13 @@ impl Build {
     }
 }
 
-/// One depot of a build at its public manifest, with the apps Steam answers
-/// for it.
+/// One depot of a build at its manifest, with the apps Steam answers for it.
 #[derive(Debug)]
 pub(super) struct Depot {
     depot_id: u32,
     manifest_id: u64,
+    /// The branch the manifest is of, when not the public one.
+    branch: Option<String>,
     /// Whose key Steam gives: the Common Redistributables' for their depots,
     /// else the game's.
     key_app: u32,
@@ -301,6 +334,7 @@ impl Depot {
         Ok(PreparedDepot {
             depot_id: self.depot_id,
             manifest_id: self.manifest_id,
+            branch: self.branch.clone(),
             authorizing_app: self.authorizing_app,
             key,
             estimated_bytes: self.estimated_bytes,
@@ -314,6 +348,8 @@ impl Depot {
 pub(super) struct PreparedDepot {
     pub(super) depot_id: u32,
     pub(super) manifest_id: u64,
+    /// The branch the manifest is of, when not the public one.
+    pub(super) branch: Option<String>,
     pub(super) authorizing_app: u32,
     pub(super) key: [u8; 32],
     pub(super) estimated_bytes: u64,
@@ -324,9 +360,14 @@ pub(super) struct PreparedDepot {
 impl PreparedDepot {
     /// A fresh code to download the depot's manifest from the CDN.
     pub(super) async fn request_code(&self, cm: &SteamConnection) -> Result<u64, ClientError> {
-        cm.manifest_request_code(self.depot_id, self.authorizing_app, self.manifest_id)
-            .await
-            .map_err(Into::into)
+        cm.manifest_request_code(
+            self.depot_id,
+            self.authorizing_app,
+            self.manifest_id,
+            self.branch.as_deref(),
+        )
+        .await
+        .map_err(Into::into)
     }
 
     /// How a CDN server that refuses the depot is authorized over the CM.

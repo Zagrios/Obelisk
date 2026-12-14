@@ -13,6 +13,8 @@ Raise both numbers in the change that alters anything below, whichever repositor
 
 An addition that Obelisk makes only when the player asked for it, and that a runtime without it ignores, keeps the contract too. `wsd --render-percent` is one: a Voile release that predates it ignores the argument and the game renders at all of the screen's pixels.
 
+So does a part only one storefront's games need, when their launch looks for it first. Xbox games are the case: their launch refuses a release whose Wine has no `xgameruntime.dll`, and asks the player to update Voile. Such a release also predates everything else an Xbox game relies on, listed below, and no other game relies on any of it.
+
 A release of a new contract reaches only the Obelisk builds of that contract. Older builds stay on the last release of theirs until Sparkle updates them.
 
 ## What it covers
@@ -34,6 +36,7 @@ A release of a new contract reaches only the Obelisk builds of that contract. Ol
 - `linux/guest/steam-hostpid.so`, preloaded in the guest
 - `linux/graphics/libexec/virgl_render_server`, `linux/graphics/dxmt-native.framework`
 - `linux/graphics/x86_64/{bin/virgl_test_server, libexec/virgl_render_server, lib/libd3dmetal-native.dylib}`
+- `lib/wine/x86_64-windows/xgameruntime.dll` and `linux/wine/lib/wine/x86_64-windows/xgameruntime.dll`, the Xbox runtime of each engine's Wine: an Xbox game's launch refuses a release without it
 
 ### What Obelisk's Wine reads
 
@@ -52,6 +55,11 @@ In the Linux engine's guest:
 - `WINEARCH`, `WINEDLLOVERRIDES` with `d3d11,dxgi,d3d12=n`
 - `VTEST_SOCKET_NAME`, `NPT_DEBUG`, `LD_PRELOAD`
 
+On either engine, for an Xbox game alone, each a path as the unix side of that engine's Wine sees it:
+
+- `WINE_OBELISK_XBOX_SOCKET`, the Unix socket where the Xbox runtime asks the Game session the player's Microsoft account tickets, in xodus-service's protocol
+- `WINE_OBELISK_SEALED`, the game's installation, and `WINE_OBELISK_UNSEALED`, the folder that holds the plain bytes of its sealed programs at the same relative paths: Wine opens the second wherever a program names a file of the first that it holds
+
 ### The Linux engine's launch
 
 `crates/game-runtime/src/wine/linux_engine/launch.sh`, built into Obelisk, assembles a launch from the runtime. Its contract covers:
@@ -62,6 +70,7 @@ In the Linux engine's guest:
 - the render server's `--obelisk-translate`
 - `obelisk-input --dir`, and the `wsd.sock`, `vtest.sock` and `input.sock` sockets it waits for
 - `wineserver -p0` and `wineserver -w`
+- `--bind /run/obelisk-session=<folder>`, the folder an Xbox Game session shares with its game: the guest reads the unsealed programs there and connects to the socket it holds
 
 ### The Steam bridge
 
@@ -69,6 +78,13 @@ In the Linux engine's guest:
 - lsteamclient loads the Intel slice of Obelisk's `steamclient.dylib` from `STEAM_COMPAT_CLIENT_INSTALL_PATH`.
 - `steam.exe` starts the game, which gets `SteamAppId`, `SteamGameId` and `SteamOS`.
 - In the Linux engine, `~/.steam/sdk64` leads to `/opt/steam/linux64`.
+
+### The game overlay
+
+- Voile's Wine posts the distributed notification `com.zagrios.obelisk.overlayKey`, with its `pid`, for a Shift-Tab it gets while its game has the displays captured.
+- Obelisk keeps the state of the Darwin notification `com.zagrios.obelisk.overlay` while it runs: its own process in the high 32 bits and, in the low 32 bits, the process of the game's application its overlay covers, zero for none. Voile's window drivers read it as their game loses the keyboard: they leave a covered game in the foreground and in view, and `obelisk-input` shows it its gamepads at rest. Obelisk posts the notification when the overlay closes and its game stays behind another application.
+
+Neither side needs the other's part, so both keep the contract. A runtime that predates the state puts the game in the background, as for any application. A runtime that finds no state gives the captured displays back before it tells of Shift-Tab, as an Obelisk that predates it has to become the active application.
 
 ## Releasing across a change
 

@@ -179,6 +179,7 @@ impl Fixture {
             platform: Some(platform),
             chosen: None,
             directory: self.locations.library.join("Games/Epic"),
+            version: Default::default(),
         }
     }
 }
@@ -725,6 +726,7 @@ impl Library for Fixture {
             platform,
             total_bytes: 100,
             needs_verification: false,
+            version: Default::default(),
         }
     }
 

@@ -36,6 +36,7 @@ extension LibrarySection {
         case .steam: Color(red: 0.40, green: 0.75, blue: 0.96)
         case .epic: Color(white: 0.85)
         case .gog: Color(red: 0.69, green: 0.43, blue: 0.91)
+        case .xbox: Color(red: 0.36, green: 0.78, blue: 0.36)
         default: ObeliskStyle.accent
         }
     }

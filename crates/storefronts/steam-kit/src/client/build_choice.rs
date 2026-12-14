@@ -37,11 +37,13 @@ impl Licensed {
     }
 }
 
-/// A game the account owns, with the depots of `language`.
+/// A game the account owns, with the depots of `language` on `branch`, none
+/// for `public`.
 pub(super) struct OwnedApp<'a> {
     pub(super) client: &'a Client,
     pub(super) app_id: u32,
     pub(super) language: &'a str,
+    pub(super) branch: Option<&'a str>,
 }
 
 impl GameBuilds for OwnedApp<'_> {
@@ -54,8 +56,9 @@ impl GameBuilds for OwnedApp<'_> {
 
     async fn builds(&self) -> Result<Offered<Licensed>, ClientError> {
         let (owned, app) = self.client.owned_app(self.app_id).await?;
-        let installable =
-            |platform| !Selection::of(&app, &owned, platform, self.language).is_empty();
+        let installable = |platform| {
+            !Selection::on(&app, &owned, platform, self.language, self.branch).is_empty()
+        };
         let (mac, windows) = (installable(Platform::Mac), installable(Platform::Windows));
         Ok(Licensed { owned, app }.offered(mac, windows))
     }
@@ -63,10 +66,16 @@ impl GameBuilds for OwnedApp<'_> {
     /// A build without a Mac launch configuration has no program to read,
     /// so it keeps no verdict.
     async fn key(&self, mac: &Licensed) -> Result<Option<Revision>, ClientError> {
-        if crate::launch::configuration(&mac.app, Platform::Mac).is_none() {
+        if crate::launch::configuration_on(&mac.app, Platform::Mac, self.branch).is_none() {
             return Ok(None);
         }
-        let selection = Selection::of(&mac.app, &mac.owned, Platform::Mac, self.language);
+        let selection = Selection::on(
+            &mac.app,
+            &mac.owned,
+            Platform::Mac,
+            self.language,
+            self.branch,
+        );
         let resolved = self.client.build_of(selection).await?;
         Ok(Some(resolved.revision()))
     }
@@ -79,13 +88,14 @@ impl GameBuilds for OwnedApp<'_> {
         mac: &Licensed,
         cancel: &CancelToken,
     ) -> Result<Inspection<Kept>, ClientError> {
-        let Some(executable) = crate::launch::configuration(&mac.app, Platform::Mac)
-            .map(|config| config.executable.clone())
+        let Some(executable) =
+            crate::launch::configuration_on(&mac.app, Platform::Mac, self.branch)
+                .map(|config| config.executable.clone())
         else {
             return Ok(Inspection::no_program());
         };
         let (client, app) = (self.client, &*mac.app);
-        let selection = Selection::of(app, &mac.owned, Platform::Mac, self.language);
+        let selection = Selection::on(app, &mac.owned, Platform::Mac, self.language, self.branch);
         let resolved = client.build_of(selection).await?;
         let servers = client.content_servers(app.app_id).await?;
         // Each depot checks again, but a build may have none.

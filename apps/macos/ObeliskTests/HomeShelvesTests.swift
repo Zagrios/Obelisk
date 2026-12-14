@@ -80,15 +80,16 @@ final class HomeShelvesTests: XCTestCase {
         XCTAssertEqual(alone.recent.count, HomeShelves.shelfLimit, "The library's hero leaves its shelf full")
     }
 
-    func testEqualGamesGoSteamThenEpicThenGog() throws {
+    func testEqualGamesGoInTheSidebarsOrder() throws {
         let shelves = HomeShelves([
             try library([game("Hades", played: 100, installed: true)]),
             try library([game("Hades", played: 100, installed: true)], in: .epic),
             try library([game("Hades", played: 100, installed: true), game("Celeste", installed: true)], in: .gog),
+            try library([game("Hades", played: 100, installed: true)], in: .xbox),
         ])
         XCTAssertEqual(shelves.hero?.id.section, .steam)
-        XCTAssertEqual(shelves.recent.map(\.id.section), [.epic, .gog])
-        XCTAssertEqual(shelves.installed.map(\.id.section), [.steam, .epic, .gog, .gog])
+        XCTAssertEqual(shelves.recent.map(\.id.section), [.epic, .gog, .xbox])
+        XCTAssertEqual(shelves.installed.map(\.id.section), [.steam, .epic, .gog, .xbox, .gog])
         XCTAssertEqual(shelves.installed.last?.title, "Celeste")
     }
 

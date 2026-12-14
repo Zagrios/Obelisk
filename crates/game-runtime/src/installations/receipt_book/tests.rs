@@ -103,7 +103,11 @@ impl Home {
 }
 
 fn name(app_id: u32, platform: Platform) -> String {
-    steam_kit::client::installation_directory_name(app_id, platform)
+    steam_kit::client::installation_directory_name(
+        app_id,
+        platform,
+        &obelisk_core::Version::current(),
+    )
 }
 
 fn receipt_in(app_id: u32, platform: Platform, directory: &Path) -> Receipt<Steam> {
@@ -114,6 +118,7 @@ fn receipt_in(app_id: u32, platform: Platform, directory: &Path) -> Receipt<Stea
         platform,
         total_bytes: 100,
         needs_verification: false,
+        version: Default::default(),
     }
 }
 
@@ -134,6 +139,7 @@ fn transfer(app_id: u32, platform: Platform) -> Transfer<Steam> {
         platform: Some(platform),
         chosen: None,
         directory: PathBuf::from("/library"),
+        version: Default::default(),
     }
 }
 

@@ -203,7 +203,11 @@ impl WebStore for gog::Gog {
         Ok(client.credentials().await?.into())
     }
 
-    async fn games(client: &client::Client) -> Result<Vec<client::Game>, WebAccountError> {
+    /// GOG describes its games in one language.
+    async fn games(
+        client: &client::Client,
+        _language: &str,
+    ) -> Result<Vec<client::Game>, WebAccountError> {
         Ok(client.games().await?)
     }
 

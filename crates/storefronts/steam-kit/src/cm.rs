@@ -29,7 +29,7 @@ mod pics;
 mod social;
 use pics::parse_app;
 pub(crate) use pics::supports_platform;
-pub use pics::{AppInfo, ContentLicenses, DepotInfo, LaunchConfig};
+pub use pics::{AppInfo, Branch, BranchManifest, ContentLicenses, DepotInfo, LaunchConfig};
 pub use social::{
     GameInviteKind, History, HistoryMessage, MessageSession, SentMessage, SocialError,
 };
@@ -844,12 +844,14 @@ impl SteamConnection {
         Ok(response.key)
     }
 
-    /// Public branch only. Password protected beta branches are not requested.
+    /// A code to download `manifest_id` of the app's `branch`, none for
+    /// `public`. Password protected branches are not requested.
     pub async fn manifest_request_code(
         &self,
         depot_id: u32,
         app_id: u32,
         manifest_id: u64,
+        branch: Option<&str>,
     ) -> Result<u64, CmError> {
         let response: proto::ManifestCodeResponse = self
             .service(
@@ -858,6 +860,7 @@ impl SteamConnection {
                     app_id,
                     depot_id,
                     manifest_id,
+                    app_branch: branch.map(str::to_owned),
                 },
             )
             .await?;
@@ -2567,7 +2570,12 @@ mod tests {
             .unwrap();
         assert_eq!(key.len(), 32);
         let code = connection
-            .manifest_request_code(depot.depot_id, app.app_id, depot.public_manifest.unwrap())
+            .manifest_request_code(
+                depot.depot_id,
+                app.app_id,
+                depot.public_manifest.unwrap(),
+                None,
+            )
             .await
             .unwrap();
         assert_ne!(code, 0);

@@ -500,6 +500,9 @@ pub(crate) struct ManifestCodeRequest {
     pub depot_id: u32,
     #[prost(uint64, tag = "3")]
     pub manifest_id: u64,
+    /// The branch whose manifest it is, other than `public`.
+    #[prost(string, optional, tag = "4")]
+    pub app_branch: Option<String>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

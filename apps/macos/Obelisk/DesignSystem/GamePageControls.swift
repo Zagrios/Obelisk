@@ -31,6 +31,9 @@ struct GameManagementButton: View {
     /// The game's directory, revealed in Finder from the menu.
     let directory: String
     var removal = GameRemoval.uninstall
+    /// Opens the Versions sheet of the build; nil for a storefront that
+    /// offers its current version alone.
+    var versions: (() -> Void)?
     /// Opens a Windows build's launch settings; nil for a Mac build.
     var launchSettings: (() -> Void)?
     @State private var confirmsRemoval = false
@@ -44,6 +47,10 @@ struct GameManagementButton: View {
             if let launchSettings {
                 Button(L10n.string("ui.launch_settings.title"), systemImage: "slider.horizontal.3",
                        action: launchSettings)
+                Divider()
+            }
+            if let versions {
+                Button(L10n.string("ui.game.versions_menu"), systemImage: "square.stack.3d.up", action: versions)
                 Divider()
             }
             Button(L10n.string("ui.game.show_files"), systemImage: "folder") {

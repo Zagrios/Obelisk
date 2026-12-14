@@ -112,6 +112,28 @@ struct DeveloperModal: Identifiable {
                 symbol: "slider.horizontal.3",
                 variants: [
                     Variant("Loaded") { $0.launchSettings { DeveloperModals.launchSettings() } },
+                    Variant("MetalFX upscaling") {
+                        $0.launchSettings {
+                            DeveloperModals.launchSettings(LaunchChoices(graphics: .dxmt, metalfxSpatial: true))
+                        }
+                    },
+                    Variant("Low input delay") {
+                        $0.launchSettings {
+                            DeveloperModals.launchSettings(LaunchChoices(engine: .linux, lowLatency: true))
+                        }
+                    },
+                    Variant("Emulated display modes") {
+                        $0.launchSettings { DeveloperModals.launchSettings(LaunchChoices(emulateModes: true)) }
+                    },
+                    Variant("Scroll speed") {
+                        $0.launchSettings { DeveloperModals.launchSettings(LaunchChoices(scrollPercent: 200)) }
+                    },
+                    Variant("Frame cap") {
+                        $0.launchSettings { DeveloperModals.launchSettings(LaunchChoices(frameCap: 60)) }
+                    },
+                    Variant("Compatibility mode") {
+                        $0.launchSettings { DeveloperModals.launchSettings(LaunchChoices(compatibility: true)) }
+                    },
                     Variant("Loading") {
                         $0.launchSettings {
                             try await Task.sleep(for: .seconds(3600))
@@ -120,6 +142,27 @@ struct DeveloperModal: Identifiable {
                     },
                     Variant("Not loaded") {
                         $0.launchSettings { throw DeveloperModalFailure("The game's launch settings could not be read.") }
+                    },
+                ]),
+            DeveloperModal(
+                id: "game-versions", title: "Versions",
+                detail: "From the gear beside a game's Download button, or the + card over its artwork.",
+                symbol: "square.stack.3d.up",
+                variants: [
+                    Variant("Steam branches") {
+                        $0.versions(DeveloperModals.steamVersions, installed: [GameVersion()])
+                    },
+                    Variant("GOG builds") {
+                        $0.versions(DeveloperModals.gogVersions, installed: [GameVersion(branch: "Next-gen")])
+                    },
+                    Variant("Current only") {
+                        $0.versions(Array(DeveloperModals.steamVersions.prefix(1)), installed: [])
+                    },
+                    Variant("Loading") {
+                        $0.versions { try await Task.sleep(for: .seconds(3600)); return [] }
+                    },
+                    Variant("Not loaded") {
+                        $0.versions { throw DeveloperModalFailure("Steam did not answer.") }
                     },
                 ]),
             DeveloperModal(
@@ -160,6 +203,7 @@ struct DeveloperModal: Identifiable {
                         $0.store(.epic, url: EpicGames.storeURL.absoluteString)
                     },
                     Variant("GOG") { $0.store(.gog, url: "https://www.gog.com/") },
+                    Variant("Xbox") { $0.store(.xbox, url: XboxGames.storeURL.absoluteString) },
                 ]),
             DeveloperModal(
                 id: "games-folder", title: "Games folder",
@@ -351,6 +395,40 @@ final class DeveloperModals {
         present { close in GamesFolderSheet(proposal: proposal, cancel: close, confirm: close) }
     }
 
+    func versions(_ offered: [OfferedVersion], installed: [GameVersion]) {
+        versions(installed: installed) { offered }
+    }
+
+    func versions(installed: [GameVersion] = [], _ load: @escaping () async throws -> [OfferedVersion]) {
+        let model = GameVersionsModel(platform: .windows, load: load, describe: { $0.localizedDescription },
+                                      installed: { installed }, canInstall: { true }, install: { _ in },
+                                      show: { _ in })
+        present { _ in GameVersionsSheet(model: model, gameName: Self.gameName) }
+    }
+
+    /// Steam's branches of a game, as its page lists them.
+    nonisolated static let steamVersions = [
+        OfferedVersion(version: GameVersion(), buildName: "", description: nil, buildId: "26979178",
+                       updatedAt: 1_796_223_690, sizeBytes: 1_515_794_407),
+        OfferedVersion(version: GameVersion(branch: "public-beta"), buildName: "", description: "Public Beta",
+                       buildId: "27117786", updatedAt: 1_796_306_977, sizeBytes: 1_520_017_981),
+        OfferedVersion(version: GameVersion(branch: "previousversionrollback"), buildName: "",
+                       description: "Roll back to the previous version.", buildId: "26731534",
+                       updatedAt: 1_794_922_265, sizeBytes: 1_515_675_932),
+    ]
+
+    /// GOG's builds of a game, as its page lists them.
+    nonisolated static let gogVersions = [
+        OfferedVersion(version: GameVersion(), buildName: "2.5", description: nil, buildId: nil,
+                       updatedAt: 1_792_682_922, sizeBytes: nil),
+        OfferedVersion(version: GameVersion(build: GamePastBuild(id: "60148683633405433", name: "2.4")),
+                       buildName: "2.4", description: nil, buildId: nil, updatedAt: 1_792_572_848, sizeBytes: nil),
+        OfferedVersion(version: GameVersion(build: GamePastBuild(id: "58989493373906337", name: "2.31a")),
+                       buildName: "2.31a", description: nil, buildId: nil, updatedAt: 1_758_028_079, sizeBytes: nil),
+        OfferedVersion(version: GameVersion(branch: "Next-gen"), buildName: "4.04b", description: nil, buildId: nil,
+                       updatedAt: 1_716_795_867, sizeBytes: nil),
+    ]
+
     func launchSettings(_ load: @escaping () async throws -> LaunchSettings?) {
         let model = LaunchSettingsModel(load: load) { Self.launchSettings($0) }
         present { _ in LaunchSettingsSheet(model: model, gameName: Self.gameName) }
@@ -360,22 +438,33 @@ final class DeveloperModals {
     nonisolated static func launchSettings(_ choices: LaunchChoices = LaunchChoices()) -> LaunchSettings {
         let engines = [
             LaunchEngineOffer(engine: .rosetta, translator: .rosetta, defaultGraphics: .d3dMetal, graphics: [
-                LaunchGraphicsOffer(graphics: .d3dMetal, options: [.rayTracing]),
-                LaunchGraphicsOffer(graphics: .dxmt, options: []),
-            ], lowestRenderPercent: nil, gameMode: false),
+                LaunchGraphicsOffer(graphics: .d3dMetal, options: [.rayTracing, .frameCap]),
+                LaunchGraphicsOffer(graphics: .dxmt, options: [.metalFxSpatial, .lowLatency, .frameCap]),
+            ], lowestRenderPercent: nil, gameMode: true, compatibility: true, emulateModes: true),
             LaunchEngineOffer(engine: .linux, translator: .fex, defaultGraphics: .dxmt,
-                              graphics: [LaunchGraphicsOffer(graphics: .dxmt, options: [])],
+                              graphics: [LaunchGraphicsOffer(graphics: .dxmt, options: [.lowLatency, .frameCap])],
                               lowestRenderPercent: 1, gameMode: true),
         ]
         let engine = choices.engine ?? .rosetta
         let offer = engines.first { $0.engine == engine } ?? engines[0]
         let graphics = choices.graphics.flatMap { chosen in offer.graphics.contains { $0.graphics == chosen } ? chosen : nil }
             ?? offer.defaultGraphics
+        let compatibility = offer.compatibility && choices.compatibility
+        // Wine's own Direct3D takes none of the backend's options.
+        let options = compatibility ? [] : offer.graphics.first { $0.graphics == graphics }?.options ?? []
         let renderPercent = offer.lowestRenderPercent == nil
             ? RenderPercent.native : (choices.renderPercent ?? RenderPercent.native)
         return LaunchSettings(engine: engine, graphics: graphics, rayTracing: choices.rayTracing ?? false,
-                              renderPercent: renderPercent, performanceHud: choices.performanceHud,
+                              compatibility: compatibility,
+                              renderPercent: renderPercent,
+                              metalfxSpatial: options.contains(.metalFxSpatial) && choices.metalfxSpatial,
+                              lowLatency: options.contains(.lowLatency) && choices.lowLatency,
+                              emulateModes: offer.emulateModes && choices.emulateModes,
+                              scrollPercent: choices.scrollPercent ?? ScrollPercent.normal,
+                              performanceHud: choices.performanceHud,
                               gameMode: !offer.gameMode || choices.gameMode ?? true,
+                              frameCap: options.contains(.frameCap)
+                                  ? choices.frameCap.map { $0 == FrameCap.display ? 120 : $0 } : nil,
                               choices: choices, defaultEngine: .rosetta, engines: engines)
     }
 

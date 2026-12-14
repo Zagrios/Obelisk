@@ -133,6 +133,13 @@ impl Config {
         self.adapter().architecture(self)
     }
 
+    /// Whether the runtime's Wine has the Windows library `name` built in,
+    /// such as the one a storefront's games cannot start without and that an
+    /// older Voile release lacks.
+    pub(crate) fn has_library(&self, name: &str) -> bool {
+        self.adapter().libraries(self).join(name).is_file()
+    }
+
     /// How long the engine's launcher gets on a Force Quit to stop its own
     /// servers before it is killed; none when it has none.
     pub(crate) fn launcher_grace(&self) -> Option<Duration> {
@@ -178,18 +185,17 @@ impl Config {
     /// reads the log, such as a bug report's reader. Of the arguments, only
     /// those its player adds: a storefront's may carry credentials.
     pub(crate) fn log_header(&self) -> String {
+        let graphics = match self.settings.compatibility {
+            true => "wined3d",
+            false => self.settings.graphics.name(),
+        };
         let mut header = format!(
-            "obelisk: engine={} graphics={}",
+            "obelisk: engine={} graphics={graphics}",
             self.adapter().facts().name,
-            self.settings.graphics.name()
         );
-        let ray_tracing = crate::launch_settings::offer(self.settings.engine)
-            .graphics(self.settings.graphics)
-            .is_some_and(|offer| {
-                offer
-                    .options
-                    .contains(&crate::launch_settings::GraphicsOption::RayTracing)
-            });
+        let ray_tracing = self
+            .settings
+            .takes(crate::launch_settings::GraphicsOption::RayTracing);
         if ray_tracing {
             let state = if self.settings.options.ray_tracing {
                 "on"
@@ -201,8 +207,23 @@ impl Config {
         if self.settings.render_percent != crate::launch_settings::FULL_RENDER_PERCENT {
             header.push_str(&format!(" render_percent={}", self.settings.render_percent));
         }
+        if self.settings.metalfx_spatial {
+            header.push_str(" metalfx_spatial=on");
+        }
+        if self.settings.low_latency {
+            header.push_str(" low_latency=on");
+        }
+        if self.settings.emulate_modes {
+            header.push_str(" emulate_modes=on");
+        }
+        if self.settings.scroll_percent != crate::launch_settings::NORMAL_SCROLL_PERCENT {
+            header.push_str(&format!(" scroll_percent={}", self.settings.scroll_percent));
+        }
         if !self.settings.game_mode {
             header.push_str(" game_mode=off");
+        }
+        if let Some(cap) = self.settings.frame_cap {
+            header.push_str(&format!(" frame_cap={cap}"));
         }
         // Only a development runtime has no manifest.
         let voile = crate::voile::release_of(&self.runtime);
@@ -243,6 +264,9 @@ trait Adapter {
     fn architecture(&self, config: &Config) -> Architecture;
     /// Its runtime among Voile's in `voile`, once installed.
     fn runtime(&self, voile: &Path) -> Option<PathBuf>;
+    /// Where the runtime's Wine keeps the 64-bit Windows libraries it has
+    /// built in.
+    fn libraries(&self, config: &Config) -> PathBuf;
     /// Its prefix of the installation whose Rosetta prefix is `rosetta`.
     fn prefix(&self, rosetta: &Path) -> Result<PathBuf, Error>;
     /// Readies config's prefix for a game whose program is already checked:
@@ -256,7 +280,9 @@ trait Adapter {
     ) -> Result<(), Error>;
     /// How `program`, checked inside `game.install`, starts with
     /// `launched`'s arguments and working directory, behind the storefront's
-    /// helper, with `environment`, the Game session's own.
+    /// helper, with `environment`, the Game session's own, and reads what
+    /// that session shares with it.
+    #[allow(clippy::too_many_arguments)]
     fn target(
         &self,
         config: &Config,
@@ -265,6 +291,7 @@ trait Adapter {
         program: PathBuf,
         additions: Additions,
         environment: HashMap<String, String>,
+        shared: Option<&Shared<'_>>,
     ) -> Result<Target, Error>;
     /// A file the game reads, in a private folder that lives as long as the
     /// returned TempDir, and its Windows path.
@@ -427,6 +454,11 @@ pub trait Storefront {
     const PASSED: &'static [&'static str] = &[];
     /// Whether its games reach Valve's steamclient through lsteamclient.
     const STEAM_CLIENT: bool = false;
+    /// Whether its installations keep their programs sealed, as an Xbox
+    /// package does: encrypted on disk, where they read as no Windows
+    /// program, and opened for a Game session alone, which shares their
+    /// plain bytes with its game's Wine.
+    const SEALED: bool = false;
     /// The programs it names to run once in a prefix before a game first
     /// starts, in order.
     fn prerequisites(&self) -> Result<Vec<Prerequisite>, Error>;
@@ -454,21 +486,36 @@ fn prepare<S: Storefront>(
     target: &LaunchTarget,
     storefront: &S,
 ) -> Result<(), Error> {
-    program(install, target)?;
+    program(install, target, S::SEALED)?;
     config.adapter().ready(config, locations, storefront)
+}
+
+/// What a Game session shares with its game's Wine while the game runs: a
+/// private folder on the Mac's disk, and the variables that tell that Wine's
+/// unix side where to read. Rosetta's Wine reads the folder where it is; the
+/// Linux engine's guest, which cannot see the Mac's disk, at a place of its
+/// own.
+pub(crate) struct Shared<'a> {
+    pub folder: &'a Path,
+    /// Variables that each name a path inside the folder.
+    pub paths: &'a [(&'static str, &'a Path)],
+    /// Variables that name the game's installation.
+    pub installation: &'a [&'static str],
 }
 
 /// The game `target` names, or the program its launch settings start
 /// instead, that Wine starts in the prefix with `environment` and Wine's own
-/// settings, as S completes it, logging to the installation's log.
+/// settings, as S completes it, logging to the installation's log. `shared`
+/// is what its Game session shares with that Wine, if anything.
 pub(crate) fn target<S: Storefront>(
     config: &Config,
     game: &Game<'_>,
     target: &LaunchTarget,
     environment: HashMap<String, String>,
+    shared: Option<&Shared<'_>>,
 ) -> Result<Target, Error> {
     let launched = config.settings.started(game.install, target);
-    let program = program(game.install, &launched)?;
+    let program = program(game.install, &launched, S::SEALED)?;
     config.adapter().target(
         config,
         game,
@@ -476,6 +523,7 @@ pub(crate) fn target<S: Storefront>(
         program,
         Additions::of::<S>(),
         environment,
+        shared,
     )
 }
 
@@ -491,13 +539,19 @@ pub(crate) fn private_file(
     config.adapter().private_file(config, name, bytes)
 }
 
-/// The Windows program `target` names, when it is one inside `install`.
-fn program(install: &Path, target: &LaunchTarget) -> Result<PathBuf, Error> {
+/// The Windows program `target` names, when it is one inside `install`. A
+/// `sealed` program is a file there, which reads as a program only once its
+/// Game session opened it.
+fn program(install: &Path, target: &LaunchTarget, sealed: bool) -> Result<PathBuf, Error> {
     let root = install.canonicalize()?;
     let executable = Path::new(&target.executable)
         .canonicalize()
         .map_err(|_| Error::NotExecutable)?;
-    if !executable.starts_with(&root) || crate::pe::Program::open(&executable).is_none() {
+    let readable = match sealed {
+        true => executable.is_file(),
+        false => crate::pe::Program::open(&executable).is_some(),
+    };
+    if !executable.starts_with(&root) || !readable {
         return Err(Error::NotExecutable);
     }
     Ok(executable)
@@ -809,6 +863,34 @@ fn typed(arguments: &[String]) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// The name a game's app shows in the menu bar, the Dock and Cmd-Tab: its
+/// store `title` without the trademark signs stores add ("Rocket League®"),
+/// which Mac apps leave out, or the file name of its program, `executable`,
+/// when the title leaves none.
+fn app_name(title: &str, executable: &str) -> String {
+    let name = title
+        .chars()
+        .filter(|c| !matches!(c, '®' | '™' | '©'))
+        .collect::<String>()
+        .trim()
+        .to_owned();
+    match Path::new(executable).file_stem() {
+        Some(stem) if name.is_empty() => stem.to_string_lossy().into_owned(),
+        _ => name,
+    }
+}
+
+/// How far Wine scrolls a mouse wheel's notch, in whole percent, on either
+/// engine.
+const SCROLL_PERCENT: &str = "WINE_OBELISK_SCROLL_PERCENT";
+
+/// `SCROLL_PERCENT` for a scroll speed other than Wine's own.
+fn scroll_percent(config: &Config) -> Option<(String, String)> {
+    let percent = config.settings.scroll_percent;
+    (percent != crate::launch_settings::NORMAL_SCROLL_PERCENT)
+        .then(|| (SCROLL_PERCENT.to_owned(), percent.to_string()))
 }
 
 #[cfg(test)]

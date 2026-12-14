@@ -17,6 +17,7 @@ final class AppModel {
     let steam: AccountList<SteamModel>
     let epic: AccountList<EpicModel>
     let gog: AccountList<GogModel>
+    let xbox: AccountList<XboxModel>
     /// The in-game overlay, over whichever storefront's game runs.
     let overlay: GameOverlayController
     /// Tells every Steam account's invitations while no game shows the overlay.
@@ -84,12 +85,12 @@ final class AppModel {
     @ObservationIgnored private let defaults: UserDefaults
 
     /// The test host's models register no overlay shortcut, open no overlay
-    /// and post no notification. `steam`, `epic` and `gog` stand for each
-    /// storefront's first account, and `makeEpic` makes Epic's account of
+    /// and post no notification. `steam`, `epic`, `gog` and `xbox` stand for
+    /// each storefront's first account, and `makeEpic` makes Epic's account of
     /// every slot `epic` does not stand for: tests pass the ones they drive.
     init(directory: URL = AppIdentity.libraryDirectory, defaults: UserDefaults = .standard,
          defaultsDomain: String = Bundle.main.bundleIdentifier ?? AppIdentity.storageIdentifier, steam: SteamModel? = nil,
-         epic: EpicModel? = nil, gog: GogModel? = nil,
+         epic: EpicModel? = nil, gog: GogModel? = nil, xbox: XboxModel? = nil,
          makeEpic: (@MainActor (AccountSlot) -> EpicModel)? = nil,
          downloads: DownloadsModel? = nil,
          gamesFolder: GamesFolderModel? = nil,
@@ -126,10 +127,14 @@ final class AppModel {
         self.gog = AccountList(.gog, first: gog, defaults: defaults) { slot in
             GogModel(directory: directory, slot: slot, gameSessions: gogSessions, libraryCache: libraryCache)
         }
+        let xboxSessions = xbox?.gameSessions ?? XboxGames.sessions
+        self.xbox = AccountList(.xbox, first: xbox, defaults: defaults) { slot in
+            XboxModel(directory: directory, slot: slot, gameSessions: xboxSessions, libraryCache: libraryCache)
+        }
         restoringAccounts = Set(self.steam.accounts.map(\.slot) + self.epic.accounts.map(\.slot)
-            + self.gog.accounts.map(\.slot))
-        self.overlay = GameOverlayController(steam: self.steam, epic: self.epic, gog: self.gog, defaults: defaults,
-                                             environment: overlay)
+            + self.gog.accounts.map(\.slot) + self.xbox.accounts.map(\.slot))
+        self.overlay = GameOverlayController(steam: self.steam, epic: self.epic, gog: self.gog, xbox: self.xbox,
+                                             defaults: defaults, environment: overlay)
         inviteNotifier = overlay.notifier
         self.downloads = downloads ?? DownloadsModel(defaults: defaults)
         self.gamesFolder = gamesFolder ?? GamesFolderModel(library: directory)
@@ -157,6 +162,7 @@ final class AppModel {
         report(steam.gameSessions) { [steam] id in steam.accounts.lazy.compactMap { $0.gameName(appId: id) }.first }
         report(epic.gameSessions) { [epic] id in epic.accounts.lazy.compactMap { $0.library.game(id)?.title }.first }
         report(gog.gameSessions) { [gog] id in gog.accounts.lazy.compactMap { $0.library.game(id)?.title }.first }
+        report(xbox.gameSessions) { [xbox] id in xbox.accounts.lazy.compactMap { $0.library.game(id)?.title }.first }
     }
 
     private func report<Store: GameStorefront>(_ sessions: GameSessions<Store>,
@@ -195,6 +201,8 @@ final class AppModel {
             epic.account(signedInAs: item.account)?.downloadGame(item, cover: EpicView.cover, artwork: EpicView.heroArtwork)
         case .gog:
             gog.account(signedInAs: item.account)?.downloadGame(item, cover: GogView.cover, artwork: GogView.heroArtwork)
+        case .xbox:
+            xbox.account(signedInAs: item.account)?.downloadGame(item, cover: XboxView.cover, artwork: XboxView.heroArtwork)
         }
         var game = known ?? DownloadGame(title: item.name, cover: nil, artwork: nil)
         game.source = account(of: item).map(title(of:)) ?? item.storefront.section.title
@@ -259,6 +267,7 @@ final class AppModel {
         case .steam: steam
         case .epic: epic
         case .gog: gog
+        case .xbox: xbox
         case .home, .settings: nil
         }
     }
@@ -510,7 +519,7 @@ final class AppModel {
     private func observeGameRunning() {
         let running = withObservationTracking {
             steam.gameSessions.active?.running == true || epic.gameSessions.active?.running == true
-                || gog.gameSessions.active?.running == true
+                || gog.gameSessions.active?.running == true || xbox.gameSessions.active?.running == true
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observeGameRunning() }
         }
@@ -522,5 +531,6 @@ final class AppModel {
         await steam.gameSessions.stop()
         await epic.gameSessions.stop()
         await gog.gameSessions.stop()
+        await xbox.gameSessions.stop()
     }
 }

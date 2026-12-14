@@ -3,7 +3,7 @@ import WebKit
 
 /// The storefront whose web sign-in a window shows, and the text it shows.
 enum WebSignInStore: Sendable {
-    case epic, gog
+    case epic, gog, xbox
 
     fileprivate enum Text {
         case title, host, loading, connecting, invalidResponse, network, unsupportedPage
@@ -13,18 +13,25 @@ enum WebSignInStore: Sendable {
         switch (self, text) {
         case (.epic, .title): L10n.string("model.epicWeb.title")
         case (.gog, .title): L10n.string("model.gogWeb.title")
+        case (.xbox, .title): L10n.string("model.xboxWeb.title")
         case (.epic, .host): L10n.string("model.epicWeb.host")
         case (.gog, .host): L10n.string("model.gogWeb.host")
+        case (.xbox, .host): L10n.string("model.xboxWeb.host")
         case (.epic, .loading): L10n.string("model.epicWeb.loading")
         case (.gog, .loading): L10n.string("model.gogWeb.loading")
+        case (.xbox, .loading): L10n.string("model.xboxWeb.loading")
         case (.epic, .connecting): L10n.string("model.epicWeb.connecting")
         case (.gog, .connecting): L10n.string("model.gogWeb.connecting")
+        case (.xbox, .connecting): L10n.string("model.xboxWeb.connecting")
         case (.epic, .invalidResponse): L10n.string("model.epicWeb.invalidResponse")
         case (.gog, .invalidResponse): L10n.string("model.gogWeb.invalidResponse")
+        case (.xbox, .invalidResponse): L10n.string("model.xboxWeb.invalidResponse")
         case (.epic, .network): L10n.string("model.epicWeb.network")
         case (.gog, .network): L10n.string("model.gogWeb.network")
+        case (.xbox, .network): L10n.string("model.xboxWeb.network")
         case (.epic, .unsupportedPage): L10n.string("model.epicWeb.unsupportedPage")
         case (.gog, .unsupportedPage): L10n.string("model.gogWeb.unsupportedPage")
+        case (.xbox, .unsupportedPage): L10n.string("model.xboxWeb.unsupportedPage")
         }
     }
 }
@@ -34,7 +41,7 @@ extension WebSignInStore {
     /// site cannot be signed in from the app's token: its sign-in keeps them
     /// for its store pages, until the account signs out, each slot apart so
     /// another account signs in on a page that remembers none. Epic's
-    /// sign-in keeps nothing.
+    /// sign-in keeps nothing, nor does Microsoft's.
     @MainActor func dataStore(of slot: AccountSlot) -> WKWebsiteDataStore { site(of: slot) ?? .nonPersistent() }
 
     @MainActor func forgetSite(of slot: AccountSlot, then done: @escaping @MainActor @Sendable () -> Void = {}) {
@@ -52,14 +59,15 @@ extension WebSignInStore {
     }
 
     /// The site a slot the player added keeps for itself; none for the
-    /// original slot, whose site is the storefront's own, nor for Epic.
+    /// original slot, whose site is the storefront's own, nor for Epic or
+    /// Xbox.
     private func siteIdentifier(of slot: AccountSlot) -> UUID? {
         self == .gog ? UUID(uuidString: slot.name) : nil
     }
 
     @MainActor private func site(of slot: AccountSlot) -> WKWebsiteDataStore? {
         switch self {
-        case .epic: nil
+        case .epic, .xbox: nil
         case .gog: siteIdentifier(of: slot).map { WKWebsiteDataStore(forIdentifier: $0) } ?? Self.gogSite
         }
     }
@@ -85,21 +93,34 @@ enum WebAuthenticationError: LocalizedError {
 /// How one storefront's web sign-in returns its authorization code.
 struct WebSignIn: Sendable {
     let store: WebSignInStore
-    let loginURL: @Sendable () -> URL
-    /// What follows WebKit's own user agent, in its popups too, when the
-    /// storefront recognizes its launcher by it.
-    var userAgent: String?
-    /// The code a main-frame navigation carries, or nil when it carries
-    /// none; it throws when the navigation is the callback but malformed.
-    let code: @MainActor @Sendable (URL) throws -> String?
-    /// A page whose JSON body carries the code, never shown.
-    var isJSONEndpoint: @MainActor @Sendable (URL) -> Bool = { _ in false }
-    var codeFromJSON: @MainActor @Sendable (String, URL) throws -> String = { _, _ in
-        throw CocoaError(.featureUnsupported)
+    let exchange: Exchange
+
+    enum Exchange: Sendable {
+        /// A navigation the sign-in makes carries the code.
+        case redirect(Redirect)
+        /// The sign-in's pages speak to their window, which does what the
+        /// conversation answers until an answer is the code, as Microsoft's
+        /// do. Beginning one may reach the storefront: the window is open
+        /// by then, and shows the conversation's first page after.
+        case conversation(@Sendable () async throws -> any XboxSignInProtocol)
     }
 
-    static let epic = WebSignIn(
-        store: .epic,
+    struct Redirect: Sendable {
+        let loginURL: @Sendable () -> URL
+        /// What follows WebKit's own user agent, in its popups too, when the
+        /// storefront recognizes its launcher by it.
+        var userAgent: String?
+        /// The code a main-frame navigation carries, or nil when it carries
+        /// none; it throws when the navigation is the callback but malformed.
+        let code: @MainActor @Sendable (URL) throws -> String?
+        /// A page whose JSON body carries the code, never shown.
+        var isJSONEndpoint: @MainActor @Sendable (URL) -> Bool = { _ in false }
+        var codeFromJSON: @MainActor @Sendable (String, URL) throws -> String = { _, _ in
+            throw CocoaError(.featureUnsupported)
+        }
+    }
+
+    static let epic = WebSignIn(store: .epic, exchange: .redirect(Redirect(
         loginURL: { URL(string: epicLoginUrl())! },
         // Epic uses the launcher marker to return an authorization code to
         // localhost.
@@ -107,27 +128,61 @@ struct WebSignIn: Sendable {
         code: EpicAuthorizationCallback.code(from:),
         isJSONEndpoint: EpicAuthorizationCallback.isJSONEndpoint,
         codeFromJSON: EpicAuthorizationCallback.code(fromJSON:at:)
-    )
+    )))
 
-    static let gog = WebSignIn(
-        store: .gog,
+    static let gog = WebSignIn(store: .gog, exchange: .redirect(Redirect(
         loginURL: { URL(string: gogLoginUrl())! },
         code: { url in
             guard gogIsLoginRedirect(url: url.absoluteString) else { return nil }
             return try gogAuthorizationCode(input: url.absoluteString)
         }
-    )
+    )))
+
+    static let xbox = WebSignIn(store: .xbox, exchange: .conversation {
+        // Every account signs in on the one device this Mac is to Microsoft,
+        // which the first sign-in registers. A Keychain that fails holds no
+        // sign-in back: it is made on a device registered anew.
+        let device = XboxDeviceKeychain()
+        let signIn = try await XboxSignIn.begin(
+            language: Locale.preferredLanguages.first ?? "en-US", device: try? await device.load())
+        try? await device.save(signIn.device())
+        return signIn
+    })
 }
 
 /// Owns one login attempt and its popup windows. No callback is registered with
 /// the OS: only navigations made inside this attempt can complete the login.
 @MainActor
-final class WebAuthentication: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
+final class WebAuthentication: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler,
+    NSWindowDelegate {
     private let flow: WebSignIn
     /// Where the sign-in page keeps its cookies.
     private let dataStore: WKWebsiteDataStore
     private var continuation: CheckedContinuation<String, Error>?
     private var windows: [LoginWindow] = []
+    /// The conversation of a sign-in that is one, once it began.
+    private var conversation: (any XboxSignInProtocol)?
+
+    /// What a navigation tells of the code: nothing in a conversation.
+    private var redirect: WebSignIn.Redirect? {
+        if case let .redirect(redirect) = flow.exchange { redirect } else { nil }
+    }
+
+    private func isJSONEndpoint(_ url: URL) -> Bool { redirect?.isJSONEndpoint(url) ?? false }
+
+    /// The name pages post their messages under.
+    private static let pageMessages = "signIn"
+    /// Microsoft's pages speak to their host through `window.external.notify`,
+    /// which WebKit's windows do not have.
+    private static let pageBridge = WKUserScript(
+        source: """
+            window.external = {
+                notify: function (message) {
+                    window.webkit.messageHandlers.\(pageMessages).postMessage(String(message));
+                }
+            };
+            """,
+        injectionTime: .atDocumentStart, forMainFrameOnly: true)
 
     /// A sign-in of the account of `slot`.
     init(_ flow: WebSignIn, slot: AccountSlot? = nil) {
@@ -136,14 +191,12 @@ final class WebAuthentication: NSObject, WKNavigationDelegate, WKUIDelegate, NSW
     }
 
     static func authorize(_ flow: WebSignIn, slot: AccountSlot) async throws -> String {
-        let attempt = WebAuthentication(flow, slot: slot)
-        return try await attempt.authorize { webView in
-            webView.load(URLRequest(url: flow.loginURL()))
-        }
+        try await WebAuthentication(flow, slot: slot).authorize()
     }
 
-    /// The loader allows WebKit integration tests to use local fixture pages.
-    func authorize(load: @escaping @MainActor (WKWebView) -> Void) async throws -> String {
+    /// A loader allows WebKit integration tests to show a local fixture page
+    /// in place of the sign-in's first.
+    func authorize(load: (@MainActor (WKWebView) -> Void)? = nil) async throws -> String {
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { continuation in
@@ -155,14 +208,85 @@ final class WebAuthentication: NSObject, WKNavigationDelegate, WKUIDelegate, NSW
         }
     }
 
-    private func start(load: @MainActor (WKWebView) -> Void) {
+    private func start(load: (@MainActor (WKWebView) -> Void)?) {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = dataStore
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
-        // A popup's configuration keeps it.
-        configuration.applicationNameForUserAgent = flow.userAgent
-        let window = makeWindow(configuration: configuration, primary: true)
-        load(window.webView)
+        switch flow.exchange {
+        case let .redirect(redirect):
+            // A popup's configuration keeps it.
+            configuration.applicationNameForUserAgent = redirect.userAgent
+            let webView = makeWindow(configuration: configuration, primary: true).webView
+            if let load { load(webView) } else { webView.load(URLRequest(url: redirect.loginURL())) }
+        case let .conversation(begin):
+            configuration.userContentController.addUserScript(Self.pageBridge)
+            configuration.userContentController.add(self, name: Self.pageMessages)
+            let webView = makeWindow(configuration: configuration, primary: true).webView
+            Task {
+                do {
+                    let conversation = try await begin()
+                    guard continuation != nil else { return }
+                    self.conversation = conversation
+                    webView.customUserAgent = conversation.userAgent()
+                    if let load { load(webView) } else { try show(conversation.page(), in: webView) }
+                } catch {
+                    // The storefront's own error tells why, as its model words it.
+                    finish(.failure(error))
+                }
+            }
+        }
+    }
+
+    private func show(_ page: XboxSignInPage, in webView: WKWebView) throws {
+        guard let url = URL(string: page.url) else { throw WebAuthenticationError.invalidResponse(flow.store) }
+        var request = URLRequest(url: url)
+        for (name, value) in page.headers { request.setValue(value, forHTTPHeaderField: name) }
+        webView.load(request)
+    }
+
+    /// Runs what a conversation has to say in the page, whose answer, if
+    /// any, is a message of its own.
+    private func run(_ script: String, in webView: WKWebView) {
+        webView.evaluateJavaScript(script, completionHandler: nil)
+    }
+
+    /// A page of the primary window said `message.body` to its host. The
+    /// conversation hears where it came from, and judges that itself.
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard continuation != nil, let conversation, let webView = message.webView,
+              let window = window(for: webView), window.isPrimary, message.frameInfo.isMainFrame,
+              let said = message.body as? String else { return }
+        let source = message.frameInfo.securityOrigin
+        let origin = "\(source.protocol)://\(source.host)" + (source.port == 0 ? "" : ":\(source.port)")
+        let page = webView.url
+        Task {
+            // An answer that takes its time is the storefront signing the
+            // account in: the window says so over a page that has nothing
+            // left to show.
+            let slow = Task {
+                try await Task.sleep(for: .milliseconds(400))
+                window.showProgress(flow.store.string(.connecting))
+            }
+            do {
+                let step = try await conversation.posted(origin: origin, message: said)
+                slow.cancel()
+                guard continuation != nil else { return }
+                switch step {
+                case .wait:
+                    window.showPage()
+                case let .run(script):
+                    window.showPage()
+                    if webView.url == page { run(script, in: webView) }
+                case let .open(page):
+                    try show(page, in: webView)
+                case let .done(authorizationCode):
+                    finish(.success(authorizationCode))
+                }
+            } catch {
+                slow.cancel()
+                finish(.failure(error))
+            }
+        }
     }
 
     private func makeWindow(configuration: WKWebViewConfiguration, primary: Bool) -> LoginWindow {
@@ -170,6 +294,8 @@ final class WebAuthentication: NSObject, WKNavigationDelegate, WKUIDelegate, NSW
         window.delegate = self
         window.webView.navigationDelegate = self
         window.webView.uiDelegate = self
+        // A popup of a conversation is the same window to its pages.
+        if !primary { window.webView.customUserAgent = conversation?.userAgent() }
         windows.append(window)
         window.center()
         window.makeKeyAndOrderFront(nil)
@@ -187,6 +313,8 @@ final class WebAuthentication: NSObject, WKNavigationDelegate, WKUIDelegate, NSW
             window.webView.navigationDelegate = nil
             window.webView.uiDelegate = nil
             window.webView.stopLoading()
+            // The pages' controller holds this attempt as long as it hears them.
+            window.webView.configuration.userContentController.removeAllScriptMessageHandlers()
             window.close()
         }
         continuation.resume(with: result)
@@ -222,7 +350,7 @@ final class WebAuthentication: NSObject, WKNavigationDelegate, WKUIDelegate, NSW
         }
         if navigationAction.targetFrame?.isMainFrame == true {
             do {
-                if let code = try flow.code(url) {
+                if let code = try redirect?.code(url) {
                     decisionHandler(.cancel)
                     finish(.success(code))
                     return
@@ -234,7 +362,7 @@ final class WebAuthentication: NSObject, WKNavigationDelegate, WKUIDelegate, NSW
             }
             // Never show the raw JSON endpoint, even briefly, if the
             // storefront returns that variant instead of its callback.
-            if flow.isJSONEndpoint(url) {
+            if isJSONEndpoint(url) {
                 window(for: webView)?.showProgress(flow.store.string(.connecting))
             }
         }
@@ -264,7 +392,7 @@ final class WebAuthentication: NSObject, WKNavigationDelegate, WKUIDelegate, NSW
         }
         if navigationResponse.isForMainFrame,
            let url = navigationResponse.response.url,
-           flow.isJSONEndpoint(url) {
+           isJSONEndpoint(url) {
             window(for: webView)?.showProgress(flow.store.string(.connecting))
         }
         decisionHandler(.allow)
@@ -273,13 +401,18 @@ final class WebAuthentication: NSObject, WKNavigationDelegate, WKUIDelegate, NSW
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard continuation != nil, let window = window(for: webView), let url = webView.url else { return }
         window.setHost(url.host)
-        if !flow.isJSONEndpoint(url) { window.showPage() }
+        if !isJSONEndpoint(url) { window.showPage() }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard continuation != nil, let window = window(for: webView), let url = webView.url else { return }
-        guard flow.isJSONEndpoint(url) else {
+        guard let redirect, redirect.isJSONEndpoint(url) else {
             window.showPage()
+            // What a conversation asks of a page that loaded, which answers
+            // in a message.
+            if window.isPrimary, let script = conversation?.loaded(url: url.absoluteString) {
+                run(script, in: webView)
+            }
             return
         }
         // Evaluate only the final, allowlisted authorization response. The
@@ -292,7 +425,7 @@ final class WebAuthentication: NSObject, WKNavigationDelegate, WKUIDelegate, NSW
                 return
             }
             do {
-                let code = try self.flow.codeFromJSON(json, url)
+                let code = try redirect.codeFromJSON(json, url)
                 self.finish(.success(code))
             } catch {
                 self.finish(.failure(WebAuthenticationError.invalidResponse(self.flow.store)))

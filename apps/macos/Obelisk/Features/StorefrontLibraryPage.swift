@@ -30,11 +30,15 @@ import SwiftUI
     func libraryOffer(of game: Game) -> GameOffer?
     /// The messages the account has not read, which its menu tells.
     var unreadCount: Int { get }
+    /// The versions of `game`'s `platform` build the account may install, the
+    /// current one first, where `Store.offersVersions`.
+    func versions(of game: Game, platform: GamePlatform) async throws -> [OfferedVersion]
 }
 
 extension LibraryStorefront {
     func syncCloud() { installations.syncCloud() }
     var unreadCount: Int { 0 }
+    func versions(of game: Game, platform: GamePlatform) async throws -> [OfferedVersion] { [] }
 
     /// Names the game a Cloud question is about.
     func cloudTitle(for game: Store.GameID?) -> String {

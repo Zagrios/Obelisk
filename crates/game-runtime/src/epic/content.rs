@@ -279,6 +279,7 @@ impl<N: Network> installations::Content<Epic> for Content<N> {
                 platform: installed.platform,
                 total_bytes: installed.total_bytes,
                 needs_verification: false,
+                version: transfer.version.clone(),
             })
         })
     }

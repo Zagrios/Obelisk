@@ -45,23 +45,34 @@ pub enum Game<'a> {
     Gog {
         product_id: &'a str,
     },
+    Xbox {
+        product_id: &'a str,
+    },
+}
+
+/// The ids a table entry names its game by, one for each storefront that
+/// has the game.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Names<'a> {
+    pub steam: Option<u32>,
+    pub epic: Option<&'a EpicGame>,
+    pub gog: Option<&'a str>,
+    pub xbox: Option<&'a str>,
 }
 
 impl Game<'_> {
     /// Whether a table entry with these storefronts' ids names this game.
-    pub(crate) fn named_by(
-        self,
-        steam: Option<u32>,
-        epic: Option<&EpicGame>,
-        gog: Option<&str>,
-    ) -> bool {
+    pub(crate) fn named_by(self, names: Names<'_>) -> bool {
         match self {
-            Game::Steam { app_id } => steam == Some(app_id),
+            Game::Steam { app_id } => names.steam == Some(app_id),
             Game::Epic {
                 namespace,
                 app_name,
-            } => epic.is_some_and(|epic| epic.namespace == namespace && epic.app_name == app_name),
-            Game::Gog { product_id } => gog == Some(product_id),
+            } => names
+                .epic
+                .is_some_and(|epic| epic.namespace == namespace && epic.app_name == app_name),
+            Game::Gog { product_id } => names.gog == Some(product_id),
+            Game::Xbox { product_id } => names.xbox == Some(product_id),
         }
     }
 }
@@ -129,6 +140,7 @@ struct Known {
     steam: Option<u32>,
     epic: Option<EpicGame>,
     gog: Option<String>,
+    xbox: Option<String>,
     /// Relative to the installation.
     path: Option<String>,
     engine: Option<Engine>,
@@ -207,6 +219,7 @@ impl Known {
             && (self.steam.is_some()
                 || self.epic.is_some()
                 || self.gog.is_some()
+                || self.xbox.is_some()
                 || self.path.is_some())
             && self.variables.keys().all(|name| variable_allowed(name))
             && self
@@ -223,7 +236,12 @@ impl Known {
 
     /// Whether this entry names `game` by its storefront's id.
     fn names(&self, game: Game<'_>) -> bool {
-        game.named_by(self.steam, self.epic.as_ref(), self.gog.as_deref())
+        game.named_by(Names {
+            steam: self.steam,
+            epic: self.epic.as_ref(),
+            gog: self.gog.as_deref(),
+            xbox: self.xbox.as_deref(),
+        })
     }
 
     fn profile(&'static self) -> Profile {
@@ -322,7 +340,11 @@ pub fn named() -> impl Iterator<Item = Game<'static>> {
             .gog
             .as_deref()
             .map(|product_id| Game::Gog { product_id });
-        [steam, epic, gog].into_iter().flatten()
+        let xbox = known
+            .xbox
+            .as_deref()
+            .map(|product_id| Game::Xbox { product_id });
+        [steam, epic, gog, xbox].into_iter().flatten()
     })
 }
 

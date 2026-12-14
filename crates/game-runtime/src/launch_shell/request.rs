@@ -65,7 +65,7 @@ pub(crate) fn start<G: Launchable>(
         request.id.clone(),
         supervisor::Client::<G>::supervisor_command(build.helper),
         supervisor::client::inspect,
-        |pipe| storage::send(pipe, &request),
+        |pipe| storage::send_request(pipe, &request),
         |ack| ack.account_id == request.account_id && ack.store == store,
         || cancel.is_cancelled(),
     )?)
@@ -78,7 +78,7 @@ impl<G: Launchable> Request<G> {
     /// helper sits beside no folder of helpers). Not a request at all is
     /// `Session` too.
     pub fn open(input: &mut dyn Read) -> Result<(Opening<G>, Self), G::Error> {
-        let request: Self = storage::packet(input)?;
+        let request: Self = storage::request(input)?;
         validate::<G>(&request.config, &request.account_id)?;
         let build = G::build(&request.config);
         if uuid::Uuid::parse_str(&request.id).is_err() || !build.runs_in(request.wine.as_ref()) {
@@ -101,20 +101,24 @@ impl<G: Launchable> Request<G> {
     /// for a Mac build, with the request's environment. `launched` is what the
     /// installation (GOG) or the online plan (Epic) says to start. `file` is a
     /// private file the game takes the path of as an argument, placed where
-    /// the engine reads it and kept until `Started::kept` drops.
+    /// the engine reads it and kept until `Started::kept` drops. `shared` is
+    /// what the Game session shares with a Windows build's Wine; a Mac build
+    /// takes none.
     pub fn target(
         &self,
         launched: &LaunchTarget,
         file: Option<ArgumentFile<'_>>,
+        shared: Option<&wine::Shared<'_>>,
     ) -> Result<Started, G::Error> {
         let build = G::build(&self.config);
         match &self.wine {
             Some(wine) => {
-                let mut target = wine::target::<Prerequisites>(
+                let mut target = wine::target::<Prerequisites<G>>(
                     wine,
                     &build.wine_game(),
                     launched,
                     self.environment.clone(),
+                    shared,
                 )?;
                 let kept = match file {
                     Some(file) => {

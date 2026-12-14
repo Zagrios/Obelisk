@@ -162,6 +162,7 @@ fn steam_in_obelisk(folder: &Path) {
             platform: Platform::Windows,
             total_bytes: 7,
             needs_verification: false,
+            version: Default::default(),
         };
         let runtime = installed(&locations, &receipt, engine);
         // Steam places Valve's steamclient libraries in the prefix.
@@ -219,7 +220,7 @@ fn hand_over<L: Library>(library: &L, receipt: &Receipt<L::G>, launched: &Launch
         .windows(locations)
         .unwrap()
         .unwrap()
-        .ready(locations, &target, &Prerequisites(Vec::new()))
+        .ready(locations, &target, &Prerequisites::<L::G>::of(Vec::new()))
         .unwrap();
     let request = Request::<L::G>::new(
         library.configuration(receipt, Some(wine.prefix.clone())),
@@ -236,7 +237,7 @@ fn hand_over<L: Library>(library: &L, receipt: &Receipt<L::G>, launched: &Launch
         serde_json::to_vec(launched).unwrap(),
     )
     .unwrap();
-    let control = request.target(&target, None).unwrap().target;
+    let control = request.target(&target, None, None).unwrap().target;
     fs::write(
         root.join("obelisk-target.json"),
         serde_json::to_vec(&control).unwrap(),
@@ -292,7 +293,7 @@ fn in_supervisor<L: Library>(folder: &Path) {
             serde_json::from_slice(&fs::read(root.join("launched.json")).unwrap()).unwrap();
         let install = L::G::build(&request.config).install.to_owned();
         let target = request
-            .target(&launched.target(&install), None)
+            .target(&launched.target(&install), None, None)
             .unwrap()
             .target;
         fs::write(
@@ -365,7 +366,7 @@ fn boot_in_obelisk<L: Library>(folder: &Path) {
         .ready(
             locations,
             &Launched::of("Game.exe", &[]).target(install),
-            &Prerequisites(Vec::new()),
+            &Prerequisites::<L::G>::of(Vec::new()),
         )
         .unwrap();
 }

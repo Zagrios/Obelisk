@@ -87,6 +87,10 @@ jobs:
           rustc --version
           xcodebuild -version
 
+      # Xodus, which the Xbox store links, generates code with it as it builds.
+      - name: Install protoc
+        run: command -v protoc >/dev/null || brew install --quiet protobuf
+
       - uses: actions/cache@v4
         with:
           path: |

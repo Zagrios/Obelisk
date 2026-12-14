@@ -17,6 +17,8 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
     @State private var appeared = false
     /// The launch settings sheet of the installed Windows build, while open.
     @State private var launchSettings: LaunchSettingsModel?
+    /// The Versions sheet of the build the page shows, while open.
+    @State private var versions: GameVersionsModel?
     @State private var isCompact = false
     @Environment(\.gameTransition) private var transition
     @Environment(\.storefrontBar) private var bar
@@ -97,6 +99,53 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
             GameAchievementsView(model: achievements, gameName: name, retry: model.reloadAchievements)
         }
         .sheet(item: $launchSettings) { LaunchSettingsSheet(model: $0, gameName: name) }
+        .sheet(item: $versions) { GameVersionsSheet(model: $0, gameName: name) }
+    }
+
+    /// Opens the Versions sheet of the build the page shows: what its
+    /// storefront offers of it, the installed versions marked.
+    private func showVersions() {
+        guard let selection = installations.shownSelection() else { return }
+        let (model, game, installations) = (model, game, installations)
+        let platform = selection.platform
+        versions = GameVersionsModel(
+            platform: platform,
+            load: { try await model.versions(of: game, platform: platform) },
+            describe: { Model.Store.describe($0) },
+            installed: { installations.receipts(of: game.id, platform: platform).map(\.version) },
+            canInstall: { installations.canModify(game.id) },
+            install: { installations.installVersion($0) },
+            show: { version in withAnimation(.snappy(duration: 0.32)) { installations.chooseVersion(version) } }
+        )
+    }
+
+    /// Opens the Versions sheet, where the storefront offers other versions.
+    private var versionsAction: (() -> Void)? {
+        guard Model.Store.offersVersions else { return nil }
+        return { showVersions() }
+    }
+
+    /// The build the page shows and its installed versions, read once per
+    /// render; none where the storefront offers no other version.
+    private var shownVersions: ShownVersions<Model.Store>? {
+        guard Model.Store.offersVersions, let selection = installations.shownSelection() else { return nil }
+        return ShownVersions(version: selection.version ?? GameVersion(), game: selection.game,
+                             hasOffer: selection.offer != nil,
+                             installed: installations.receipts(of: selection.game, platform: selection.platform))
+    }
+
+    /// The build's other installed versions over the artwork, beside the
+    /// cover: once one is installed, or another than the current one is shown.
+    @ViewBuilder
+    private func versionShelf(_ versions: ShownVersions<Model.Store>?) -> some View {
+        if let versions, !versions.installed.isEmpty || !versions.version.isCurrent {
+            GameVersionShelf(others: versions.installed.filter { $0.version != versions.version },
+                             cover: context.cover, isLocked: installations.activeTransferGame == versions.game,
+                             choose: { installations.chooseVersion($0) }, addVersion: { showVersions() })
+                .padding(.bottom, 14)
+                .opacity(isRevealed ? 1 : 0)
+                .animation(reveal(0.1), value: isRevealed)
+        }
     }
 
     private var hero: some View {
@@ -114,11 +163,14 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
     /// The cover overlapping the artwork, then its launch row and metrics
     /// beside it, below the artwork.
     private var header: some View {
-        HStack(alignment: .top, spacing: isCompact ? 20 : 28) {
-            coverView
+        let versions = shownVersions
+        return HStack(alignment: .top, spacing: isCompact ? 20 : 28) {
+            coverView(version: versions?.coverVersion)
             VStack(alignment: .leading, spacing: 0) {
-                // The part of the cover over the artwork.
+                // The part of the cover over the artwork, where the build's
+                // other installed versions stand.
                 Color.clear.frame(height: Self.coverOverlap)
+                    .overlay(alignment: .bottomLeading) { versionShelf(versions) }
                 GameLaunchRow(metrics: metrics, note: note) {
                     GamePageAction(installations: installations, gameName: name)
                     if let choice = installations.selectedBuildChoice {
@@ -136,6 +188,7 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
                             verify: { installations.verify(receipt) },
                             remove: { installations.uninstall(receipt) },
                             directory: receipt.directory,
+                            versions: versionsAction,
                             launchSettings: receipt.platform == .mac ? nil : {
                                 launchSettings = LaunchSettingsModel(
                                     load: { [installations] in try await installations.launchSettings(receipt) },
@@ -157,6 +210,11 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
                             removal: .download
                         )
                         .id(incomplete.id + incomplete.directory)
+                    } else if versions?.hasOffer == true {
+                        StorefrontGlassButton(systemName: "gearshape.fill", size: 15,
+                                              label: L10n.string("ui.game.download_settings_named", name),
+                                              help: L10n.string("ui.game.download_settings"),
+                                              identifier: "game-download-settings") { showVersions() }
                     }
                 }
                 .padding(.top, 18)
@@ -171,7 +229,8 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var coverView: some View {
+    /// The cover, naming `version` when the page shows several.
+    private func coverView(version coverVersion: GameVersion?) -> some View {
         let shape = RoundedRectangle(cornerRadius: ObeliskStyle.coverCornerRadius, style: .continuous)
         // A cover flown from the library shows whole all along; one opened
         // from the hero rises into place with the header.
@@ -185,6 +244,15 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
                 shape.strokeBorder(.white.opacity(colorScheme == .dark ? 0.12 : 0.3), lineWidth: 1)
                     .allowsHitTesting(false)
             }
+            .overlay(alignment: .bottom) {
+                if let coverVersion {
+                    GameVersionBadge(version: coverVersion)
+                        .padding(10)
+                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                        .id(coverVersion)
+                }
+            }
+            .animation(reduceMotion ? nil : .snappy(duration: 0.32), value: coverVersion)
             .modifier(GameCoverMatch(game: AnyHashable(game.id), isPage: true))
             .frame(width: isCompact ? 150 : 190)
             .shadow(color: .black.opacity(colorScheme == .dark ? 0.5 : 0.3), radius: 24, y: 14)
@@ -313,5 +381,22 @@ struct GamePageCard: ViewModifier {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(palette.surface, in: shape)
             .overlay { shape.strokeBorder(palette.border, lineWidth: 1).allowsHitTesting(false) }
+    }
+}
+
+/// The versions of the build a game's page shows, read once per render.
+private struct ShownVersions<Store: InstallationStorefront> {
+    /// The one the page shows.
+    let version: GameVersion
+    let game: Store.GameID
+    /// Whether the storefront has a build of the game to install.
+    let hasOffer: Bool
+    /// The build's installed versions, the one shown among them.
+    let installed: [InstallationReceipt<Store.GameID>]
+
+    /// The version the cover names: once several are installed, or the one
+    /// shown is not the current one.
+    var coverVersion: GameVersion? {
+        !version.isCurrent || installed.count > 1 ? version : nil
     }
 }

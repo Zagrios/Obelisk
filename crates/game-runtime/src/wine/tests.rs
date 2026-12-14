@@ -37,7 +37,7 @@ pub(crate) fn windows_of(
     game: crate::profile::Game<'_>,
     install: &Path,
 ) -> Installation {
-    let launch_settings = crate::launch_settings::of(&locations.library, game, install, None);
+    let launch_settings = crate::launch_settings::of(&locations.library, game, install, None, None);
     Installation::new(locations, game, install, launch_settings).unwrap()
 }
 
@@ -182,7 +182,7 @@ pub(crate) fn game(root: &Path) -> (PathBuf, LaunchTarget) {
 /// The environment Wine commands of `config` run with.
 fn environment(config: &Config) -> HashMap<String, String> {
     let (install, target) = game(config.prefix.parent().unwrap());
-    super::target::<Plain>(config, &plain(&install), &target, HashMap::new())
+    super::target::<Plain>(config, &plain(&install), &target, HashMap::new(), None)
         .unwrap()
         .environment
 }
@@ -200,6 +200,7 @@ fn a_windows_game_starts_in_wine_itself_when_no_storefront_helper_stands_in() {
         &plain(&install),
         &target(&install.join("Binaries/Game.exe"), &["-EpicPortal"]),
         HashMap::from([("HOME".to_owned(), "/home".to_owned())]),
+        None,
     )
     .unwrap();
 
@@ -235,9 +236,15 @@ fn an_engine_game_takes_its_store_title_in_the_dock_without_trademark_signs_or_e
             title,
             ..plain(&install)
         };
-        super::target::<Plain>(&config, &game, &target(&executable, &[]), HashMap::new())
-            .unwrap()
-            .environment[super::linux_engine::APP_NAME]
+        super::target::<Plain>(
+            &config,
+            &game,
+            &target(&executable, &[]),
+            HashMap::new(),
+            None,
+        )
+        .unwrap()
+        .environment[super::linux_engine::APP_NAME]
             .clone()
     };
 
@@ -254,21 +261,22 @@ fn a_storefront_s_helper_and_session_variables_reach_its_game_on_either_engine()
     let (rosetta, linux) = (config(&root), linux_config(&root));
 
     let behind =
-        super::target::<Behind>(&rosetta, &plain(&install), &launched, HashMap::new()).unwrap();
+        super::target::<Behind>(&rosetta, &plain(&install), &launched, HashMap::new(), None)
+            .unwrap();
     assert_eq!(behind.arguments, [r"C:\helper.exe", program.as_str()]);
     let behind =
-        super::target::<Behind>(&linux, &plain(&install), &launched, HashMap::new()).unwrap();
+        super::target::<Behind>(&linux, &plain(&install), &launched, HashMap::new(), None).unwrap();
     assert_eq!(
         guest_command(&behind),
         [r"C:\helper.exe", "/opt/game/Game.exe"]
     );
     assert_eq!(options(&behind, "--pass"), ["SESSION_PORT"]);
 
-    let alone =
-        super::target::<Plain>(&rosetta, &plain(&install), &launched, HashMap::new()).unwrap();
+    let alone = super::target::<Plain>(&rosetta, &plain(&install), &launched, HashMap::new(), None)
+        .unwrap();
     assert_eq!(alone.arguments, [program.as_str()]);
     let alone =
-        super::target::<Plain>(&linux, &plain(&install), &launched, HashMap::new()).unwrap();
+        super::target::<Plain>(&linux, &plain(&install), &launched, HashMap::new(), None).unwrap();
     assert_eq!(guest_command(&alone), ["/opt/game/Game.exe"]);
     assert!(options(&alone, "--pass").is_empty());
 }
@@ -292,7 +300,8 @@ fn the_player_s_arguments_follow_the_storefront_s_on_either_engine() {
         };
 
         let started =
-            super::target::<Plain>(&config, &plain(&install), &launched, HashMap::new()).unwrap();
+            super::target::<Plain>(&config, &plain(&install), &launched, HashMap::new(), None)
+                .unwrap();
 
         let (command, _) = windows_side(&config, &started);
         assert_eq!(
@@ -327,7 +336,8 @@ fn a_profile_s_variables_and_dll_overrides_take_effect_on_either_engine() {
         };
 
         let started =
-            super::target::<Plain>(&config, &plain(&install), &launched, HashMap::new()).unwrap();
+            super::target::<Plain>(&config, &plain(&install), &launched, HashMap::new(), None)
+                .unwrap();
 
         // Of a name given twice, the last counts.
         let (_, variables) = windows_side(&config, &started);
@@ -383,7 +393,8 @@ fn every_variable_and_dll_an_engine_sets_is_one_it_reserves() {
         fs::write(config.runtime.join("guest/steam-hostpid.so"), b"elf").unwrap();
 
         let started =
-            super::target::<Client>(&config, &plain(&install), &launched, HashMap::new()).unwrap();
+            super::target::<Client>(&config, &plain(&install), &launched, HashMap::new(), None)
+                .unwrap();
 
         let reserved = offer.engine.reserved();
         let (_, variables) = windows_side(&config, &started);
@@ -426,7 +437,7 @@ fn only_a_windows_program_inside_the_installation_starts_or_readies_a_prefix_on_
         for executable in [install.join("script.exe"), root.join("outside.exe")] {
             let target = target(&executable, &[]);
             assert!(matches!(
-                super::target::<Plain>(&config, &plain(&install), &target, HashMap::new()),
+                super::target::<Plain>(&config, &plain(&install), &target, HashMap::new(), None),
                 Err(Error::NotExecutable)
             ));
             assert!(matches!(
@@ -456,7 +467,8 @@ fn a_missing_runtime_is_reported_before_any_prefix_is_created_on_either_engine()
             engine: Some(offer.engine),
             ..Default::default()
         };
-        crate::launch_settings::choose(&locations.library, OTHER, &install, None, choices).unwrap();
+        crate::launch_settings::choose(&locations.library, OTHER, &install, None, None, choices)
+            .unwrap();
         let windows = windows_of(&locations, OTHER, &install);
 
         assert!(matches!(
@@ -623,7 +635,7 @@ fn the_program_a_profile_names_instead_is_the_one_readied_and_the_one_started() 
         .ready(&locations, &launcher, &Plain::default())
         .unwrap();
     let started =
-        super::target::<Plain>(&config, &plain(&install), &launcher, HashMap::new()).unwrap();
+        super::target::<Plain>(&config, &plain(&install), &launcher, HashMap::new(), None).unwrap();
 
     assert_eq!(
         guest_command(&started),
@@ -652,7 +664,7 @@ fn the_program_a_profile_names_instead_is_the_one_readied_and_the_one_started() 
         ..config.clone()
     };
     assert!(matches!(
-        super::target::<Plain>(&without, &plain(&install), &launcher, HashMap::new()),
+        super::target::<Plain>(&without, &plain(&install), &launcher, HashMap::new(), None),
         Err(Error::NotExecutable)
     ));
     assert!(calls(&locations.wine_prefixes).is_empty());
@@ -796,6 +808,259 @@ fn a_game_s_backend_comes_before_wine_s_own_dlls_with_dxmt_behind_d3dmetal() {
 }
 
 #[test]
+fn a_frame_cap_reaches_d3dmetal_and_dxmt_before_the_profile_s_dxmt_options() {
+    let (_directory, root) = installation();
+    let config = config(&root);
+    assert!(!environment(&config).contains_key("DXMT_CONFIG"));
+    let capped = Config {
+        settings: Settings {
+            frame_cap: Some(60),
+            variables: BTreeMap::from([(
+                "DXMT_CONFIG".to_owned(),
+                "d3d11.metalSpatialUpscaleFactor=1.5".to_owned(),
+            )]),
+            ..config.settings.clone()
+        },
+        ..config
+    };
+
+    let environment = environment(&capped);
+
+    assert_eq!(environment["D3DM_MAX_FPS"], "60");
+    assert_eq!(
+        environment["DXMT_CONFIG"],
+        "d3d11.preferredMaxFrameRate=60;d3d11.metalSpatialUpscaleFactor=1.5"
+    );
+    assert!(capped.log_header().contains(" frame_cap=60 "));
+}
+
+#[test]
+fn metalfx_spatial_reaches_dxmt_s_swapchain_and_the_log() {
+    let (_directory, root) = installation();
+    let config = config(&root);
+    assert!(!environment(&config).contains_key("DXMT_METALFX_SPATIAL_SWAPCHAIN"));
+    let upscaled = Config {
+        settings: Settings {
+            graphics: Graphics::Dxmt,
+            metalfx_spatial: true,
+            ..config.settings.clone()
+        },
+        ..config
+    };
+
+    assert_eq!(
+        environment(&upscaled)["DXMT_METALFX_SPATIAL_SWAPCHAIN"],
+        "1"
+    );
+    assert!(upscaled.log_header().contains(" metalfx_spatial=on"));
+    assert!(
+        Engine::Rosetta
+            .reserved()
+            .variables
+            .contains(&"DXMT_METALFX_SPATIAL_SWAPCHAIN")
+    );
+}
+
+#[test]
+fn low_input_delay_reaches_dxmt_before_the_profile_s_options() {
+    let (_directory, root) = installation();
+    let config = config(&root);
+    let quick = Config {
+        settings: Settings {
+            graphics: Graphics::Dxmt,
+            low_latency: true,
+            frame_cap: Some(60),
+            variables: BTreeMap::from([(
+                "DXMT_CONFIG".to_owned(),
+                "dxgi.maxFrameLatency=2".to_owned(),
+            )]),
+            ..config.settings.clone()
+        },
+        ..config
+    };
+
+    assert_eq!(
+        environment(&quick)["DXMT_CONFIG"],
+        "d3d11.preferredMaxFrameRate=60;dxgi.maxFrameLatency=1;dxgi.maxFrameLatency=2"
+    );
+    assert!(quick.log_header().contains(" low_latency=on"));
+}
+
+#[test]
+fn emulated_display_modes_reach_wine_and_the_log() {
+    let (_directory, root) = installation();
+    let config = config(&root);
+    assert!(!environment(&config).contains_key("WINE_OBELISK_EMULATE_MODES"));
+    let emulated = Config {
+        settings: Settings {
+            emulate_modes: true,
+            ..config.settings.clone()
+        },
+        ..config
+    };
+
+    assert_eq!(environment(&emulated)["WINE_OBELISK_EMULATE_MODES"], "1");
+    assert!(emulated.log_header().contains(" emulate_modes=on"));
+    assert!(
+        Engine::Rosetta
+            .reserved()
+            .variables
+            .contains(&"WINE_OBELISK_EMULATE_MODES")
+    );
+}
+
+#[test]
+fn a_scroll_speed_reaches_wine_on_both_engines_and_the_log() {
+    let (_directory, root) = installation();
+    for config in [config(&root), linux_config(&root)] {
+        let engine = config.settings.engine;
+        assert!(
+            engine
+                .reserved()
+                .variables
+                .contains(&"WINE_OBELISK_SCROLL_PERCENT"),
+            "{engine:?}"
+        );
+        assert_eq!(scroll_percent(&config), None, "{engine:?}");
+        let faster = Config {
+            settings: Settings {
+                scroll_percent: 200,
+                ..config.settings.clone()
+            },
+            ..config
+        };
+        assert_eq!(
+            scroll_percent(&faster),
+            Some(("WINE_OBELISK_SCROLL_PERCENT".to_owned(), "200".to_owned())),
+            "{engine:?}"
+        );
+        assert!(
+            faster.log_header().contains(" scroll_percent=200"),
+            "{engine:?}"
+        );
+    }
+    let rosetta = Config {
+        settings: Settings {
+            scroll_percent: 200,
+            ..config(&root).settings
+        },
+        ..config(&root)
+    };
+    assert_eq!(environment(&rosetta)["WINE_OBELISK_SCROLL_PERCENT"], "200");
+}
+
+/// A runtime of `config` with Wine's loader and its ntdll.so, each holding
+/// `loader`.
+fn with_loader(config: &Config, loader: &str) {
+    let unix = config.runtime.join("lib/wine/x86_64-unix");
+    fs::create_dir_all(&unix).unwrap();
+    fs::write(unix.join("wine"), loader).unwrap();
+    fs::write(unix.join("ntdll.so"), "ntdll").unwrap();
+}
+
+#[test]
+fn rosetta_s_wine_starts_the_game_from_its_own_bundle_in_its_prefix() {
+    let (_directory, root) = installation();
+    let mut config = config(&root);
+    assert!(!environment(&config).contains_key("WINE_OBELISK_GAME_BUNDLE"));
+    with_loader(&config, "loader 1");
+
+    let environment_of = |config: &Config| environment(config)["WINE_OBELISK_GAME_BUNDLE"].clone();
+    let bundle = PathBuf::from(environment_of(&config));
+
+    assert_eq!(bundle, config.prefix.join("obelisk-game.app"));
+    let contents = bundle.join("Contents");
+    assert_eq!(
+        fs::read_to_string(contents.join("MacOS/wine")).unwrap(),
+        "loader 1"
+    );
+    assert_eq!(
+        fs::read_link(contents.join("MacOS/ntdll.so")).unwrap(),
+        config.runtime.join("lib/wine/x86_64-unix/ntdll.so")
+    );
+    let names: Vec<_> = fs::read_dir(&contents)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    let plist = fs::read_to_string(contents.join("Info.plist")).unwrap();
+    for line in [
+        "<key>CFBundleExecutable</key><string>wine</string>",
+        "<key>CFBundleIdentifier</key><string>com.zagrios.obelisk.rosetta.prefix</string>",
+        "<key>CFBundleName</key><string>Game</string>",
+        "<key>CFBundlePackageType</key><string>APPL</string>",
+        "<key>LSApplicationCategoryType</key><string>public.app-category.games</string>",
+        "<key>LSSupportsGameMode</key><true/>",
+        "<key>GCSupportsGameMode</key><true/>",
+        "<key>LSUIElement</key><string>1</string>",
+        "<key>NSPrincipalClass</key><string>WineApplication</string>",
+    ] {
+        assert!(plist.contains(line), "{line}\n{plist}");
+    }
+
+    // A new runtime's loader replaces the clone, and Game Mode kept off
+    // reaches the Info.plist.
+    with_loader(&config, "loader 2");
+    config.settings.game_mode = false;
+    environment_of(&config);
+    assert_eq!(
+        fs::read_to_string(contents.join("MacOS/wine")).unwrap(),
+        "loader 2"
+    );
+    let plist = fs::read_to_string(contents.join("Info.plist")).unwrap();
+    assert!(
+        plist.contains("<key>LSSupportsGameMode</key><false/>"),
+        "{plist}"
+    );
+    assert!(
+        plist.contains("<key>GCSupportsGameMode</key><false/>"),
+        "{plist}"
+    );
+    assert!(
+        Engine::Rosetta
+            .reserved()
+            .variables
+            .contains(&"WINE_OBELISK_GAME_BUNDLE")
+    );
+}
+
+#[test]
+fn compatibility_mode_leaves_direct3d_to_wine_s_own_over_opengl() {
+    let (_directory, root) = installation();
+    let config = config(&root);
+    backends_runtime(&config);
+    let compatibility = Config {
+        settings: Settings {
+            compatibility: true,
+            options: GraphicsOptions { ray_tracing: false },
+            ..config.settings.clone()
+        },
+        ..config
+    };
+
+    let environment = environment(&compatibility);
+
+    assert_eq!(environment["WINE_D3D_CONFIG"], "renderer=gl");
+    for name in [
+        "WINEDLLPATH_PREPEND",
+        "CX_ACTIVE_GRAPHICS_BACKEND",
+        "D3DM_SUPPORT_DXR",
+    ] {
+        assert!(!environment.contains_key(name), "{name}");
+    }
+    assert!(
+        Engine::Rosetta
+            .reserved()
+            .variables
+            .contains(&"WINE_D3D_CONFIG")
+    );
+    assert_eq!(
+        compatibility.log_header(),
+        "obelisk: engine=wine-macos graphics=wined3d voile=development\n"
+    );
+}
+
+#[test]
 fn a_runtime_with_d3dmetal_over_wine_s_dlls_searches_wine_s_folder_alone() {
     let (_directory, root) = installation();
     let config = config(&root);
@@ -898,7 +1163,8 @@ fn launch_settings_move_a_game_to_the_engine_and_backend_its_player_chose() {
         performance_hud: true,
         ..Default::default()
     };
-    crate::launch_settings::choose(&locations.library, OTHER, &install, None, choices).unwrap();
+    crate::launch_settings::choose(&locations.library, OTHER, &install, None, None, choices)
+        .unwrap();
 
     let windows = windows_of(&locations, OTHER, &install);
 
@@ -1328,7 +1594,7 @@ fn a_windows_installation_runs_in_the_prefix_named_after_its_folder_whatever_the
         );
     }
     let root = Path::new("/");
-    let launch_settings = crate::launch_settings::of(&locations.library, OTHER, root, None);
+    let launch_settings = crate::launch_settings::of(&locations.library, OTHER, root, None, None);
     assert!(
         Installation::new(&locations, OTHER, root, launch_settings).is_err(),
         "no folder names no prefix"
@@ -1377,6 +1643,7 @@ fn a_configuration_reaches_its_game_session_whole() {
             engine: Engine::Linux,
             graphics: Graphics::Dxmt,
             options: GraphicsOptions::default(),
+            compatibility: true,
             executable: Some("Binaries/Game.exe".into()),
             bootstrapper: Some("Binaries/start_protected_game.exe".into()),
             profile_arguments: vec!["-windowed".into()],
@@ -1386,6 +1653,11 @@ fn a_configuration_reaches_its_game_session_whole() {
             performance_hud: true,
             render_percent: 50,
             game_mode: false,
+            frame_cap: Some(60),
+            metalfx_spatial: true,
+            low_latency: true,
+            emulate_modes: true,
+            scroll_percent: 150,
             locale: Some("it_IT".into()),
         },
     };
@@ -1393,9 +1665,51 @@ fn a_configuration_reaches_its_game_session_whole() {
     let again: Config = serde_json::from_slice(&serde_json::to_vec(&config).unwrap()).unwrap();
 
     assert_eq!(again, config);
-    // A handoff that predates the locale, the render resolution or Game Mode
-    // still opens, without one.
+    // A handoff that predates the locale, the render resolution, Game Mode
+    // or a later setting still opens, without one.
     for (field, expected) in [
+        (
+            "compatibility",
+            Settings {
+                compatibility: false,
+                ..config.settings.clone()
+            },
+        ),
+        (
+            "frame_cap",
+            Settings {
+                frame_cap: None,
+                ..config.settings.clone()
+            },
+        ),
+        (
+            "metalfx_spatial",
+            Settings {
+                metalfx_spatial: false,
+                ..config.settings.clone()
+            },
+        ),
+        (
+            "low_latency",
+            Settings {
+                low_latency: false,
+                ..config.settings.clone()
+            },
+        ),
+        (
+            "emulate_modes",
+            Settings {
+                emulate_modes: false,
+                ..config.settings.clone()
+            },
+        ),
+        (
+            "scroll_percent",
+            Settings {
+                scroll_percent: 100,
+                ..config.settings.clone()
+            },
+        ),
         (
             "locale",
             Settings {
@@ -1498,8 +1812,15 @@ fn uninstalling_removes_both_engines_prefixes_and_the_launch_settings() {
         engine: Some(Engine::Rosetta),
         ..Default::default()
     };
-    crate::launch_settings::choose(&locations.library, ELDEN_RING, &install, None, choices)
-        .unwrap();
+    crate::launch_settings::choose(
+        &locations.library,
+        ELDEN_RING,
+        &install,
+        None,
+        None,
+        choices,
+    )
+    .unwrap();
     let settings = locations
         .library
         .join("LaunchSettings/steam-1245620-windows.json");
@@ -1718,4 +2039,131 @@ fn a_program_that_imports_direct3d_12_without_11_renders_through_d3dmetal_where_
         Graphics::D3DMetal
     );
     assert_eq!(Graphics::default_for(Engine::Linux, None), Graphics::Dxmt);
+}
+
+#[test]
+fn a_runtime_tells_whether_its_wine_has_a_library_built_in_on_either_engine() {
+    let (_directory, root) = installation();
+    for (config, libraries) in [
+        (config(&root), "runtime/lib/wine/x86_64-windows"),
+        (linux_config(&root), "runtime/wine/lib/wine/x86_64-windows"),
+    ] {
+        assert!(!config.has_library("xgameruntime.dll"));
+        fs::create_dir_all(root.join(libraries)).unwrap();
+        fs::write(root.join(libraries).join("xgameruntime.dll"), "").unwrap();
+        assert!(config.has_library("xgameruntime.dll"));
+        assert!(!config.has_library("other.dll"));
+    }
+}
+
+/// A storefront whose installations keep their programs sealed.
+struct Sealing;
+impl Storefront for Sealing {
+    const SEALED: bool = true;
+    fn prerequisites(&self) -> Result<Vec<Prerequisite>, Error> {
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn a_sealed_program_starts_though_its_file_reads_as_no_windows_program() {
+    let (_directory, root) = installation();
+    let (install, launched) = game(&root);
+    // As a package keeps it: encrypted.
+    fs::write(install.join("Game.exe"), "sealed").unwrap();
+    for config in [config(&root), linux_config(&root)] {
+        // Any other storefront's game must read as a Windows program.
+        assert!(matches!(
+            super::target::<Plain>(&config, &plain(&install), &launched, HashMap::new(), None),
+            Err(Error::NotExecutable)
+        ));
+        let sealed =
+            super::target::<Sealing>(&config, &plain(&install), &launched, HashMap::new(), None)
+                .unwrap();
+        assert_eq!(sealed.program, Some(install.join("Game.exe")));
+    }
+    // A sealed program is still a file of its installation.
+    let missing = target(&install.join("Other.exe"), &[]);
+    let outside = root.join("Outside.exe");
+    fs::write(&outside, "sealed").unwrap();
+    for launched in [missing, target(&outside, &[])] {
+        assert!(matches!(
+            super::target::<Sealing>(
+                &config(&root),
+                &plain(&install),
+                &launched,
+                HashMap::new(),
+                None
+            ),
+            Err(Error::NotExecutable)
+        ));
+    }
+}
+
+#[test]
+fn what_a_game_session_shares_reaches_the_unix_side_of_either_engine_s_wine() {
+    use super::linux_engine::tests::options;
+    let (_directory, root) = installation();
+    let (install, launched) = game(&root);
+    let folder = root.join("session");
+    fs::create_dir_all(&folder).unwrap();
+    let shared = Shared {
+        folder: &folder,
+        paths: &[
+            ("OPENED", Path::new("unsealed")),
+            ("HOST", Path::new("host.sock")),
+        ],
+        installation: &["SEALED_IN"],
+    };
+
+    // Rosetta's Wine reads the Mac's disk.
+    let rosetta = super::target::<Sealing>(
+        &config(&root),
+        &plain(&install),
+        &launched,
+        HashMap::new(),
+        Some(&shared),
+    )
+    .unwrap();
+    let variable = |name: &str| PathBuf::from(&rosetta.environment[name]);
+    assert_eq!(variable("OPENED"), folder.join("unsealed"));
+    assert_eq!(variable("HOST"), folder.join("host.sock"));
+    assert_eq!(variable("SEALED_IN"), install);
+
+    // The engine's guest sees the folder and the installation at places of
+    // its own.
+    let linux = super::target::<Sealing>(
+        &linux_config(&root),
+        &plain(&install),
+        &launched,
+        HashMap::new(),
+        Some(&shared),
+    )
+    .unwrap();
+    assert!(
+        options(&linux, "--bind")
+            .contains(&format!("/run/obelisk-session={}", folder.display()).as_str())
+    );
+    let variables = options(&linux, "--env");
+    for variable in [
+        "OPENED=/run/obelisk-session/unsealed",
+        "HOST=/run/obelisk-session/host.sock",
+        "SEALED_IN=/opt/game",
+    ] {
+        assert!(variables.contains(&variable), "{variable}");
+    }
+    // None of it without anything shared.
+    let alone = super::target::<Sealing>(
+        &linux_config(&root),
+        &plain(&install),
+        &launched,
+        HashMap::new(),
+        None,
+    )
+    .unwrap();
+    assert!(
+        options(&alone, "--bind")
+            .iter()
+            .all(|bind| !bind.starts_with("/run/obelisk-session"))
+    );
 }

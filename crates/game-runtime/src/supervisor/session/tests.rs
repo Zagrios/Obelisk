@@ -25,6 +25,9 @@ pub(crate) struct Script {
     pub helper: Helper,
     /// The admission names an executable that does not exist.
     pub missing: bool,
+    /// The storefront grants the launch no licence of its game.
+    #[serde(default)]
+    pub refused: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +155,9 @@ fn supervisor_fixture() {
             crate::epic::launch::tests::EpicHarness::serve(input, output)
         }
         gog::GogHarness::NAME => gog::GogHarness::serve(input, output),
+        crate::xbox::launch::tests::XboxHarness::NAME => {
+            crate::xbox::launch::tests::XboxHarness::serve(input, output)
+        }
         other => panic!("unknown harness {other}"),
     };
     if let Err(error) = &served {

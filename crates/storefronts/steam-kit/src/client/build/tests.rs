@@ -18,6 +18,7 @@ fn depot(id: u32, os: &str, language: Option<&str>, dlc: Option<u32>) -> DepotIn
         language: language.map(Into::into),
         public_manifest: Some(1),
         size_bytes: None,
+        branch_manifests: Default::default(),
     }
 }
 
@@ -46,6 +47,7 @@ fn app(depots: Vec<DepotInfo>) -> AppInfo {
         app_id: 1,
         name: "Game".into(),
         free_to_download: false,
+        branches: Vec::new(),
         os_list: vec!["windows".into(), "macos".into()],
         launch_configs: vec![],
         cloud: None,
@@ -68,6 +70,7 @@ fn selected_depots<'a>(
 fn build_of_own_manifests(app: &AppInfo) -> Build {
     let app = AppInfo {
         free_to_download: true,
+        branches: Vec::new(),
         ..app.clone()
     };
     Selection::of(&app, &licenses([], []), Platform::Windows, "english")
@@ -159,6 +162,7 @@ fn selection_respects_platform_language_and_dlc_ownership() {
         app_id: 1,
         name: "Game".into(),
         free_to_download: false,
+        branches: Vec::new(),
         os_list: vec!["windows".into(), "macos".into()],
         launch_configs: vec![],
         cloud: None,

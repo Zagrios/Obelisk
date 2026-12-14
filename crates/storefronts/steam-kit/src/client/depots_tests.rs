@@ -7,6 +7,7 @@
 use std::path::Path;
 
 use obelisk_core::{
+    Version,
     platform::Platform,
     testing::{Cdn, reaching},
 };
@@ -85,7 +86,17 @@ fn world() -> World {
         game(GAME, "Game")
             .depot(windows_depot(101).manifest(1001).size(500))
             .depot(mac_depot(102).manifest(1002).size(300))
-            .depot(depot(103).manifest(1003).size(100))
+            .depot(
+                depot(103)
+                    .manifest(1003)
+                    .size(100)
+                    .on_branch("beta", 2003, 120),
+            )
+            .depot(windows_depot(108).on_branch("beta", 2008, 8))
+            .branch("public", 30, 1_700)
+            .branch("previous", 10, 1_500)
+            .branch("beta", 20, 1_800)
+            .private_branch("staff", 40)
             .depot(
                 windows_depot(104)
                     .language("french")
@@ -154,7 +165,7 @@ fn world() -> World {
         game(SELF_SHARED, "Self Shared").depot(mac_depot(1501).shared_from(SELF_SHARED)),
     ];
     let packages = vec![
-        PackageSpec::new(1, &[GAME], &[101, 102, 103, 104, 105, 106, 107]),
+        PackageSpec::new(1, &[GAME], &[101, 102, 103, 104, 105, 106, 107, 108]),
         PackageSpec::new(3, &[SHARED_GAME], &[301, 302, 303, 304, 305]),
         PackageSpec::new(4, &[REDIST_GAME], &[401]),
         PackageSpec::new(5, &[FREE_GAME], &[]),
@@ -250,6 +261,17 @@ fn installed(
     language: &str,
     manifests: &[(u32, u64)],
 ) -> tempfile::TempDir {
+    installed_on(app_id, platform, language, manifests, None)
+}
+
+/// As `installed`, of `branch`, none for `public`.
+fn installed_on(
+    app_id: u32,
+    platform: Platform,
+    language: &str,
+    manifests: &[(u32, u64)],
+    branch: Option<&str>,
+) -> tempfile::TempDir {
     let folder = tempfile::tempdir().unwrap();
     let receipt = Installation {
         app_id,
@@ -265,6 +287,7 @@ fn installed(
                 manifest_id,
             })
             .collect(),
+        branch: branch.map(str::to_owned),
     };
     std::fs::write(
         folder.path().join(obelisk_core::install::RECEIPT_FILE),
@@ -714,6 +737,31 @@ mod update_check {
             crate::message::format("backend.steam.cm.missingApp", &["960".into()])
         );
     }
+    #[tokio::test]
+    async fn a_branch_installation_compares_with_its_branchs_manifests() {
+        let (client, mut steam) = account().await;
+        let beta_manifests = [(101, 1001), (103, 2003), (108, 2008)];
+        let windows = Platform::Windows;
+        let on_beta = installed_on(GAME, windows, ENGLISH, &beta_manifests, Some("beta"));
+        let update = update_available(&client, &mut steam, GAME, windows, ENGLISH, on_beta.path());
+        assert!(!update.await.unwrap());
+        // The same files recorded as the public build are another one.
+        let on_public = installed(GAME, windows, ENGLISH, &beta_manifests);
+        let update = update_available(
+            &client,
+            &mut steam,
+            GAME,
+            windows,
+            ENGLISH,
+            on_public.path(),
+        );
+        assert!(update.await.unwrap());
+        // The public build's files are not the beta's.
+        let public_manifests = [(101, 1001), (103, 1003)];
+        let stale = installed_on(GAME, windows, ENGLISH, &public_manifests, Some("beta"));
+        let update = update_available(&client, &mut steam, GAME, windows, ENGLISH, stale.path());
+        assert!(update.await.unwrap());
+    }
 }
 
 mod game_page {
@@ -782,6 +830,33 @@ mod game_page {
         assert_eq!(details.platform, None);
         assert_eq!((details.windows_bytes, details.macos_bytes), (0, 0));
     }
+    #[tokio::test]
+    async fn the_page_offers_public_then_each_open_branch_the_last_updated_first() {
+        let (client, mut steam) = account().await;
+        let branches = steam.during(client.branches(GAME, ENGLISH)).await.unwrap();
+        let listed: Vec<_> = branches
+            .iter()
+            .map(|offered| {
+                (
+                    offered.branch.name.as_str(),
+                    offered.windows_bytes,
+                    offered.macos_bytes,
+                )
+            })
+            .collect();
+        // The beta weighs its own manifests, and has a depot of its own; the
+        // private branch is left out.
+        assert_eq!(
+            listed,
+            [
+                ("public", Some(600), Some(400)),
+                ("beta", Some(628), Some(420)),
+                ("previous", Some(600), Some(400)),
+            ]
+        );
+        assert_eq!(branches[1].branch.build_id, Some(20));
+        assert_eq!(branches[1].branch.updated_at, Some(1_800));
+    }
 }
 
 mod mac_pick {
@@ -791,7 +866,7 @@ mod mac_pick {
     async fn a_game_without_a_mac_program_is_installed_for_windows_with_no_depot_read() {
         let (client, mut steam) = account().await;
         let platform = steam
-            .during(client.platform(NO_LAUNCH, ENGLISH, None))
+            .during(client.platform(NO_LAUNCH, ENGLISH, None, None))
             .await;
         assert_eq!(platform.unwrap(), Platform::Windows);
         assert_eq!(steam.app_queries(), [[NO_LAUNCH]]);
@@ -804,7 +879,7 @@ mod mac_pick {
     async fn a_game_with_only_a_windows_build_is_installed_for_windows_with_no_depot_read() {
         let (client, mut steam) = account().await;
         let platform = steam
-            .during(client.platform(REDIST_GAME, ENGLISH, None))
+            .during(client.platform(REDIST_GAME, ENGLISH, None, None))
             .await;
         assert_eq!(platform.unwrap(), Platform::Windows);
         assert_eq!(steam.app_queries(), [[REDIST_GAME]]);
@@ -815,20 +890,24 @@ mod mac_pick {
     #[tokio::test]
     async fn a_game_the_account_cannot_install_has_no_pick() {
         let (client, mut steam) = account().await;
-        let unowned = steam.during(client.platform(UNOWNED, ENGLISH, None)).await;
+        let unowned = steam
+            .during(client.platform(UNOWNED, ENGLISH, None, None))
+            .await;
         assert_eq!(
             message(unowned.unwrap_err()),
             "backend.steam.client.gameNotOwned"
         );
         // Owned, but no depot the account holds.
         let no_rights = steam
-            .during(client.platform(NO_RIGHTS, ENGLISH, None))
+            .during(client.platform(NO_RIGHTS, ENGLISH, None, None))
             .await;
         assert_eq!(
             message(no_rights.unwrap_err()),
             "backend.steam.client.noCompatibleDepot"
         );
-        let language = steam.during(client.platform(GAME, "klingon", None)).await;
+        let language = steam
+            .during(client.platform(GAME, "klingon", None, None))
+            .await;
         assert_eq!(
             message(language.unwrap_err()),
             "backend.steam.client.unsupportedPlatformOrLanguage"
@@ -842,7 +921,9 @@ mod mac_pick {
         let [_, mac, shared] = &depots;
         let cdn = holding(&depots);
         let (client, mut steam) = account_served_by(&cdn).await;
-        let platform = steam.during(client.platform(GAME, ENGLISH, None)).await;
+        let platform = steam
+            .during(client.platform(GAME, ENGLISH, None, None))
+            .await;
         assert_eq!(platform.unwrap(), Platform::Mac);
         // Each depot's manifest, then the first chunk of the program and the
         // library beside it: the rest of the program is not read.
@@ -857,7 +938,9 @@ mod mac_pick {
         );
         // The verdict is kept: the same build is not read again.
         steam.forget_requests();
-        let again = steam.during(client.platform(GAME, ENGLISH, None)).await;
+        let again = steam
+            .during(client.platform(GAME, ENGLISH, None, None))
+            .await;
         assert_eq!(again.unwrap(), Platform::Mac);
         assert!(steam.requests().is_empty());
         assert_eq!(requests(&cdn).len(), 4);
@@ -874,7 +957,9 @@ mod mac_pick {
         let (client, mut steam) = account_served_by(&cdn).await;
         let details = steam.during(client.details(GAME, ENGLISH)).await.unwrap();
         assert_eq!(details.platform, Some(Platform::Mac));
-        let platform = steam.during(client.platform(GAME, ENGLISH, None)).await;
+        let platform = steam
+            .during(client.platform(GAME, ENGLISH, None, None))
+            .await;
         assert_eq!(platform.unwrap(), Platform::Windows);
         // The program told: its library is not read.
         assert_eq!(
@@ -889,7 +974,9 @@ mod mac_pick {
         assert_eq!(details.platform, Some(Platform::Windows));
         // The verdict is kept: the same build is not read again.
         steam.forget_requests();
-        let again = steam.during(client.platform(GAME, ENGLISH, None)).await;
+        let again = steam
+            .during(client.platform(GAME, ENGLISH, None, None))
+            .await;
         assert_eq!(again.unwrap(), Platform::Windows);
         assert!(steam.requests().is_empty());
         assert_eq!(requests(&cdn).len(), 3);
@@ -904,7 +991,7 @@ mod mac_pick {
         ]);
         let (client, mut steam) = account_served_by(&cdn).await;
         let platform = steam
-            .during(client.platform(THREE_DEPOTS, ENGLISH, None))
+            .during(client.platform(THREE_DEPOTS, ENGLISH, None, None))
             .await;
         assert_eq!(
             message(platform.unwrap_err()),
@@ -918,7 +1005,7 @@ mod mac_pick {
         let cdn = holding(&depots);
         let (client, mut steam) = account_served_by(&cdn).await;
         let platform = steam
-            .during(client.platform(SHARED_GAME, ENGLISH, None))
+            .during(client.platform(SHARED_GAME, ENGLISH, None, None))
             .await;
         assert_eq!(platform.unwrap(), Platform::Mac);
         // The game, then the app its shared depots come from, once for the
@@ -952,7 +1039,7 @@ mod mac_pick {
         let cdn = holding(&shared_game_mac_depots());
         let (client, mut steam) = account_served_by(&cdn).await;
         let platform = steam
-            .during(client.platform(SHARED_GAME, ENGLISH, None))
+            .during(client.platform(SHARED_GAME, ENGLISH, None, None))
             .await;
         assert_eq!(platform.unwrap(), Platform::Mac);
         // The sorted counts above cannot tell the order Steam is asked in: the
@@ -1004,7 +1091,9 @@ mod mac_pick {
         let (client, mut steam) = account().await;
         for _ in 0..2 {
             steam.forget_requests();
-            let platform = steam.during(client.platform(GAME, ENGLISH, None)).await;
+            let platform = steam
+                .during(client.platform(GAME, ENGLISH, None, None))
+                .await;
             assert_eq!(message(platform.unwrap_err()), no_cdn_address());
             assert_eq!(steam.content_server_queries(), 1);
             assert_eq!(steam.depot_keys(), [(102, GAME), (103, GAME)]);
@@ -1018,14 +1107,18 @@ mod mac_pick {
     async fn a_mac_build_whose_manifest_steam_refuses_gives_way_to_the_windows_build_once() {
         let (client, mut steam) = account().await;
         steam.world.refused_manifests = vec![102];
-        let platform = steam.during(client.platform(GAME, ENGLISH, None)).await;
+        let platform = steam
+            .during(client.platform(GAME, ENGLISH, None, None))
+            .await;
         assert_eq!(platform.unwrap(), Platform::Windows);
         // The read ended on the first depot, whose manifest Steam refused.
         assert_eq!(steam.depot_keys(), [(102, GAME)]);
         assert_eq!(steam.manifest_codes(), [(102, GAME, 1002)]);
         // The verdict is kept: Steam is not asked for the same build again.
         steam.forget_requests();
-        let again = steam.during(client.platform(GAME, ENGLISH, None)).await;
+        let again = steam
+            .during(client.platform(GAME, ENGLISH, None, None))
+            .await;
         assert_eq!(again.unwrap(), Platform::Windows);
         assert!(steam.requests().is_empty());
     }
@@ -1042,7 +1135,7 @@ mod download {
         parent: &Path,
     ) -> Result<Installation, ClientError> {
         steam
-            .during(client.download(app_id, platform, ENGLISH, parent))
+            .during(client.download(app_id, platform, ENGLISH, &Version::current(), parent))
             .await
     }
 
@@ -1163,7 +1256,13 @@ mod download {
         let (client, mut steam) = account().await;
         let parent = tempfile::tempdir().unwrap();
         let error = steam
-            .during(client.download(GAME, Platform::Windows, "french", parent.path()))
+            .during(client.download(
+                GAME,
+                Platform::Windows,
+                "french",
+                &Version::current(),
+                parent.path(),
+            ))
             .await
             .unwrap_err();
         assert_eq!(message(error), no_cdn_address());
@@ -1436,7 +1535,9 @@ mod download {
 
     /// Picks the Mac build of `app_id`, whose game runs natively.
     async fn pick_mac_build(client: &Client, steam: &mut Steam, app_id: u32) {
-        let platform = steam.during(client.platform(app_id, ENGLISH, None)).await;
+        let platform = steam
+            .during(client.platform(app_id, ENGLISH, None, None))
+            .await;
         assert_eq!(platform.unwrap(), Platform::Mac);
         steam.forget_requests();
     }

@@ -113,6 +113,37 @@ enum GogGames: GameStorefront {
     )
 }
 
+enum XboxGames: GameStorefront {
+    static let storefront = SessionStorefront.xbox
+    static func identity(of game: GameIdentity) -> (game: String, account: String)? {
+        guard case let .xbox(accountId, productId) = game else { return nil }
+        return (productId, accountId)
+    }
+    static func identity(_ game: String, account: String) -> GameIdentity? {
+        .xbox(accountId: account, productId: game)
+    }
+    static func account(_ account: String) -> GameAccount { .xbox(xuid: account) }
+    static func account(of account: GameAccount) -> String? {
+        guard case let .xbox(xuid) = account else { return nil }
+        return xuid
+    }
+    static func storeGameID(_ game: String) -> String? { game }
+    /// A signed-out account still signs Obelisk out, as any Xbox call does.
+    static func failure(_ key: String) -> Error {
+        switch key {
+        case "backend.xbox.unauthorized": WebAccountError.Unauthorized
+        case "backend.xbox.network": WebAccountError.Network
+        default: WebAccountError.Service(message: key)
+        }
+    }
+    static let invalidSession = "backend.xbox.invalidSession"
+    static let recoveringSession = "model.xbox.recoveringSession"
+
+    @MainActor static let sessions = GameSessions<XboxGames>(
+        StorefrontSessions(storefront: storefront, locations: .live), history: .live
+    )
+}
+
 /// How the player ends the running game: Quit asks it to close, then while
 /// it closes nothing more can be asked until a frozen game may be forced.
 enum GameQuitStage: Equatable {
@@ -167,6 +198,7 @@ struct GameQuitting: Sendable {
 typealias SteamGameSessions = GameSessions<SteamGames>
 typealias EpicGameSessions = GameSessions<EpicGames>
 typealias GogGameSessions = GameSessions<GogGames>
+typealias XboxGameSessions = GameSessions<XboxGames>
 
 extension GameSessions where Store == SteamGames {
     static var shared: SteamGameSessions { SteamGames.sessions }

@@ -1,0 +1,438 @@
+use serde_json::json;
+
+use super::*;
+use crate::fixture::{Reply, Services};
+
+/// A catalog product as the Display Catalog describes one: `product_id`,
+/// named `title`, with a `format` package for `platform`.
+fn product(product_id: &str, title: &str, platform: &str, format: &str) -> Value {
+    json!({
+        "ProductId": product_id,
+        "ProductKind": "Game",
+        "LocalizedProperties": [{
+            "ProductTitle": title,
+            "DeveloperName": "Hello Games",
+            "PublisherName": "Hello Games",
+            "ShortDescription": "  A universe to explore.  ",
+            "ProductDescription": "A long description.",
+            "Images": [
+                {"ImagePurpose": "Screenshot", "Uri": "//store-images.s-microsoft.com/image/shot"},
+                {"ImagePurpose": "Poster", "Uri": "//store-images.s-microsoft.com/image/poster"},
+                {"ImagePurpose": "SuperHeroArt", "Uri": "//store-images.s-microsoft.com/image/hero"},
+                {"ImagePurpose": "BoxArt", "Uri": "//store-images.s-microsoft.com/image/box"}
+            ]
+        }],
+        "MarketProperties": [{"OriginalReleaseDate": "2018-07-24T00:00:00.0000000Z"}],
+        "AlternateIds": [
+            {"IdType": "LegacyWindowsStoreProductId", "Value": "5dbeaedd"},
+            {"IdType": "XboxTitleId", "Value": "964706972"}
+        ],
+        "Properties": {
+            "Category": "Action & adventure",
+            "Categories": null,
+            "PackageFamilyName": "HelloGames.NoMansSky_bs190hzg1sesy"
+        },
+        "DisplaySkuAvailabilities": [
+            {"Sku": {"SkuType": "trial", "Properties": {"Packages": [{
+                "PackageFormat": format,
+                "ContentId": "11111111-1111-4111-8111-111111111111",
+                "MaxDownloadSizeInBytes": 1,
+                "PlatformDependencies": [{"PlatformName": platform}]
+            }]}}},
+            {"Sku": {"SkuType": "full", "Properties": {"Packages": [
+                {
+                    "PackageFormat": "XVC",
+                    "ContentId": "b2b591d4-6aa7-4dbd-ab9d-d08e8aefa3c0",
+                    "MaxDownloadSizeInBytes": 30628229120_u64,
+                    "PlatformDependencies": [{"PlatformName": "Windows.Xbox"}]
+                },
+                {
+                    "PackageFormat": format,
+                    "ContentId": "7a7853f9-b5fa-42f3-b02e-d57beacf4293",
+                    "MaxDownloadSizeInBytes": 33903267840_u64,
+                    "PlatformDependencies": [{"PlatformName": platform}]
+                }
+            ]}}}
+        ]
+    })
+}
+
+fn held(product_id: &str, access: Access) -> Holding {
+    Holding {
+        product_id: product_id.into(),
+        access,
+        acquired: Some(1_700_000_000),
+    }
+}
+
+fn tickets() -> StoreTickets {
+    StoreTickets {
+        device: "device-ticket".into(),
+        user: "user-ticket".into(),
+        puid: "0003BFFD12345678".into(),
+    }
+}
+
+fn stores(services: &Services) -> Stores {
+    Stores {
+        collections: format!("{}/collections", services.base),
+        catalog: format!("{}/products", services.base),
+        game_pass: format!("{}/sigls", services.base),
+    }
+}
+
+#[test]
+fn a_game_takes_the_full_editions_pc_package_and_its_artwork() {
+    let product = product("BQVQTL3PCH05", "No Man's Sky", DESKTOP, MSIXVC);
+    assert_eq!(
+        pc_package(&product),
+        Some(PcPackage {
+            content_id: "7a7853f9-b5fa-42f3-b02e-d57beacf4293".into(),
+            download_bytes: Some(33_903_267_840),
+        })
+    );
+    let game = game(&product, &held("BQVQTL3PCH05", Access::Owned)).unwrap();
+    assert_eq!(game.title, "No Man's Sky");
+    assert_eq!(
+        game.image_url.as_deref(),
+        Some("https://store-images.s-microsoft.com/image/poster?q=90&w=600&h=900")
+    );
+    assert_eq!(
+        game.header_image_url.as_deref(),
+        Some("https://store-images.s-microsoft.com/image/hero?q=90&w=1920&h=1080")
+    );
+    assert_eq!(game.installation_bytes, Some(33_903_267_840));
+    assert_eq!(game.added_at, Some(1_700_000_000));
+    assert_eq!(
+        game.info,
+        GameInfo {
+            summary: "A universe to explore.".into(),
+            developers: vec!["Hello Games".into()],
+            publishers: vec!["Hello Games".into()],
+            release_date: Some(1_532_390_400),
+            genres: vec!["Action & adventure".into()],
+        }
+    );
+    assert_eq!(game.metadata["titleId"], "964706972");
+    assert_eq!(game.metadata["access"], "owned");
+    assert_eq!(
+        game.metadata["contentId"],
+        "7a7853f9-b5fa-42f3-b02e-d57beacf4293"
+    );
+}
+
+#[test]
+fn a_product_without_an_msixvc_package_for_a_pc_is_not_listed() {
+    let holding = held("BQVQTL3PCH05", Access::Owned);
+    // A console's package, and a PC's older package.
+    for (platform, format) in [("Windows.Xbox", "XVC"), (DESKTOP, "EAppxBundle")] {
+        let product = product("BQVQTL3PCH05", "Game", platform, format);
+        assert!(game(&product, &holding).is_none(), "{platform} {format}");
+    }
+    // What is no game, such as an add-on.
+    let mut addon = product("BQVQTL3PCH05", "Add-on", DESKTOP, MSIXVC);
+    addon["ProductKind"] = json!("Durable");
+    assert!(game(&addon, &holding).is_none());
+}
+
+#[test]
+fn store_ids_are_twelve_capital_letters_and_digits() {
+    assert!(valid_product_id("BQVQTL3PCH05"));
+    assert!(valid_product_id("9P8LR42PTRGJ"));
+    for id in [
+        "",
+        "bqvqtl3pch05",
+        "BQVQTL3PCH0",
+        "BQVQTL3PCH05X",
+        "BQVQTL3PCH0/",
+    ] {
+        assert!(!valid_product_id(id), "{id}");
+    }
+}
+
+#[test]
+fn a_languages_region_is_its_market() {
+    assert_eq!(market("fr-FR"), "FR");
+    assert_eq!(market("pt-BR"), "BR");
+    for language in ["fr", "", "fr-fr", "fr-FRA"] {
+        assert_eq!(market(language), "US", "{language}");
+    }
+}
+
+#[tokio::test]
+async fn the_library_holds_what_the_account_owns_and_what_its_pass_opens() {
+    let services = Services::answering(vec![
+        Reply::ok(
+            "/collections",
+            json!({"items": [
+                {"productId": "BQVQTL3PCH05", "productKind": "Game", "status": "Active",
+                 "orderId": "order-1", "acquiredDate": "2023-11-14T22:13:20.0000000+00:00"},
+                {"productId": "9NNM7PKZN3JF", "productKind": "Game", "status": "Active",
+                 "recurrenceId": "sub-1"},
+                {"productId": "9P8LR42PTRGJ", "productKind": "Game", "status": "Revoked",
+                 "orderId": "order-2"},
+                {"productId": "9NBLGGH4R315", "productKind": "Durable", "status": "Active"}
+            ]}),
+        ),
+        Reply::ok(
+            "/collections",
+            json!({"items": [
+                {"productId": "CFQ7TTC0KGQ8", "productKind": "Pass", "status": "Active"}
+            ]}),
+        ),
+        Reply::ok(
+            "/sigls",
+            json!([
+                {"siglId": GAME_PASS_PC, "title": "All PC Games"},
+                {"id": "9NNM7PKZN3JF"},
+                {"id": "9P8LR42PTRGJ"},
+                {"id": "not a product"}
+            ]),
+        ),
+        Reply::ok(
+            "/products",
+            json!({"Products": [
+                product("9P8LR42PTRGJ", "33 Immortals", DESKTOP, MSIXVC),
+                product("BQVQTL3PCH05", "No Man's Sky", DESKTOP, MSIXVC),
+                product("9NNM7PKZN3JF", "9 Kings", DESKTOP, MSIXVC)
+            ]}),
+        ),
+    ]);
+    let http = reqwest::Client::new();
+    let games = games(&http, &stores(&services), &tickets(), "fr-FR")
+        .await
+        .unwrap();
+    let listed: Vec<_> = games
+        .iter()
+        .map(|game| (game.title.as_str(), game.access, game.added_at))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("33 Immortals", Access::Subscription, None),
+            ("9 Kings", Access::Subscription, None),
+            ("No Man's Sky", Access::Owned, Some(1_700_000_000)),
+        ]
+    );
+    let requests = services.requests();
+    let collections: Vec<_> = requests
+        .iter()
+        .filter(|request| request.target() == "/collections")
+        .collect();
+    assert_eq!(collections.len(), 2);
+    for request in collections {
+        assert!(
+            request
+                .head
+                .to_lowercase()
+                .contains("authorization: device-ticket")
+        );
+        let query: Value = serde_json::from_str(&request.body).unwrap();
+        assert_eq!(query["beneficiaries"][0]["identityValue"], "user-ticket");
+        assert_eq!(
+            query["beneficiaries"][0]["localTicketReference"],
+            "0003BFFD12345678"
+        );
+        assert_eq!(query["market"], "FR");
+        assert_eq!(query["validityType"], "Valid");
+    }
+    let catalog = requests
+        .iter()
+        .find(|request| request.target().starts_with("/products"))
+        .unwrap();
+    assert!(catalog.target().contains("market=FR"));
+    assert!(
+        catalog
+            .target()
+            .contains("languages=fr-FR%2Cen-US%2Cneutral")
+    );
+    // The catalog and PC Game Pass are public: no ticket reaches them.
+    assert!(!catalog.head.to_lowercase().contains("authorization"));
+}
+
+#[tokio::test]
+async fn an_account_without_a_pass_is_shown_what_it_holds_alone() {
+    let services = Services::answering(vec![
+        Reply::ok(
+            "/collections",
+            json!({"items": [
+                {"productId": "BQVQTL3PCH05", "productKind": "Game", "status": "Active",
+                 "orderId": "order-1"}
+            ]}),
+        ),
+        // Another tier than PC Game Pass and Ultimate.
+        Reply::ok(
+            "/collections",
+            json!({"items": [
+                {"productId": "CFQ7TTC0K5DJ", "productKind": "Pass", "status": "Active"}
+            ]}),
+        ),
+        Reply::ok(
+            "/products",
+            json!({"Products": [product("BQVQTL3PCH05", "No Man's Sky", DESKTOP, MSIXVC)]}),
+        ),
+    ]);
+    let http = reqwest::Client::new();
+    let games = games(&http, &stores(&services), &tickets(), "en-US")
+        .await
+        .unwrap();
+    assert_eq!(games.len(), 1);
+    assert_eq!(games[0].access, Access::Owned);
+    assert!(
+        services
+            .requests()
+            .iter()
+            .all(|request| !request.target().starts_with("/sigls"))
+    );
+}
+
+#[tokio::test]
+async fn a_collection_microsoft_refuses_asks_the_account_to_sign_in_again() {
+    let services = Services::answering(vec![
+        Reply {
+            path: "/collections",
+            status: 401,
+            body: json!({}),
+        },
+        Reply {
+            path: "/collections",
+            status: 401,
+            body: json!({}),
+        },
+    ]);
+    let http = reqwest::Client::new();
+    let games = games(&http, &stores(&services), &tickets(), "en-US").await;
+    assert!(matches!(games, Err(XboxError::Unauthorized)));
+}
+
+#[tokio::test]
+#[ignore = "contacts the public PC Game Pass list and the public Microsoft Store catalog; no account required"]
+async fn live_the_public_catalog_describes_pc_game_pass_games() {
+    let http = crate::http::client().unwrap();
+    let stores = Stores::default();
+    let included = game_pass(&http, &stores, "US").await.unwrap();
+    assert!(included.len() > 100, "{} products", included.len());
+    let holdings: Vec<Holding> = included
+        .iter()
+        .map(|product_id| Holding {
+            product_id: product_id.clone(),
+            access: Access::Subscription,
+            acquired: None,
+        })
+        .collect();
+    let games = described(&http, &stores, &holdings, "en-US").await.unwrap();
+    let editions = games
+        .iter()
+        .filter(|game| !included.contains(&game.product_id))
+        .count();
+    println!(
+        "{} products in PC Game Pass: {} games with an MSIXVC package for a PC, {editions} of them bundled by an edition",
+        included.len(),
+        games.len()
+    );
+    assert!(games.len() > 100, "{} games", games.len());
+    for game in &games {
+        assert!(!game.title.is_empty(), "{}", game.product_id);
+        assert!(
+            uuid::Uuid::parse_str(game.metadata["contentId"].as_str().unwrap()).is_ok(),
+            "{}",
+            game.product_id
+        );
+    }
+    let with = |told: fn(&Game) -> bool| games.iter().filter(|game| told(game)).count();
+    println!(
+        "covers {}, wide artwork {}, sizes {}, Xbox titles {}, summaries {}",
+        with(|game| game.image_url.is_some()),
+        with(|game| game.header_image_url.is_some()),
+        with(|game| game.installation_bytes.is_some()),
+        with(|game| game.metadata["titleId"].is_string()),
+        with(|game| !game.info.summary.is_empty()),
+    );
+    // Nearly every game shows its cover and tells its size.
+    assert!(with(|game| game.image_url.is_some()) * 10 >= games.len() * 9);
+    assert!(with(|game| game.installation_bytes.is_some()) * 10 >= games.len() * 9);
+}
+
+/// An edition that bundles `parts`, the first its primary one, and has no
+/// package of its own.
+fn edition(product_id: &str, title: &str, parts: &[&str]) -> Value {
+    let bundled: Vec<Value> = parts
+        .iter()
+        .enumerate()
+        .map(|(rank, part)| json!({"BigId": part, "DisplayRank": rank, "IsPrimary": rank == 0}))
+        .collect();
+    json!({
+        "ProductId": product_id,
+        "ProductKind": "Game",
+        "LocalizedProperties": [{"ProductTitle": title}],
+        "DisplaySkuAvailabilities": [
+            {"Sku": {"SkuType": "full", "Properties": {"IsBundle": true, "BundledSkus": bundled, "Packages": []}}}
+        ]
+    })
+}
+
+#[test]
+fn an_edition_names_what_it_bundles_its_primary_product_first() {
+    let mut product = edition("9N42SSSX2MTG", "Edition", &["9NJDD0JGPP2Q", "9N69DQ6HP313"]);
+    // The Store lists them in any order, and may name one twice.
+    let parts = product["DisplaySkuAvailabilities"][0]["Sku"]["Properties"]["BundledSkus"]
+        .as_array_mut()
+        .unwrap();
+    parts.reverse();
+    parts.push(json!({"BigId": "9N69DQ6HP313", "DisplayRank": 5, "IsPrimary": false}));
+    parts.push(json!({"BigId": "not a product", "DisplayRank": 0, "IsPrimary": true}));
+    assert_eq!(bundled(&product), ["9NJDD0JGPP2Q", "9N69DQ6HP313"]);
+    assert!(bundled(&self::product("BQVQTL3PCH05", "Game", DESKTOP, MSIXVC)).is_empty());
+}
+
+#[tokio::test]
+async fn an_edition_lists_as_the_games_it_bundles_each_once() {
+    let mut expansion = product("9N69DQ6HP313", "Lords of the West", DESKTOP, MSIXVC);
+    expansion["ProductKind"] = json!("Durable");
+    let services = Services::answering(vec![
+        Reply::ok(
+            "/products",
+            json!({"Products": [
+                edition("9N42SSSX2MTG", "Age of Empires II: Definitive Edition", &["9NJDD0JGPP2Q", "9N69DQ6HP313"]),
+                edition("9P686C1GJ91L", "Another Edition", &["9NJDD0JGPP2Q", "BQVQTL3PCH05"]),
+                product("BQVQTL3PCH05", "No Man's Sky", DESKTOP, MSIXVC)
+            ]}),
+        ),
+        Reply::ok(
+            "/products",
+            json!({"Products": [
+                product("9NJDD0JGPP2Q", "Age of Empires II", DESKTOP, MSIXVC),
+                expansion
+            ]}),
+        ),
+    ]);
+    let holdings = [
+        held("9N42SSSX2MTG", Access::Subscription),
+        held("9P686C1GJ91L", Access::Owned),
+        held("BQVQTL3PCH05", Access::Subscription),
+    ];
+    let http = reqwest::Client::new();
+    let games = described(&http, &stores(&services), &holdings, "en-US")
+        .await
+        .unwrap();
+    let listed: Vec<_> = games
+        .iter()
+        .map(|game| (game.product_id.as_str(), game.title.as_str(), game.access))
+        .collect();
+    // The game two editions bundle shows once, owned as one of them is; the
+    // expansion, which is no game, does not show; nor does an edition.
+    assert_eq!(
+        listed,
+        [
+            ("9NJDD0JGPP2Q", "Age of Empires II", Access::Owned),
+            ("BQVQTL3PCH05", "No Man's Sky", Access::Owned),
+        ]
+    );
+    // The bundled products the first answer did not describe are asked once.
+    let asked = &services.requests()[1];
+    assert!(
+        asked
+            .target()
+            .contains("bigIds=9NJDD0JGPP2Q%2C9N69DQ6HP313")
+    );
+}

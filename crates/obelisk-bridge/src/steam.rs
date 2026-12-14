@@ -1,7 +1,7 @@
 //! Asynchronous, account-scoped Steam API for Swift. Secrets cross this seam only
 //! for authentication and the macOS Keychain; they are never part of a catalog.
 use crate::{
-    GamePlatform, LibraryCache,
+    GamePlatform, LibraryCache, OfferedVersion,
     installations::Named,
     library_cache::{self, GameAchievements, LibraryAchievement, SteamLibrary},
 };
@@ -522,6 +522,41 @@ impl SteamSession {
             windows_bytes: details.windows_bytes,
             macos_bytes: details.macos_bytes,
         })
+    }
+
+    /// The versions of the game's `platform` build the account may install
+    /// with the depots of `language`: the current one, `public`, first,
+    /// then each branch its publisher opened without a password, the last
+    /// updated first. Steam serves each branch's newest build alone.
+    pub async fn versions(
+        &self,
+        app_id: u32,
+        language: String,
+        platform: GamePlatform,
+    ) -> Result<Vec<OfferedVersion>, SteamError> {
+        let branches = self.client().branches(app_id, &language).await?;
+        let platform = obelisk_core::Platform::from(platform);
+        Ok(branches
+            .into_iter()
+            .filter_map(|offered| {
+                let size_bytes = match platform {
+                    obelisk_core::Platform::Mac => offered.macos_bytes,
+                    obelisk_core::Platform::Windows => offered.windows_bytes,
+                }?;
+                let branch = offered.branch;
+                Some(OfferedVersion {
+                    version: branch.version().into(),
+                    // Its branch names it: Steam calls its build by a number.
+                    build_name: String::new(),
+                    description: branch.description,
+                    build_id: branch.build_id.map(|id| id.to_string()),
+                    updated_at: branch
+                        .updated_at
+                        .and_then(|seconds| u64::try_from(seconds).ok()),
+                    size_bytes: Some(size_bytes),
+                })
+            })
+            .collect())
     }
 }
 

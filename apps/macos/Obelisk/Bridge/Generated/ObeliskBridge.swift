@@ -471,6 +471,22 @@ private let UNIFFI_CALLBACK_UNEXPECTED_ERROR: Int32 = 2
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterUInt16: FfiConverterPrimitive {
+    typealias FfiType = UInt16
+    typealias SwiftType = UInt16
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt16 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
     typealias FfiType = UInt32
     typealias SwiftType = UInt32
@@ -709,9 +725,10 @@ public protocol AccountInstallationsProtocol: AnyObject, Sendable {
      * Transfer of the game that stopped resumes instead. An offer of the
      * other storefront does nothing. `build` is the one its player chose
      * on the game's page, beside the other when that one is installed;
-     * without it the storefront picks.
+     * without it the storefront picks. `version` is the one its player
+     * chose there, installed beside the others: the current one by default.
      */
-    func install(offer: GameOffer, build: GamePlatform?) 
+    func install(offer: GameOffer, build: GamePlatform?, version: GameVersion) 
     
     /**
      * Launches the Steam `installation` as `launch` does, its game joining
@@ -974,14 +991,16 @@ open func discard(installation: String)  {try! rustCall() {
      * Transfer of the game that stopped resumes instead. An offer of the
      * other storefront does nothing. `build` is the one its player chose
      * on the game's page, beside the other when that one is installed;
-     * without it the storefront picks.
+     * without it the storefront picks. `version` is the one its player
+     * chose there, installed beside the others: the current one by default.
      */
-open func install(offer: GameOffer, build: GamePlatform?)  {try! rustCall() {
+open func install(offer: GameOffer, build: GamePlatform?, version: GameVersion)  {try! rustCall() {
         uniffiCallStatus in
     uniffi_obelisk_bridge_fn_method_accountinstallations_install(
             self.uniffiCloneHandle(),
         FfiConverterTypeGameOffer_lower(offer),
-        FfiConverterOptionTypeGamePlatform.lower(build),uniffiCallStatus
+        FfiConverterOptionTypeGamePlatform.lower(build),
+        FfiConverterTypeGameVersion_lower(version),uniffiCallStatus
     )
 }
 }
@@ -1949,6 +1968,11 @@ public protocol LibraryCacheProtocol: AnyObject, Sendable {
      */
     func steamLibrary(steamId: UInt64, language: String)  -> [CachedSteamGame]
     
+    /**
+     * The account's last Xbox library, empty when it has none.
+     */
+    func xboxLibrary(xuid: String)  -> [CachedXboxGame]
+    
 }
 /**
  * The last library of every storefront account, in the library directory.
@@ -2105,6 +2129,19 @@ open func steamLibrary(steamId: UInt64, language: String) -> [CachedSteamGame]  
             self.uniffiCloneHandle(),
         FfiConverterUInt64.lower(steamId),
         FfiConverterString.lower(language),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The account's last Xbox library, empty when it has none.
+     */
+open func xboxLibrary(xuid: String) -> [CachedXboxGame]  {
+    return try!  FfiConverterSequenceTypeCachedXboxGame.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_method_librarycache_xbox_library(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(xuid),uniffiCallStatus
     )
 })
 }
@@ -3157,6 +3194,14 @@ public protocol SteamSessionProtocol: AnyObject, Sendable {
     func shutdown() 
     
     /**
+     * The versions of the game's `platform` build the account may install
+     * with the depots of `language`: the current one, `public`, first,
+     * then each branch its publisher opened without a password, the last
+     * updated first. Steam serves each branch's newest build alone.
+     */
+    func versions(appId: UInt32, language: String, platform: GamePlatform) async throws  -> [OfferedVersion]
+    
+    /**
      * Cookies that sign Steam's sites in as this session's account.
      */
     func webCookies() async throws  -> [SteamWebCookie]
@@ -3568,6 +3613,28 @@ open func shutdown()  {try! rustCall() {
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
+}
+    
+    /**
+     * The versions of the game's `platform` build the account may install
+     * with the depots of `language`: the current one, `public`, first,
+     * then each branch its publisher opened without a password, the last
+     * updated first. Steam serves each branch's newest build alone.
+     */
+open func versions(appId: UInt32, language: String, platform: GamePlatform)async throws  -> [OfferedVersion]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_method_steamsession_versions(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(appId),FfiConverterString.lower(language),FfiConverterTypeGamePlatform_lower(platform)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_rust_buffer,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_rust_buffer,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeOfferedVersion.lift,
+            errorHandler: FfiConverterTypeSteamError_lift
+        )
 }
     
     /**
@@ -4322,7 +4389,21 @@ public protocol WebAccountSessionProtocol: AnyObject, Sendable {
      */
     func gameDetails(offer: GameOffer, language: String) async throws  -> WebGameDetails
     
-    func games() async throws  -> WebAccountGames
+    /**
+     * The versions of the game `offer` names, of its `platform` build, the
+     * account may install: GOG's builds of its default branch and of the
+     * branches open without a password, the newest first. The newest of a
+     * branch follows it; an older one is a past build, which never updates.
+     * Epic and the Xbox Store serve their current version alone: none.
+     */
+    func gameVersions(offer: GameOffer, platform: GamePlatform) async throws  -> [OfferedVersion]
+    
+    /**
+     * The account's games. `language`, such as `fr-FR`, names the
+     * language the Xbox Store describes them in; Epic and GOG describe
+     * theirs in one.
+     */
+    func games(language: String) async throws  -> WebAccountGames
     
     /**
      * The next revision of the credentials after `after_revision`, or none
@@ -4578,12 +4659,40 @@ open func gameDetails(offer: GameOffer, language: String)async throws  -> WebGam
         )
 }
     
-open func games()async throws  -> WebAccountGames  {
+    /**
+     * The versions of the game `offer` names, of its `platform` build, the
+     * account may install: GOG's builds of its default branch and of the
+     * branches open without a password, the newest first. The newest of a
+     * branch follows it; an older one is a past build, which never updates.
+     * Epic and the Xbox Store serve their current version alone: none.
+     */
+open func gameVersions(offer: GameOffer, platform: GamePlatform)async throws  -> [OfferedVersion]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_method_webaccountsession_game_versions(
+                        self.uniffiCloneHandle(),FfiConverterTypeGameOffer_lower(offer),FfiConverterTypeGamePlatform_lower(platform)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_rust_buffer,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_rust_buffer,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeOfferedVersion.lift,
+            errorHandler: FfiConverterTypeWebAccountError_lift
+        )
+}
+    
+    /**
+     * The account's games. `language`, such as `fr-FR`, names the
+     * language the Xbox Store describes them in; Epic and GOG describe
+     * theirs in one.
+     */
+open func games(language: String)async throws  -> WebAccountGames  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_obelisk_bridge_fn_method_webaccountsession_games(
-                        self.uniffiCloneHandle()
+                        self.uniffiCloneHandle(),FfiConverterString.lower(language)
                 )
             },
             pollFunc: ffi_obelisk_bridge_rust_future_poll_rust_buffer,
@@ -4815,6 +4924,238 @@ public func FfiConverterTypeWebAccountSession_lower(_ value: WebAccountSession) 
 
 
 
+
+
+/**
+ * One Microsoft account sign-in, as the window that shows its pages asks
+ * it what to do.
+ */
+public protocol XboxSignInProtocol: AnyObject, Sendable {
+    
+    /**
+     * The record of this Mac's device, to keep apart from any account's
+     * credentials: the next sign-in, of any account, is made on it.
+     */
+    func device()  -> String
+    
+    /**
+     * The script to run once the page at `url` loaded; none for most.
+     */
+    func loaded(url: String)  -> String?
+    
+    /**
+     * The page the sign-in starts on.
+     */
+    func page()  -> XboxSignInPage
+    
+    /**
+     * What the window does with the `message` a page of `origin` posted
+     * through `window.external.notify`.
+     */
+    func posted(origin: String, message: String) async throws  -> XboxSignInStep
+    
+    /**
+     * The agent the pages expect of their window.
+     */
+    func userAgent()  -> String
+    
+}
+/**
+ * One Microsoft account sign-in, as the window that shows its pages asks
+ * it what to do.
+ */
+open class XboxSignIn: XboxSignInProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_obelisk_bridge_fn_clone_xboxsignin(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_obelisk_bridge_fn_free_xboxsignin(handle, $0) }
+    }
+
+    
+    /**
+     * Starts a sign-in whose pages speak `language`, such as `fr-FR`, on
+     * this Mac's device: `device` is its record as an earlier sign-in gave
+     * it, none for a first sign-in, which registers this Mac with
+     * Microsoft as a new device.
+     */
+public static func begin(language: String, device: String?)async throws  -> XboxSignIn  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_constructor_xboxsignin_begin(FfiConverterString.lower(language),FfiConverterOptionString.lower(device)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_u64,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_u64,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_u64,
+            liftFunc: FfiConverterTypeXboxSignIn_lift,
+            errorHandler: FfiConverterTypeWebAccountError_lift
+        )
+}
+    
+
+    
+    /**
+     * The record of this Mac's device, to keep apart from any account's
+     * credentials: the next sign-in, of any account, is made on it.
+     */
+open func device() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_method_xboxsignin_device(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The script to run once the page at `url` loaded; none for most.
+     */
+open func loaded(url: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_method_xboxsignin_loaded(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(url),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The page the sign-in starts on.
+     */
+open func page() -> XboxSignInPage  {
+    return try!  FfiConverterTypeXboxSignInPage_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_method_xboxsignin_page(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * What the window does with the `message` a page of `origin` posted
+     * through `window.external.notify`.
+     */
+open func posted(origin: String, message: String)async throws  -> XboxSignInStep  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_method_xboxsignin_posted(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(origin),FfiConverterString.lower(message)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_rust_buffer,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_rust_buffer,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeXboxSignInStep_lift,
+            errorHandler: FfiConverterTypeWebAccountError_lift
+        )
+}
+    
+    /**
+     * The agent the pages expect of their window.
+     */
+open func userAgent() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_method_xboxsignin_user_agent(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeXboxSignIn: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = XboxSignIn
+
+    public static func lift(_ handle: UInt64) throws -> XboxSignIn {
+        return XboxSignIn(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: XboxSignIn) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> XboxSignIn {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: XboxSignIn, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeXboxSignIn_lift(_ handle: UInt64) throws -> XboxSignIn {
+    return try FfiConverterTypeXboxSignIn.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeXboxSignIn_lower(_ value: XboxSignIn) -> UInt64 {
+    return FfiConverterTypeXboxSignIn.lower(value)
+}
+
+
+
+
 /**
  * An Epic game of the cache, with its playtime and achievements once Epic
  * told them.
@@ -5036,6 +5377,68 @@ public func FfiConverterTypeCachedSteamGame_lift(_ buf: RustBuffer) throws -> Ca
 #endif
 public func FfiConverterTypeCachedSteamGame_lower(_ value: CachedSteamGame) -> RustBuffer {
     return FfiConverterTypeCachedSteamGame.lower(value)
+}
+
+
+/**
+ * An Xbox game of the cache. Obelisk reads no Xbox playtime nor
+ * achievements yet: both stay unknown.
+ */
+public struct CachedXboxGame: Equatable, Hashable {
+    public var game: XboxGame
+    public var playtimeSeconds: UInt64?
+    public var achievementShare: Double?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(game: XboxGame, playtimeSeconds: UInt64?, achievementShare: Double? = nil) {
+        self.game = game
+        self.playtimeSeconds = playtimeSeconds
+        self.achievementShare = achievementShare
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CachedXboxGame: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCachedXboxGame: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CachedXboxGame {
+        return
+            try CachedXboxGame(
+                game: FfiConverterTypeXboxGame.read(from: &buf), 
+                playtimeSeconds: FfiConverterOptionUInt64.read(from: &buf), 
+                achievementShare: FfiConverterOptionDouble.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CachedXboxGame, into buf: inout [UInt8]) {
+        FfiConverterTypeXboxGame.write(value.game, into: &buf)
+        FfiConverterOptionUInt64.write(value.playtimeSeconds, into: &buf)
+        FfiConverterOptionDouble.write(value.achievementShare, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCachedXboxGame_lift(_ buf: RustBuffer) throws -> CachedXboxGame {
+    return try FfiConverterTypeCachedXboxGame.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCachedXboxGame_lower(_ value: CachedXboxGame) -> RustBuffer {
+    return FfiConverterTypeCachedXboxGame.lower(value)
 }
 
 
@@ -5955,6 +6358,69 @@ public func FfiConverterTypeGameLaunch_lower(_ value: GameLaunch) -> RustBuffer 
 
 
 /**
+ * One past build of a game, as its storefront lists it.
+ */
+public struct GamePastBuild: Equatable, Hashable {
+    public var id: String
+    /**
+     * What its publisher calls it; may be empty.
+     */
+    public var name: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, 
+        /**
+         * What its publisher calls it; may be empty.
+         */name: String) {
+        self.id = id
+        self.name = name
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension GamePastBuild: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGamePastBuild: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GamePastBuild {
+        return
+            try GamePastBuild(
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: GamePastBuild, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGamePastBuild_lift(_ buf: RustBuffer) throws -> GamePastBuild {
+    return try FfiConverterTypeGamePastBuild.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGamePastBuild_lower(_ value: GamePastBuild) -> RustBuffer {
+    return FfiConverterTypeGamePastBuild.lower(value)
+}
+
+
+/**
  * What a session's game did once it ran, for the player's performance
  * reports. Frame rates are absent when Metal reported no frame.
  */
@@ -6454,6 +6920,78 @@ public func FfiConverterTypeGameTransfer_lower(_ value: GameTransfer) -> RustBuf
 
 
 /**
+ * Which version of a game: the storefront's current one when it names
+ * neither a branch nor a past build.
+ */
+public struct GameVersion: Equatable, Hashable {
+    /**
+     * The storefront's line of builds it follows, such as Steam's `beta`;
+     * none for the one every player gets.
+     */
+    public var branch: String?
+    /**
+     * The past build it holds, which never updates.
+     */
+    public var build: GamePastBuild?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The storefront's line of builds it follows, such as Steam's `beta`;
+         * none for the one every player gets.
+         */branch: String? = nil, 
+        /**
+         * The past build it holds, which never updates.
+         */build: GamePastBuild? = nil) {
+        self.branch = branch
+        self.build = build
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension GameVersion: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGameVersion: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GameVersion {
+        return
+            try GameVersion(
+                branch: FfiConverterOptionString.read(from: &buf), 
+                build: FfiConverterOptionTypeGamePastBuild.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: GameVersion, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.branch, into: &buf)
+        FfiConverterOptionTypeGamePastBuild.write(value.build, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGameVersion_lift(_ buf: RustBuffer) throws -> GameVersion {
+    return try FfiConverterTypeGameVersion.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGameVersion_lower(_ value: GameVersion) -> RustBuffer {
+    return FfiConverterTypeGameVersion.lower(value)
+}
+
+
+/**
  * Where new installations go. `revision` grows with every change.
  */
 public struct GamesFolderState: Equatable, Hashable {
@@ -6697,6 +7235,10 @@ public struct Installation: Equatable, Hashable {
      * The storefront offers a newer build than the installed one.
      */
     public var updateAvailable: Bool
+    /**
+     * The version it holds.
+     */
+    public var version: GameVersion
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6709,7 +7251,10 @@ public struct Installation: Equatable, Hashable {
          */needsVerification: Bool, 
         /**
          * The storefront offers a newer build than the installed one.
-         */updateAvailable: Bool) {
+         */updateAvailable: Bool, 
+        /**
+         * The version it holds.
+         */version: GameVersion) {
         self.id = id
         self.game = game
         self.name = name
@@ -6718,6 +7263,7 @@ public struct Installation: Equatable, Hashable {
         self.totalBytes = totalBytes
         self.needsVerification = needsVerification
         self.updateAvailable = updateAvailable
+        self.version = version
     }
 
     
@@ -6743,7 +7289,8 @@ public struct FfiConverterTypeInstallation: FfiConverterRustBuffer {
                 platform: FfiConverterTypeGamePlatform.read(from: &buf), 
                 totalBytes: FfiConverterUInt64.read(from: &buf), 
                 needsVerification: FfiConverterBool.read(from: &buf), 
-                updateAvailable: FfiConverterBool.read(from: &buf)
+                updateAvailable: FfiConverterBool.read(from: &buf), 
+                version: FfiConverterTypeGameVersion.read(from: &buf)
         )
     }
 
@@ -6756,6 +7303,7 @@ public struct FfiConverterTypeInstallation: FfiConverterRustBuffer {
         FfiConverterUInt64.write(value.totalBytes, into: &buf)
         FfiConverterBool.write(value.needsVerification, into: &buf)
         FfiConverterBool.write(value.updateAvailable, into: &buf)
+        FfiConverterTypeGameVersion.write(value.version, into: &buf)
     }
 }
 
@@ -6949,6 +7497,10 @@ public struct InstallationsState: Equatable, Hashable {
      */
     public var resumableBuild: GamePlatform?
     /**
+     * The version of that Transfer.
+     */
+    public var resumableVersion: GameVersion?
+    /**
      * The new installations whose Transfer has not succeeded yet: the player
      * resumes or discards each. None is an installed game.
      */
@@ -6980,6 +7532,9 @@ public struct InstallationsState: Equatable, Hashable {
          * else the one its player chose.
          */resumableBuild: GamePlatform? = nil, 
         /**
+         * The version of that Transfer.
+         */resumableVersion: GameVersion? = nil, 
+        /**
          * The new installations whose Transfer has not succeeded yet: the player
          * resumes or discards each. None is an installed game.
          */incomplete: [Installation], report: InstallationReport?, warning: InstallationWarning?, gate: InstallationGate, cloudSync: CloudSync?, 
@@ -6997,6 +7552,7 @@ public struct InstallationsState: Equatable, Hashable {
         self.uninstallGame = uninstallGame
         self.resumable = resumable
         self.resumableBuild = resumableBuild
+        self.resumableVersion = resumableVersion
         self.incomplete = incomplete
         self.report = report
         self.warning = warning
@@ -7032,6 +7588,7 @@ public struct FfiConverterTypeInstallationsState: FfiConverterRustBuffer {
                 uninstallGame: FfiConverterOptionString.read(from: &buf), 
                 resumable: FfiConverterOptionString.read(from: &buf), 
                 resumableBuild: FfiConverterOptionTypeGamePlatform.read(from: &buf), 
+                resumableVersion: FfiConverterOptionTypeGameVersion.read(from: &buf), 
                 incomplete: FfiConverterSequenceTypeInstallation.read(from: &buf), 
                 report: FfiConverterOptionTypeInstallationReport.read(from: &buf), 
                 warning: FfiConverterOptionTypeInstallationWarning.read(from: &buf), 
@@ -7053,6 +7610,7 @@ public struct FfiConverterTypeInstallationsState: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.uninstallGame, into: &buf)
         FfiConverterOptionString.write(value.resumable, into: &buf)
         FfiConverterOptionTypeGamePlatform.write(value.resumableBuild, into: &buf)
+        FfiConverterOptionTypeGameVersion.write(value.resumableVersion, into: &buf)
         FfiConverterSequenceTypeInstallation.write(value.incomplete, into: &buf)
         FfiConverterOptionTypeInstallationReport.write(value.report, into: &buf)
         FfiConverterOptionTypeInstallationWarning.write(value.warning, into: &buf)
@@ -7089,23 +7647,41 @@ public struct LaunchChoices: Equatable, Hashable {
     public var engine: LaunchEngine?
     public var graphics: LaunchGraphics?
     public var rayTracing: Bool?
+    public var compatibility: Bool
     public var renderPercent: UInt32?
+    public var metalfxSpatial: Bool
+    public var lowLatency: Bool
+    public var emulateModes: Bool
+    public var scrollPercent: UInt16?
     public var performanceHud: Bool
     public var gameMode: Bool?
+    /**
+     * The most frames a second, 0 for the screen's refresh rate.
+     */
+    public var frameCap: UInt32?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(
         /**
          * What the player adds to the game's command line, as typed.
-         */arguments: String? = nil, engine: LaunchEngine? = nil, graphics: LaunchGraphics? = nil, rayTracing: Bool? = nil, renderPercent: UInt32? = nil, performanceHud: Bool = false, gameMode: Bool? = nil) {
+         */arguments: String? = nil, engine: LaunchEngine? = nil, graphics: LaunchGraphics? = nil, rayTracing: Bool? = nil, compatibility: Bool = false, renderPercent: UInt32? = nil, metalfxSpatial: Bool = false, lowLatency: Bool = false, emulateModes: Bool = false, scrollPercent: UInt16? = nil, performanceHud: Bool = false, gameMode: Bool? = nil, 
+        /**
+         * The most frames a second, 0 for the screen's refresh rate.
+         */frameCap: UInt32? = nil) {
         self.arguments = arguments
         self.engine = engine
         self.graphics = graphics
         self.rayTracing = rayTracing
+        self.compatibility = compatibility
         self.renderPercent = renderPercent
+        self.metalfxSpatial = metalfxSpatial
+        self.lowLatency = lowLatency
+        self.emulateModes = emulateModes
+        self.scrollPercent = scrollPercent
         self.performanceHud = performanceHud
         self.gameMode = gameMode
+        self.frameCap = frameCap
     }
 
     
@@ -7128,9 +7704,15 @@ public struct FfiConverterTypeLaunchChoices: FfiConverterRustBuffer {
                 engine: FfiConverterOptionTypeLaunchEngine.read(from: &buf), 
                 graphics: FfiConverterOptionTypeLaunchGraphics.read(from: &buf), 
                 rayTracing: FfiConverterOptionBool.read(from: &buf), 
+                compatibility: FfiConverterBool.read(from: &buf), 
                 renderPercent: FfiConverterOptionUInt32.read(from: &buf), 
+                metalfxSpatial: FfiConverterBool.read(from: &buf), 
+                lowLatency: FfiConverterBool.read(from: &buf), 
+                emulateModes: FfiConverterBool.read(from: &buf), 
+                scrollPercent: FfiConverterOptionUInt16.read(from: &buf), 
                 performanceHud: FfiConverterBool.read(from: &buf), 
-                gameMode: FfiConverterOptionBool.read(from: &buf)
+                gameMode: FfiConverterOptionBool.read(from: &buf), 
+                frameCap: FfiConverterOptionUInt32.read(from: &buf)
         )
     }
 
@@ -7139,9 +7721,15 @@ public struct FfiConverterTypeLaunchChoices: FfiConverterRustBuffer {
         FfiConverterOptionTypeLaunchEngine.write(value.engine, into: &buf)
         FfiConverterOptionTypeLaunchGraphics.write(value.graphics, into: &buf)
         FfiConverterOptionBool.write(value.rayTracing, into: &buf)
+        FfiConverterBool.write(value.compatibility, into: &buf)
         FfiConverterOptionUInt32.write(value.renderPercent, into: &buf)
+        FfiConverterBool.write(value.metalfxSpatial, into: &buf)
+        FfiConverterBool.write(value.lowLatency, into: &buf)
+        FfiConverterBool.write(value.emulateModes, into: &buf)
+        FfiConverterOptionUInt16.write(value.scrollPercent, into: &buf)
         FfiConverterBool.write(value.performanceHud, into: &buf)
         FfiConverterOptionBool.write(value.gameMode, into: &buf)
+        FfiConverterOptionUInt32.write(value.frameCap, into: &buf)
     }
 }
 
@@ -7181,6 +7769,14 @@ public struct LaunchEngineOffer: Equatable, Hashable {
      * Whether it can keep macOS's Game Mode off a game.
      */
     public var gameMode: Bool
+    /**
+     * Whether Wine's own Direct3D can render a game there, through OpenGL.
+     */
+    public var compatibility: Bool
+    /**
+     * Whether its Wine can list display modes the screen lacks.
+     */
+    public var emulateModes: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -7194,13 +7790,21 @@ public struct LaunchEngineOffer: Equatable, Hashable {
          */lowestRenderPercent: UInt32?, 
         /**
          * Whether it can keep macOS's Game Mode off a game.
-         */gameMode: Bool) {
+         */gameMode: Bool, 
+        /**
+         * Whether Wine's own Direct3D can render a game there, through OpenGL.
+         */compatibility: Bool = false, 
+        /**
+         * Whether its Wine can list display modes the screen lacks.
+         */emulateModes: Bool = false) {
         self.engine = engine
         self.translator = translator
         self.defaultGraphics = defaultGraphics
         self.graphics = graphics
         self.lowestRenderPercent = lowestRenderPercent
         self.gameMode = gameMode
+        self.compatibility = compatibility
+        self.emulateModes = emulateModes
     }
 
     
@@ -7224,7 +7828,9 @@ public struct FfiConverterTypeLaunchEngineOffer: FfiConverterRustBuffer {
                 defaultGraphics: FfiConverterTypeLaunchGraphics.read(from: &buf), 
                 graphics: FfiConverterSequenceTypeLaunchGraphicsOffer.read(from: &buf), 
                 lowestRenderPercent: FfiConverterOptionUInt32.read(from: &buf), 
-                gameMode: FfiConverterBool.read(from: &buf)
+                gameMode: FfiConverterBool.read(from: &buf), 
+                compatibility: FfiConverterBool.read(from: &buf), 
+                emulateModes: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -7235,6 +7841,8 @@ public struct FfiConverterTypeLaunchEngineOffer: FfiConverterRustBuffer {
         FfiConverterSequenceTypeLaunchGraphicsOffer.write(value.graphics, into: &buf)
         FfiConverterOptionUInt32.write(value.lowestRenderPercent, into: &buf)
         FfiConverterBool.write(value.gameMode, into: &buf)
+        FfiConverterBool.write(value.compatibility, into: &buf)
+        FfiConverterBool.write(value.emulateModes, into: &buf)
     }
 }
 
@@ -7323,9 +7931,30 @@ public struct LaunchSettings: Equatable, Hashable {
      */
     public var rayTracing: Bool
     /**
+     * Wine's own Direct3D renders the game through OpenGL instead of
+     * `graphics`.
+     */
+    public var compatibility: Bool
+    /**
      * The share of the screen's pixels the game renders at, in whole percent.
      */
     public var renderPercent: UInt32
+    /**
+     * MetalFX Spatial upscales the game's picture on its way to the screen.
+     */
+    public var metalfxSpatial: Bool
+    /**
+     * The game queues at most one frame ahead of the screen.
+     */
+    public var lowLatency: Bool
+    /**
+     * Wine lists the common display modes the screen lacks.
+     */
+    public var emulateModes: Bool
+    /**
+     * How far a mouse wheel's notch scrolls, in whole percent of Wine's own.
+     */
+    public var scrollPercent: UInt16
     /**
      * Metal's Performance HUD shows over the game, whatever renders it.
      */
@@ -7334,6 +7963,11 @@ public struct LaunchSettings: Equatable, Hashable {
      * macOS may turn its Game Mode on for the game.
      */
     public var gameMode: Bool
+    /**
+     * The most frames a second the game shows, for the screen it starts on;
+     * None when uncapped.
+     */
+    public var frameCap: UInt32?
     /**
      * What the player changed from what Obelisk knows of the game.
      */
@@ -7355,14 +7989,34 @@ public struct LaunchSettings: Equatable, Hashable {
          * Direct3D 12 offers DirectX Raytracing, on D3DMetal.
          */rayTracing: Bool, 
         /**
+         * Wine's own Direct3D renders the game through OpenGL instead of
+         * `graphics`.
+         */compatibility: Bool = false, 
+        /**
          * The share of the screen's pixels the game renders at, in whole percent.
          */renderPercent: UInt32, 
+        /**
+         * MetalFX Spatial upscales the game's picture on its way to the screen.
+         */metalfxSpatial: Bool = false, 
+        /**
+         * The game queues at most one frame ahead of the screen.
+         */lowLatency: Bool = false, 
+        /**
+         * Wine lists the common display modes the screen lacks.
+         */emulateModes: Bool = false, 
+        /**
+         * How far a mouse wheel's notch scrolls, in whole percent of Wine's own.
+         */scrollPercent: UInt16 = UInt16(100), 
         /**
          * Metal's Performance HUD shows over the game, whatever renders it.
          */performanceHud: Bool, 
         /**
          * macOS may turn its Game Mode on for the game.
          */gameMode: Bool, 
+        /**
+         * The most frames a second the game shows, for the screen it starts on;
+         * None when uncapped.
+         */frameCap: UInt32? = nil, 
         /**
          * What the player changed from what Obelisk knows of the game.
          */choices: LaunchChoices, 
@@ -7376,9 +8030,15 @@ public struct LaunchSettings: Equatable, Hashable {
         self.engine = engine
         self.graphics = graphics
         self.rayTracing = rayTracing
+        self.compatibility = compatibility
         self.renderPercent = renderPercent
+        self.metalfxSpatial = metalfxSpatial
+        self.lowLatency = lowLatency
+        self.emulateModes = emulateModes
+        self.scrollPercent = scrollPercent
         self.performanceHud = performanceHud
         self.gameMode = gameMode
+        self.frameCap = frameCap
         self.choices = choices
         self.defaultEngine = defaultEngine
         self.engines = engines
@@ -7403,9 +8063,15 @@ public struct FfiConverterTypeLaunchSettings: FfiConverterRustBuffer {
                 engine: FfiConverterTypeLaunchEngine.read(from: &buf), 
                 graphics: FfiConverterTypeLaunchGraphics.read(from: &buf), 
                 rayTracing: FfiConverterBool.read(from: &buf), 
+                compatibility: FfiConverterBool.read(from: &buf), 
                 renderPercent: FfiConverterUInt32.read(from: &buf), 
+                metalfxSpatial: FfiConverterBool.read(from: &buf), 
+                lowLatency: FfiConverterBool.read(from: &buf), 
+                emulateModes: FfiConverterBool.read(from: &buf), 
+                scrollPercent: FfiConverterUInt16.read(from: &buf), 
                 performanceHud: FfiConverterBool.read(from: &buf), 
                 gameMode: FfiConverterBool.read(from: &buf), 
+                frameCap: FfiConverterOptionUInt32.read(from: &buf), 
                 choices: FfiConverterTypeLaunchChoices.read(from: &buf), 
                 defaultEngine: FfiConverterTypeLaunchEngine.read(from: &buf), 
                 engines: FfiConverterSequenceTypeLaunchEngineOffer.read(from: &buf)
@@ -7416,9 +8082,15 @@ public struct FfiConverterTypeLaunchSettings: FfiConverterRustBuffer {
         FfiConverterTypeLaunchEngine.write(value.engine, into: &buf)
         FfiConverterTypeLaunchGraphics.write(value.graphics, into: &buf)
         FfiConverterBool.write(value.rayTracing, into: &buf)
+        FfiConverterBool.write(value.compatibility, into: &buf)
         FfiConverterUInt32.write(value.renderPercent, into: &buf)
+        FfiConverterBool.write(value.metalfxSpatial, into: &buf)
+        FfiConverterBool.write(value.lowLatency, into: &buf)
+        FfiConverterBool.write(value.emulateModes, into: &buf)
+        FfiConverterUInt16.write(value.scrollPercent, into: &buf)
         FfiConverterBool.write(value.performanceHud, into: &buf)
         FfiConverterBool.write(value.gameMode, into: &buf)
+        FfiConverterOptionUInt32.write(value.frameCap, into: &buf)
         FfiConverterTypeLaunchChoices.write(value.choices, into: &buf)
         FfiConverterTypeLaunchEngine.write(value.defaultEngine, into: &buf)
         FfiConverterSequenceTypeLaunchEngineOffer.write(value.engines, into: &buf)
@@ -7541,6 +8213,7 @@ public struct ObeliskLocations: Equatable, Hashable {
     public var steamSessions: String
     public var epicSessions: String
     public var gogSessions: String
+    public var xboxSessions: String
     /**
      * The bundled native host every supervisor runs as.
      */
@@ -7568,7 +8241,7 @@ public struct ObeliskLocations: Equatable, Hashable {
         /**
          * The Cloud archive every storefront shares. The folder keeps its first
          * name so existing save versions and running Game sessions stay valid.
-         */cloudArchive: String, steamSessions: String, epicSessions: String, gogSessions: String, 
+         */cloudArchive: String, steamSessions: String, epicSessions: String, gogSessions: String, xboxSessions: String, 
         /**
          * The bundled native host every supervisor runs as.
          */helper: String, helpers: String, 
@@ -7589,6 +8262,7 @@ public struct ObeliskLocations: Equatable, Hashable {
         self.steamSessions = steamSessions
         self.epicSessions = epicSessions
         self.gogSessions = gogSessions
+        self.xboxSessions = xboxSessions
         self.helper = helper
         self.helpers = helpers
         self.steamRuntimePackage = steamRuntimePackage
@@ -7619,6 +8293,7 @@ public struct FfiConverterTypeObeliskLocations: FfiConverterRustBuffer {
                 steamSessions: FfiConverterString.read(from: &buf), 
                 epicSessions: FfiConverterString.read(from: &buf), 
                 gogSessions: FfiConverterString.read(from: &buf), 
+                xboxSessions: FfiConverterString.read(from: &buf), 
                 helper: FfiConverterString.read(from: &buf), 
                 helpers: FfiConverterString.read(from: &buf), 
                 steamRuntimePackage: FfiConverterString.read(from: &buf), 
@@ -7635,6 +8310,7 @@ public struct FfiConverterTypeObeliskLocations: FfiConverterRustBuffer {
         FfiConverterString.write(value.steamSessions, into: &buf)
         FfiConverterString.write(value.epicSessions, into: &buf)
         FfiConverterString.write(value.gogSessions, into: &buf)
+        FfiConverterString.write(value.xboxSessions, into: &buf)
         FfiConverterString.write(value.helper, into: &buf)
         FfiConverterString.write(value.helpers, into: &buf)
         FfiConverterString.write(value.steamRuntimePackage, into: &buf)
@@ -7661,6 +8337,117 @@ public func FfiConverterTypeObeliskLocations_lower(_ value: ObeliskLocations) ->
 
 
 /**
+ * One version of a game its storefront offers to install, for one build.
+ */
+public struct OfferedVersion: Equatable, Hashable {
+    /**
+     * What an install of it names.
+     */
+    public var version: GameVersion
+    /**
+     * What its publisher calls the build it serves, such as GOG's `2.31a`;
+     * empty when the storefront names none but its branch, as Steam.
+     */
+    public var buildName: String
+    /**
+     * What its publisher says of it.
+     */
+    public var description: String?
+    /**
+     * The storefront's number of the build it serves now.
+     */
+    public var buildId: String?
+    /**
+     * When its build was published, in seconds since 1970.
+     */
+    public var updatedAt: UInt64?
+    /**
+     * What it installs, when the storefront tells.
+     */
+    public var sizeBytes: UInt64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * What an install of it names.
+         */version: GameVersion, 
+        /**
+         * What its publisher calls the build it serves, such as GOG's `2.31a`;
+         * empty when the storefront names none but its branch, as Steam.
+         */buildName: String, 
+        /**
+         * What its publisher says of it.
+         */description: String?, 
+        /**
+         * The storefront's number of the build it serves now.
+         */buildId: String?, 
+        /**
+         * When its build was published, in seconds since 1970.
+         */updatedAt: UInt64?, 
+        /**
+         * What it installs, when the storefront tells.
+         */sizeBytes: UInt64?) {
+        self.version = version
+        self.buildName = buildName
+        self.description = description
+        self.buildId = buildId
+        self.updatedAt = updatedAt
+        self.sizeBytes = sizeBytes
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension OfferedVersion: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOfferedVersion: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OfferedVersion {
+        return
+            try OfferedVersion(
+                version: FfiConverterTypeGameVersion.read(from: &buf), 
+                buildName: FfiConverterString.read(from: &buf), 
+                description: FfiConverterOptionString.read(from: &buf), 
+                buildId: FfiConverterOptionString.read(from: &buf), 
+                updatedAt: FfiConverterOptionUInt64.read(from: &buf), 
+                sizeBytes: FfiConverterOptionUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: OfferedVersion, into buf: inout [UInt8]) {
+        FfiConverterTypeGameVersion.write(value.version, into: &buf)
+        FfiConverterString.write(value.buildName, into: &buf)
+        FfiConverterOptionString.write(value.description, into: &buf)
+        FfiConverterOptionString.write(value.buildId, into: &buf)
+        FfiConverterOptionUInt64.write(value.updatedAt, into: &buf)
+        FfiConverterOptionUInt64.write(value.sizeBytes, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOfferedVersion_lift(_ buf: RustBuffer) throws -> OfferedVersion {
+    return try FfiConverterTypeOfferedVersion.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOfferedVersion_lower(_ value: OfferedVersion) -> RustBuffer {
+    return FfiConverterTypeOfferedVersion.lower(value)
+}
+
+
+/**
  * A game whose Transfer waits in the download queue.
  */
 public struct QueuedTransfer: Equatable, Hashable {
@@ -7669,15 +8456,23 @@ public struct QueuedTransfer: Equatable, Hashable {
      * The build it installs, where it is known before the storefront picks.
      */
     public var build: GamePlatform?
+    /**
+     * The version it installs.
+     */
+    public var version: GameVersion
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(game: String, 
         /**
          * The build it installs, where it is known before the storefront picks.
-         */build: GamePlatform?) {
+         */build: GamePlatform?, 
+        /**
+         * The version it installs.
+         */version: GameVersion) {
         self.game = game
         self.build = build
+        self.version = version
     }
 
     
@@ -7697,13 +8492,15 @@ public struct FfiConverterTypeQueuedTransfer: FfiConverterRustBuffer {
         return
             try QueuedTransfer(
                 game: FfiConverterString.read(from: &buf), 
-                build: FfiConverterOptionTypeGamePlatform.read(from: &buf)
+                build: FfiConverterOptionTypeGamePlatform.read(from: &buf), 
+                version: FfiConverterTypeGameVersion.read(from: &buf)
         )
     }
 
     public static func write(_ value: QueuedTransfer, into buf: inout [UInt8]) {
         FfiConverterString.write(value.game, into: &buf)
         FfiConverterOptionTypeGamePlatform.write(value.build, into: &buf)
+        FfiConverterTypeGameVersion.write(value.version, into: &buf)
     }
 }
 
@@ -9997,6 +10794,206 @@ public func FfiConverterTypeWebGameDetails_lower(_ value: WebGameDetails) -> Rus
 }
 
 
+public struct XboxGame: Equatable, Hashable {
+    /**
+     * The Store's id of the game, such as `BQVQTL3PCH05`.
+     */
+    public var productId: String
+    public var title: String
+    /**
+     * The portrait cover.
+     */
+    public var imageUrl: String?
+    /**
+     * The wide artwork the hero and the game's page show.
+     */
+    public var headerImageUrl: String?
+    /**
+     * Whether the account holds the game through a subscription, such as
+     * PC Game Pass, rather than owns it: it plays for as long as the
+     * subscription lasts and includes it.
+     */
+    public var subscription: Bool
+    public var summary: String
+    public var developers: [String]
+    public var publishers: [String]
+    /**
+     * Seconds since the Unix epoch.
+     */
+    public var releaseDate: UInt64?
+    public var genres: [String]
+    /**
+     * What a download of the game takes.
+     */
+    public var installationBytes: UInt64?
+    /**
+     * When the account got the game, in seconds since the Unix epoch;
+     * unknown for a game only its subscription opens.
+     */
+    public var addedAt: UInt64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The Store's id of the game, such as `BQVQTL3PCH05`.
+         */productId: String, title: String, 
+        /**
+         * The portrait cover.
+         */imageUrl: String?, 
+        /**
+         * The wide artwork the hero and the game's page show.
+         */headerImageUrl: String?, 
+        /**
+         * Whether the account holds the game through a subscription, such as
+         * PC Game Pass, rather than owns it: it plays for as long as the
+         * subscription lasts and includes it.
+         */subscription: Bool, summary: String, developers: [String], publishers: [String], 
+        /**
+         * Seconds since the Unix epoch.
+         */releaseDate: UInt64?, genres: [String], 
+        /**
+         * What a download of the game takes.
+         */installationBytes: UInt64?, 
+        /**
+         * When the account got the game, in seconds since the Unix epoch;
+         * unknown for a game only its subscription opens.
+         */addedAt: UInt64?) {
+        self.productId = productId
+        self.title = title
+        self.imageUrl = imageUrl
+        self.headerImageUrl = headerImageUrl
+        self.subscription = subscription
+        self.summary = summary
+        self.developers = developers
+        self.publishers = publishers
+        self.releaseDate = releaseDate
+        self.genres = genres
+        self.installationBytes = installationBytes
+        self.addedAt = addedAt
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension XboxGame: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeXboxGame: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> XboxGame {
+        return
+            try XboxGame(
+                productId: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                imageUrl: FfiConverterOptionString.read(from: &buf), 
+                headerImageUrl: FfiConverterOptionString.read(from: &buf), 
+                subscription: FfiConverterBool.read(from: &buf), 
+                summary: FfiConverterString.read(from: &buf), 
+                developers: FfiConverterSequenceString.read(from: &buf), 
+                publishers: FfiConverterSequenceString.read(from: &buf), 
+                releaseDate: FfiConverterOptionUInt64.read(from: &buf), 
+                genres: FfiConverterSequenceString.read(from: &buf), 
+                installationBytes: FfiConverterOptionUInt64.read(from: &buf), 
+                addedAt: FfiConverterOptionUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: XboxGame, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.productId, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterOptionString.write(value.imageUrl, into: &buf)
+        FfiConverterOptionString.write(value.headerImageUrl, into: &buf)
+        FfiConverterBool.write(value.subscription, into: &buf)
+        FfiConverterString.write(value.summary, into: &buf)
+        FfiConverterSequenceString.write(value.developers, into: &buf)
+        FfiConverterSequenceString.write(value.publishers, into: &buf)
+        FfiConverterOptionUInt64.write(value.releaseDate, into: &buf)
+        FfiConverterSequenceString.write(value.genres, into: &buf)
+        FfiConverterOptionUInt64.write(value.installationBytes, into: &buf)
+        FfiConverterOptionUInt64.write(value.addedAt, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeXboxGame_lift(_ buf: RustBuffer) throws -> XboxGame {
+    return try FfiConverterTypeXboxGame.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeXboxGame_lower(_ value: XboxGame) -> RustBuffer {
+    return FfiConverterTypeXboxGame.lower(value)
+}
+
+
+/**
+ * A page the sign-in window shows, with the headers its first request
+ * carries.
+ */
+public struct XboxSignInPage: Equatable, Hashable {
+    public var url: String
+    public var headers: [String: String]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(url: String, headers: [String: String]) {
+        self.url = url
+        self.headers = headers
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension XboxSignInPage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeXboxSignInPage: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> XboxSignInPage {
+        return
+            try XboxSignInPage(
+                url: FfiConverterString.read(from: &buf), 
+                headers: FfiConverterDictionaryStringString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: XboxSignInPage, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.url, into: &buf)
+        FfiConverterDictionaryStringString.write(value.headers, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeXboxSignInPage_lift(_ buf: RustBuffer) throws -> XboxSignInPage {
+    return try FfiConverterTypeXboxSignInPage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeXboxSignInPage_lower(_ value: XboxSignInPage) -> RustBuffer {
+    return FfiConverterTypeXboxSignInPage.lower(value)
+}
+
+
 
 public enum CloudChoice: Equatable, Hashable {
     
@@ -10855,6 +11852,8 @@ public enum GameAccount: Equatable, Hashable {
     )
     case gog(userId: String
     )
+    case xbox(xuid: String
+    )
 
 
 
@@ -10885,6 +11884,9 @@ public struct FfiConverterTypeGameAccount: FfiConverterRustBuffer {
         case 3: return .gog(userId: try FfiConverterString.read(from: &buf)
         )
         
+        case 4: return .xbox(xuid: try FfiConverterString.read(from: &buf)
+        )
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -10906,6 +11908,11 @@ public struct FfiConverterTypeGameAccount: FfiConverterRustBuffer {
         case let .gog(userId):
             writeInt(&buf, Int32(3))
             FfiConverterString.write(userId, into: &buf)
+            
+        
+        case let .xbox(xuid):
+            writeInt(&buf, Int32(4))
+            FfiConverterString.write(xuid, into: &buf)
             
         }
     }
@@ -10940,6 +11947,8 @@ public enum GameIdentity: Equatable, Hashable {
     )
     case gog(accountId: String, productId: String
     )
+    case xbox(accountId: String, productId: String
+    )
 
 
 
@@ -10970,6 +11979,9 @@ public struct FfiConverterTypeGameIdentity: FfiConverterRustBuffer {
         case 3: return .gog(accountId: try FfiConverterString.read(from: &buf), productId: try FfiConverterString.read(from: &buf)
         )
         
+        case 4: return .xbox(accountId: try FfiConverterString.read(from: &buf), productId: try FfiConverterString.read(from: &buf)
+        )
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -10993,6 +12005,12 @@ public struct FfiConverterTypeGameIdentity: FfiConverterRustBuffer {
         
         case let .gog(accountId,productId):
             writeInt(&buf, Int32(3))
+            FfiConverterString.write(accountId, into: &buf)
+            FfiConverterString.write(productId, into: &buf)
+            
+        
+        case let .xbox(accountId,productId):
+            writeInt(&buf, Int32(4))
             FfiConverterString.write(accountId, into: &buf)
             FfiConverterString.write(productId, into: &buf)
             
@@ -11041,6 +12059,11 @@ public enum GameOffer: Equatable, Hashable {
      */
     case gog(productId: String, title: String
     )
+    /**
+     * The Store serves an Xbox game's PC build alone.
+     */
+    case xbox(productId: String, title: String
+    )
 
 
 
@@ -11071,6 +12094,9 @@ public struct FfiConverterTypeGameOffer: FfiConverterRustBuffer {
         case 3: return .gog(productId: try FfiConverterString.read(from: &buf), title: try FfiConverterString.read(from: &buf)
         )
         
+        case 4: return .xbox(productId: try FfiConverterString.read(from: &buf), title: try FfiConverterString.read(from: &buf)
+        )
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -11096,6 +12122,12 @@ public struct FfiConverterTypeGameOffer: FfiConverterRustBuffer {
         
         case let .gog(productId,title):
             writeInt(&buf, Int32(3))
+            FfiConverterString.write(productId, into: &buf)
+            FfiConverterString.write(title, into: &buf)
+            
+        
+        case let .xbox(productId,title):
+            writeInt(&buf, Int32(4))
             FfiConverterString.write(productId, into: &buf)
             FfiConverterString.write(title, into: &buf)
             
@@ -11798,6 +12830,9 @@ public func FfiConverterTypeLaunchGraphics_lower(_ value: LaunchGraphics) -> Rus
 public enum LaunchGraphicsOption: Equatable, Hashable {
     
     case rayTracing
+    case metalFxSpatial
+    case lowLatency
+    case frameCap
 
 
 
@@ -11821,6 +12856,12 @@ public struct FfiConverterTypeLaunchGraphicsOption: FfiConverterRustBuffer {
         
         case 1: return .rayTracing
         
+        case 2: return .metalFxSpatial
+        
+        case 3: return .lowLatency
+        
+        case 4: return .frameCap
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -11831,6 +12872,18 @@ public struct FfiConverterTypeLaunchGraphicsOption: FfiConverterRustBuffer {
         
         case .rayTracing:
             writeInt(&buf, Int32(1))
+        
+        
+        case .metalFxSpatial:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .lowLatency:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .frameCap:
+            writeInt(&buf, Int32(4))
         
         }
     }
@@ -12085,6 +13138,7 @@ public enum SessionStorefront: Equatable, Hashable {
     case steam
     case epic
     case gog
+    case xbox
 
 
 
@@ -12112,6 +13166,8 @@ public struct FfiConverterTypeSessionStorefront: FfiConverterRustBuffer {
         
         case 3: return .gog
         
+        case 4: return .xbox
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -12130,6 +13186,10 @@ public struct FfiConverterTypeSessionStorefront: FfiConverterRustBuffer {
         
         case .gog:
             writeInt(&buf, Int32(3))
+        
+        
+        case .xbox:
+            writeInt(&buf, Int32(4))
         
         }
     }
@@ -13442,6 +14502,8 @@ public enum WebAccountGames: Equatable, Hashable {
     )
     case gog(games: [GogGame]
     )
+    case xbox(games: [XboxGame]
+    )
 
 
 
@@ -13469,6 +14531,9 @@ public struct FfiConverterTypeWebAccountGames: FfiConverterRustBuffer {
         case 2: return .gog(games: try FfiConverterSequenceTypeGogGame.read(from: &buf)
         )
         
+        case 3: return .xbox(games: try FfiConverterSequenceTypeXboxGame.read(from: &buf)
+        )
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -13485,6 +14550,11 @@ public struct FfiConverterTypeWebAccountGames: FfiConverterRustBuffer {
         case let .gog(games):
             writeInt(&buf, Int32(2))
             FfiConverterSequenceTypeGogGame.write(games, into: &buf)
+            
+        
+        case let .xbox(games):
+            writeInt(&buf, Int32(3))
+            FfiConverterSequenceTypeXboxGame.write(games, into: &buf)
             
         }
     }
@@ -13505,6 +14575,134 @@ public func FfiConverterTypeWebAccountGames_lower(_ value: WebAccountGames) -> R
     return FfiConverterTypeWebAccountGames.lower(value)
 }
 
+
+
+/**
+ * What the sign-in window does once its page posted a message.
+ */
+
+public enum XboxSignInStep: Equatable, Hashable {
+    
+    /**
+     * Nothing: the message was not for the window.
+     */
+    case wait
+    /**
+     * Runs `script` in the page.
+     */
+    case run(script: String
+    )
+    /**
+     * Shows `page` instead: Microsoft asks the account to approve there.
+     */
+    case `open`(page: XboxSignInPage
+    )
+    /**
+     * The account signed in: `WebAccountSession.sign_in` takes this code.
+     */
+    case done(authorizationCode: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension XboxSignInStep: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeXboxSignInStep: FfiConverterRustBuffer {
+    typealias SwiftType = XboxSignInStep
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> XboxSignInStep {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .wait
+        
+        case 2: return .run(script: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 3: return .`open`(page: try FfiConverterTypeXboxSignInPage.read(from: &buf)
+        )
+        
+        case 4: return .done(authorizationCode: try FfiConverterString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: XboxSignInStep, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .wait:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .run(script):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(script, into: &buf)
+            
+        
+        case let .`open`(page):
+            writeInt(&buf, Int32(3))
+            FfiConverterTypeXboxSignInPage.write(page, into: &buf)
+            
+        
+        case let .done(authorizationCode):
+            writeInt(&buf, Int32(4))
+            FfiConverterString.write(authorizationCode, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeXboxSignInStep_lift(_ buf: RustBuffer) throws -> XboxSignInStep {
+    return try FfiConverterTypeXboxSignInStep.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeXboxSignInStep_lower(_ value: XboxSignInStep) -> RustBuffer {
+    return FfiConverterTypeXboxSignInStep.lower(value)
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionUInt16: FfiConverterRustBuffer {
+    typealias SwiftType = UInt16?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterUInt16.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterUInt16.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
@@ -13797,6 +14995,30 @@ fileprivate struct FfiConverterOptionTypeEpicFriendsSnapshot: FfiConverterRustBu
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeGamePastBuild: FfiConverterRustBuffer {
+    typealias SwiftType = GamePastBuild?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeGamePastBuild.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeGamePastBuild.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeGamePlayed: FfiConverterRustBuffer {
     typealias SwiftType = GamePlayed?
 
@@ -13861,6 +15083,30 @@ fileprivate struct FfiConverterOptionTypeGameTransfer: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeGameTransfer.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeGameVersion: FfiConverterRustBuffer {
+    typealias SwiftType = GameVersion?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeGameVersion.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeGameVersion.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -14474,6 +15720,31 @@ fileprivate struct FfiConverterSequenceTypeCachedSteamGame: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeCachedXboxGame: FfiConverterRustBuffer {
+    typealias SwiftType = [CachedXboxGame]
+
+    public static func write(_ value: [CachedXboxGame], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCachedXboxGame.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CachedXboxGame] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CachedXboxGame]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCachedXboxGame.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeDownloadItem: FfiConverterRustBuffer {
     typealias SwiftType = [DownloadItem]
 
@@ -14716,6 +15987,31 @@ fileprivate struct FfiConverterSequenceTypeLibraryAchievement: FfiConverterRustB
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeLibraryAchievement.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeOfferedVersion: FfiConverterRustBuffer {
+    typealias SwiftType = [OfferedVersion]
+
+    public static func write(_ value: [OfferedVersion], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeOfferedVersion.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [OfferedVersion] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [OfferedVersion]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeOfferedVersion.read(from: &buf))
         }
         return seq
     }
@@ -15024,6 +16320,31 @@ fileprivate struct FfiConverterSequenceTypeVoileReleaseNotes: FfiConverterRustBu
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeXboxGame: FfiConverterRustBuffer {
+    typealias SwiftType = [XboxGame]
+
+    public static func write(_ value: [XboxGame], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeXboxGame.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [XboxGame] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [XboxGame]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeXboxGame.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeCloudChoice: FfiConverterRustBuffer {
     typealias SwiftType = [CloudChoice]
 
@@ -15199,6 +16520,32 @@ fileprivate struct FfiConverterDictionaryStringDouble: FfiConverterRustBuffer {
         return dict
     }
 }
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterDictionaryStringString: FfiConverterRustBuffer {
+    public static func write(_ value: [String: String], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for (key, value) in value {
+            FfiConverterString.write(key, into: &buf)
+            FfiConverterString.write(value, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String: String] {
+        let len: Int32 = try readInt(&buf)
+        var dict = [String: String]()
+        dict.reserveCapacity(Int(len))
+        for _ in 0..<len {
+            let key = try FfiConverterString.read(from: &buf)
+            let value = try FfiConverterString.read(from: &buf)
+            dict[key] = value
+        }
+        return dict
+    }
+}
 private let UNIFFI_RUST_FUTURE_POLL_READY: Int8 = 0
 private let UNIFFI_RUST_FUTURE_POLL_WAKE: Int8 = 1
 
@@ -15360,6 +16707,17 @@ public func gogLoginUrl() -> String  {
 })
 }
 /**
+ * Keeps the refresh rate of the Mac's main screen, in hertz, which the frame
+ * caps of the games launched from now on divide; 0 while it is unknown.
+ */
+public func setDisplayRefreshRate(hertz: UInt32)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_func_set_display_refresh_rate(
+        FfiConverterUInt32.lower(hertz),uniffiCallStatus
+    )
+}
+}
+/**
  * Ends the Windows game processes an Obelisk that died left frozen. Runs
  * once at startup, before any launch.
  */
@@ -15488,6 +16846,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_obelisk_bridge_checksum_func_gog_login_url() != 21271) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_obelisk_bridge_checksum_func_set_display_refresh_rate() != 4347) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_obelisk_bridge_checksum_func_end_orphaned_windows_games() != 9000) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -15614,7 +16975,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_obelisk_bridge_checksum_method_accountinstallations_discard() != 52529) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_obelisk_bridge_checksum_method_accountinstallations_install() != 4815) {
+    if (uniffi_obelisk_bridge_checksum_method_accountinstallations_install() != 3173) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_accountinstallations_join() != 43648) {
@@ -15674,6 +17035,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_obelisk_bridge_checksum_method_librarycache_steam_library() != 28886) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_obelisk_bridge_checksum_method_librarycache_xbox_library() != 55602) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_obelisk_bridge_checksum_method_steamlogin_challenge() != 44547) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -15729,6 +17093,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_steamsession_shutdown() != 30982) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_steamsession_versions() != 5715) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_steamsession_web_cookies() != 46146) {
@@ -15848,7 +17215,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_obelisk_bridge_checksum_method_webaccountsession_game_details() != 29088) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_obelisk_bridge_checksum_method_webaccountsession_games() != 26527) {
+    if (uniffi_obelisk_bridge_checksum_method_webaccountsession_game_versions() != 9554) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_webaccountsession_games() != 23678) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_webaccountsession_next_credentials_revision() != 12128) {
@@ -15879,6 +17249,21 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_webaccountsession_web_sign_in_url() != 61509) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_xboxsignin_device() != 58581) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_xboxsignin_loaded() != 40743) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_xboxsignin_page() != 64716) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_xboxsignin_posted() != 52211) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_xboxsignin_user_agent() != 63880) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_constructor_downloads_new() != 22984) {
@@ -15921,6 +17306,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_constructor_webaccountsession_sign_in() != 45530) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_constructor_xboxsignin_begin() != 2029) {
         return InitializationResult.apiChecksumMismatch
     }
 

@@ -18,6 +18,7 @@ fn receipt(install: &Path, app_id: u32, name: &str) -> Receipt<crate::steam::Ste
         platform: obelisk_core::Platform::Windows,
         total_bytes: 1,
         needs_verification: false,
+        version: Default::default(),
     }
 }
 

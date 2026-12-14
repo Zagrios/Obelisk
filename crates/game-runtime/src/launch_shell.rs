@@ -14,6 +14,7 @@ use std::path::Path;
 
 pub(crate) use handover::{SignIn, hand_off, windows};
 pub(crate) use request::{ArgumentFile, Request, Started};
+pub(crate) use wine::Shared;
 
 /// What the shell needs of a storefront's Game session error beyond
 /// `Provider`'s own: the conversions `session_error_conversions!` makes, and
@@ -90,6 +91,9 @@ pub(crate) trait Launchable:
     /// exchange code. Never `Debug`; it travels only through the private
     /// handoff pipe.
     type Credential: Serialize + DeserializeOwned + Send + 'static;
+    /// Whether its installations keep their programs sealed, which its Game
+    /// session opens (`wine::Storefront::SEALED`).
+    const SEALED: bool = false;
 
     fn build(configuration: &Self::Configuration) -> Build<'_>;
     /// The game a session of `configuration` records and its acknowledgement
@@ -135,11 +139,20 @@ pub(crate) fn validate<G: Launchable>(
     Ok(())
 }
 
-/// What a storefront adds to the prefix of an installation: the programs its
-/// files name. Every other addition of a Wine storefront stays the default.
-struct Prerequisites(Vec<wine::Prerequisite>);
+/// What the storefront `G` adds to the prefix of an installation: the
+/// programs its files name, and whether its programs are sealed. Every other
+/// addition of a Wine storefront stays the default.
+struct Prerequisites<G>(Vec<wine::Prerequisite>, std::marker::PhantomData<G>);
 
-impl wine::Storefront for Prerequisites {
+impl<G> Prerequisites<G> {
+    fn of(prerequisites: Vec<wine::Prerequisite>) -> Self {
+        Self(prerequisites, std::marker::PhantomData)
+    }
+}
+
+impl<G: Launchable> wine::Storefront for Prerequisites<G> {
+    const SEALED: bool = G::SEALED;
+
     fn prerequisites(&self) -> Result<Vec<wine::Prerequisite>, launch::Error> {
         Ok(self.0.clone())
     }

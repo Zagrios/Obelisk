@@ -132,6 +132,7 @@ impl Network for FakeSteamCloud {
         _: u32,
         _: &'a str,
         _: Option<Platform>,
+        _: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Platform, sessions::Failure>> {
         unreachable!("Cloud saves pick no build")
     }

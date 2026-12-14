@@ -1,12 +1,12 @@
 //! The request every storefront makes to its CDN.
 //!
-//! Epic, GOG and Steam differ in which URL they ask, which answers they give
-//! another try and whom they count the bytes for. Everything else about the
-//! request is the same, and lives here once: the headers, the deadline, the
-//! stall limit, the status check, the body bound, the speed limit and the
+//! Epic, GOG, Steam and Xbox differ in which URL they ask, which answers they
+//! give another try and whom they count the bytes for. Everything else about
+//! the request is the same, and lives here once: the headers, the deadline,
+//! the stall limit, the status check, the body bound, the speed limit and the
 //! byte counting.
 
-use std::{sync::Arc, time::Duration};
+use std::{ops::Range, sync::Arc, time::Duration};
 
 use bytes::Bytes;
 use futures_util::{
@@ -78,7 +78,29 @@ impl CdnClient {
         cancel: &CancelToken,
         received: impl FnMut(u64),
     ) -> Result<Vec<u8>, CdnError> {
-        timeout(CHUNK_DEADLINE, self.read(url, size, cancel, received))
+        timeout(CHUNK_DEADLINE, self.read(url, None, size, cancel, received))
+            .await
+            .unwrap_or(Err(CdnError::Network))
+    }
+
+    /// GETs the bytes of `url` in `range` once, as [`Self::get`] gets a whole
+    /// body, for a store whose content is the parts of one large file, such
+    /// as an Xbox package. The server must answer the range itself, with a
+    /// 206: any other status is refused, a 200 too, whose body would be the
+    /// whole file. An empty range asks nothing and returns no bytes.
+    pub async fn get_range(
+        &self,
+        url: Url,
+        range: Range<u64>,
+        cancel: &CancelToken,
+        received: impl FnMut(u64),
+    ) -> Result<Vec<u8>, CdnError> {
+        if range.is_empty() {
+            return Ok(Vec::new());
+        }
+        let size = BodySize::Exactly(range.end - range.start);
+        let read = self.read(url, Some(range), size, cancel, received);
+        timeout(CHUNK_DEADLINE, read)
             .await
             .unwrap_or(Err(CdnError::Network))
     }
@@ -86,16 +108,22 @@ impl CdnClient {
     async fn read(
         &self,
         url: Url,
+        range: Option<Range<u64>>,
         size: BodySize,
         cancel: &CancelToken,
         received: impl FnMut(u64),
     ) -> Result<Vec<u8>, CdnError> {
+        let ranged = range.is_some();
         let answer = cancel
-            .race(timeout(CHUNK_STALL, self.transport.open(url)))
+            .race(timeout(CHUNK_STALL, self.transport.open(url, range)))
             .await?
             .map_err(|_| CdnError::Network)?
             .map_err(|()| CdnError::Network)?;
-        if !(200..300).contains(&answer.status) {
+        let answered = match ranged {
+            true => answer.status == 206,
+            false => (200..300).contains(&answer.status),
+        };
+        if !answered {
             return Err(CdnError::Http(answer.status));
         }
         let parts = self.pace.pace(unless_stalled(answer.parts, CHUNK_STALL));
@@ -176,9 +204,10 @@ impl From<BodyError> for CdnError {
 /// What a [`CdnClient`] sends its requests through: the network, or in tests
 /// a CDN in memory.
 pub(crate) trait Transport: Send + Sync {
-    /// Sends the GET and resolves once the head of the answer arrives. A
-    /// transport error is opaque, as in [`read_body`].
-    fn open(&self, url: Url) -> BoxFuture<'static, Result<Answer, ()>>;
+    /// Sends the GET, for the bytes of `range` when it names one, and
+    /// resolves once the head of the answer arrives. A transport error is
+    /// opaque, as in [`read_body`].
+    fn open(&self, url: Url, range: Option<Range<u64>>) -> BoxFuture<'static, Result<Answer, ()>>;
 }
 
 /// The head of an answer, and its body still to come.
@@ -189,15 +218,20 @@ pub(crate) struct Answer {
 }
 
 impl Transport for reqwest::Client {
-    fn open(&self, url: Url) -> BoxFuture<'static, Result<Answer, ()>> {
-        let request = self
+    fn open(&self, url: Url, range: Option<Range<u64>>) -> BoxFuture<'static, Result<Answer, ()>> {
+        let mut request = self
             .get(url)
             // Chunks are compressed already: never gzip them again.
             .header(reqwest::header::ACCEPT_ENCODING, "identity")
             // Replaces the client's own total timeout, which would end a slow
             // chunk: `CdnClient::get` holds the deadline itself.
-            .timeout(CHUNK_DEADLINE)
-            .send();
+            .timeout(CHUNK_DEADLINE);
+        if let Some(range) = range {
+            // The header's last byte is included; the range's end is not.
+            let value = format!("bytes={}-{}", range.start, range.end.saturating_sub(1));
+            request = request.header(reqwest::header::RANGE, value);
+        }
+        let request = request.send();
         async move {
             let response = request.await.map_err(drop)?;
             Ok(Answer {
@@ -258,6 +292,56 @@ mod tests {
             let (body, _) = get(&reaching(&[&cdn]), &cdn, BodySize::AtMost(16)).await;
             assert_eq!(body, Ok(b"body".to_vec()), "{status}");
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_range_returns_its_bytes_alone_and_asks_the_server_for_them() {
+        let cdn = Cdn::in_memory(|_| Reply::ok("0123456789"));
+        let mut counted = 0;
+        let body = reaching(&[&cdn])
+            .get_range(url(&cdn), 2..6, &CancelToken::new(), |bytes| {
+                counted += bytes
+            })
+            .await;
+        assert_eq!(body, Ok(b"2345".to_vec()));
+        assert_eq!(counted, 4);
+        assert_eq!(cdn.arrivals()[0].range, Some(2..6));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_empty_range_asks_nothing() {
+        let cdn = Cdn::in_memory(|_| Reply::ok("0123456789"));
+        let body = reaching(&[&cdn])
+            .get_range(url(&cdn), 4..4, &CancelToken::new(), |_| {})
+            .await;
+        assert_eq!(body, Ok(Vec::new()));
+        assert!(cdn.arrivals().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_range_refuses_a_server_that_answers_the_whole_file() {
+        // A handler that answers 200 with a status of its own choosing, as a
+        // server that ignores the Range header does.
+        let cdn = Cdn::in_memory(|_| Reply::status(203, "0123456789"));
+        let body = reaching(&[&cdn])
+            .get_range(url(&cdn), 2..6, &CancelToken::new(), |_| {})
+            .await;
+        assert_eq!(body, Err(CdnError::Http(203)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_range_past_the_end_of_the_file_fails() {
+        let cdn = Cdn::in_memory(|_| Reply::ok("0123"));
+        let client = reaching(&[&cdn]);
+        let past = client
+            .get_range(url(&cdn), 8..12, &CancelToken::new(), |_| {})
+            .await;
+        assert_eq!(past, Err(CdnError::Http(416)));
+        // A range the file ends in is short of what was asked.
+        let short = client
+            .get_range(url(&cdn), 2..12, &CancelToken::new(), |_| {})
+            .await;
+        assert_eq!(short, Err(CdnError::Size));
     }
 
     #[tokio::test(start_paused = true)]

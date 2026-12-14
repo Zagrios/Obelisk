@@ -118,7 +118,7 @@ pub(super) fn target(
     target: &LaunchTarget,
     home: &Path,
 ) -> Result<Target, Error> {
-    wine::target::<Prefix<'_>>(config, game, target, crate::native::environment(home))
+    wine::target::<Prefix<'_>>(config, game, target, crate::native::environment(home), None)
 }
 
 #[cfg(test)]

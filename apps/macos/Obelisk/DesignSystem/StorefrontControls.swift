@@ -86,11 +86,13 @@ struct StorefrontGlassIcon: View {
     }
 }
 
-/// A round storefront control, named by its label for VoiceOver and its tooltip.
+/// A round storefront control, named by its label for VoiceOver and its
+/// tooltip, unless a shorter `help` names it there.
 struct StorefrontGlassButton: View {
     let systemName: String
     var size: CGFloat = 14
     let label: String
+    var help: String?
     let identifier: String
     let action: () -> Void
 
@@ -102,7 +104,7 @@ struct StorefrontGlassButton: View {
         .obeliskButtonStyle(.plain)
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
-        .help(label)
+        .help(help ?? label)
     }
 }
 

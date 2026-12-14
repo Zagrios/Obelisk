@@ -39,16 +39,6 @@ fn window_server(environment: &HashMap<String, String>, pid: u32) -> PathBuf {
 /// The launcher's variable that names the game in the menu bar, the Dock and
 /// Cmd-Tab: its name in the store, or its program's file name without one.
 pub(crate) const APP_NAME: &str = "OBELISK_APP_NAME";
-/// A store title as an application name: without the trademark signs stores
-/// add ("Rocket League®"), which Mac apps leave out.
-fn app_name(title: &str) -> String {
-    title
-        .chars()
-        .filter(|c| !matches!(c, '®' | '™' | '©'))
-        .collect::<String>()
-        .trim()
-        .to_owned()
-}
 
 /// The guest sees the installation here, and the prefix in its home. Every
 /// folder above a mount must exist in the engine's root: Wine's CreateProcess
@@ -57,6 +47,9 @@ fn app_name(title: &str) -> String {
 /// server, which then ends the game.
 const GAME: &str = "/opt/game";
 const HOME: &str = "/home/user";
+/// What a Game session shares with its game, beside the engine's own
+/// sockets in `/run/obelisk`.
+const SESSION: &str = "/run/obelisk-session";
 /// The runtime's Steam folder, where linux64 holds Valve's Linux steamclient.
 const STEAM: &str = "/opt/steam";
 /// The runtime's guest libraries.
@@ -106,6 +99,12 @@ static FACTS: Facts = Facts {
             "WINEDLLOVERRIDES",
             "VTEST_SOCKET_NAME",
             "NPT_DEBUG",
+            "NPT_WSD_PACING",
+            "NPT_MAX_FRAME_LATENCY",
+            super::SCROLL_PERCENT,
+            // The launcher sets them for DXMT's render server alone.
+            "DXMT_APP_NAME",
+            "DXMT_SHADER_CACHE_PATH",
             "LD_PRELOAD",
         ],
         dlls: &[
@@ -137,6 +136,10 @@ impl Adapter for LinuxEngine {
 
     fn runtime(&self, voile: &Path) -> Option<PathBuf> {
         crate::voile::linux_runtime(voile)
+    }
+
+    fn libraries(&self, config: &Config) -> PathBuf {
+        config.runtime.join(WINE_DLLS)
     }
 
     fn prefix(&self, rosetta: &Path) -> Result<PathBuf, Error> {
@@ -203,18 +206,15 @@ impl Adapter for LinuxEngine {
         program: PathBuf,
         additions: Additions,
         environment: HashMap<String, String>,
+        shared: Option<&super::Shared<'_>>,
     ) -> Result<Target, Error> {
         let guest = Guest::of(config, additions.steam_client);
         let executable = guest_path(game.install, &program).ok_or(Error::NotExecutable)?;
-        let name = match (
-            app_name(game.title),
-            Path::new(&launched.executable).file_stem(),
-        ) {
-            (name, Some(stem)) if name.is_empty() => stem.to_string_lossy().into_owned(),
-            (name, _) => name,
-        };
         let mut environment = environment;
-        environment.insert(APP_NAME.to_owned(), name);
+        environment.insert(
+            APP_NAME.to_owned(),
+            super::app_name(game.title, &launched.executable),
+        );
         let install = game.install.canonicalize()?;
         let working_directory = guest_path(&install, Path::new(&launched.working_directory))
             .unwrap_or_else(|| GAME.to_owned());
@@ -238,6 +238,14 @@ impl Adapter for LinuxEngine {
         if !config.settings.game_mode {
             arguments.extend(["--game-mode".to_owned(), "off".to_owned()]);
         }
+        if let Some(cap) = config.settings.frame_cap {
+            arguments.extend(["--frame-rate".to_owned(), cap.to_string()]);
+        }
+        // DXMT picks its fixes for a game by its program's name, which its
+        // render server, outside the guest, cannot see.
+        if let Some(name) = program.file_name() {
+            arguments.extend(["--program".to_owned(), name.to_string_lossy().into_owned()]);
+        }
         for (path, folder) in &guest.binds {
             arguments.push("--bind".to_owned());
             arguments.push(format!("{path}={}:ro", folder.display()));
@@ -251,6 +259,23 @@ impl Adapter for LinuxEngine {
         for (name, value) in variables {
             arguments.push("--env".to_owned());
             arguments.push(format!("{name}={value}"));
+        }
+        // The guest sees the session's folder at a place of its own, and
+        // connects to the sockets it holds: the folder is not read-only.
+        if let Some(shared) = shared {
+            arguments.push("--bind".to_owned());
+            arguments.push(format!(
+                "{SESSION}={}",
+                shared.folder.canonicalize()?.display()
+            ));
+            for (name, path) in shared.paths {
+                arguments.push("--env".to_owned());
+                arguments.push(format!("{name}={SESSION}/{}", path.display()));
+            }
+            for name in shared.installation {
+                arguments.push("--env".to_owned());
+                arguments.push(format!("{name}={GAME}"));
+            }
         }
         // The launcher hands the guest the variables the storefront's games
         // get from their session, which exist only once the game starts.
@@ -391,8 +416,23 @@ fn guest_environment(config: &Config) -> Vec<(String, String)> {
         ("VTEST_SOCKET_NAME", "/run/obelisk/vtest.sock".into()),
         ("NPT_DEBUG", "force_vtest".into()),
     ];
+    // wsd holds a game to its frame cap: Neptune's swapchain waits for it
+    // even without vsync, and OpenGL asks for the same rate through
+    // WINE_GL_FRAME_LOCK, which reads a value under 20 as a divisor.
+    let frame_cap = config.settings.frame_cap.into_iter().flat_map(|cap| {
+        let gl_frame_lock = (cap >= 20).then(|| ("WINE_GL_FRAME_LOCK".to_owned(), cap.to_string()));
+        std::iter::once(("NPT_WSD_PACING".to_owned(), "latch".to_owned())).chain(gl_frame_lock)
+    });
+    // Neptune's swapchain lets the game queue one frame ahead, not three.
+    let low_latency = config
+        .settings
+        .low_latency
+        .then(|| ("NPT_MAX_FRAME_LATENCY".to_owned(), "1".to_owned()));
     own.into_iter()
         .map(|(name, value)| (name.to_owned(), value))
+        .chain(frame_cap)
+        .chain(low_latency)
+        .chain(super::scroll_percent(config))
         .chain(locale)
         .chain(config.settings.variables.clone())
         .collect()

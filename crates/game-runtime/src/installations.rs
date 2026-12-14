@@ -84,6 +84,12 @@ pub trait Storefront: sessions::Storefront {
     fn receipt_id(game: &Self::Game, platform: Platform) -> String;
     /// The name a Transfer's progress gives the game.
     fn transfer_name(game: &Self::Game) -> String;
+    /// Whether the storefront serves `version` of a game: its current one
+    /// alone, unless it says otherwise. A Transfer of another one fails
+    /// before it begins.
+    fn serves(version: &obelisk_core::Version) -> bool {
+        version.is_current()
+    }
     /// Fills in what an older receipt file did not record, from the
     /// installation itself. `true` when it changed the receipt.
     fn complete(receipt: &mut Receipt<Self>) -> bool {
@@ -267,6 +273,8 @@ pub struct QueuedTransfer<G> {
     /// The build it installs, where it is known before the storefront picks:
     /// the game's other build still launches meanwhile.
     pub build: Option<Platform>,
+    /// The version it installs.
+    pub version: obelisk_core::Version,
 }
 
 /// One of the account's Transfers in the download queue.
@@ -282,6 +290,7 @@ impl<S: Storefront> Queued<S> {
         QueuedTransfer {
             game: self.transfer.game(),
             build: self.transfer.build(),
+            version: self.transfer.version.clone(),
         }
     }
 }
@@ -580,6 +589,7 @@ impl<S: Storefront> Shared<S> {
             platform,
             total_bytes: 0,
             needs_verification: true,
+            version: transfer.version.clone(),
         };
         let directory = transfer
             .directory
@@ -664,7 +674,7 @@ impl<S: Storefront> Shared<S> {
             storefront: S::QUEUE,
             account: self.queueing.account.clone(),
             game: (self.queueing.name)(&transfer.game()),
-            name: transfer.name.clone(),
+            name: transfer.shown_name(),
             kind,
             automatic,
         }
@@ -731,7 +741,9 @@ impl<S: Storefront> Shared<S> {
                 .filter(|queued| {
                     queued.transfer.game() == game
                         && queued.job != Job::Move
-                        // The install of the game's other build keeps its place.
+                        // The install of the game's other build or version
+                        // keeps its place.
+                        && queued.transfer.version == transfer.version
                         && queued
                             .transfer
                             .build()
@@ -807,8 +819,12 @@ impl<S: Storefront> Shared<S> {
     }
 
     /// Whether the storefront offers a newer build of `receipt`'s
-    /// installation. `None` when it could not tell in time.
+    /// installation. `None` when it could not tell in time. A past build
+    /// never updates: the storefront is not asked.
     async fn ask_update(&self, receipt: &Receipt<S>) -> Option<bool> {
+        if receipt.version.is_pinned() {
+            return Some(false);
+        }
         tokio::time::timeout(UPDATE_TIMEOUT, self.content.update_available(receipt))
             .await
             .ok()?
@@ -883,6 +899,11 @@ impl<S: Storefront> Shared<S> {
         // How the Transfer stopped while it got a runtime.
         let mut stopped = None;
         let result = async {
+            if !S::serves(&transfer.version) {
+                return Err(Failure::Failed(
+                    obelisk_core::version::VERSION_UNAVAILABLE.into(),
+                ));
+            }
             let platform = match self.content.begin(transfer).await {
                 // The Mac build its player chose, which the pick refused:
                 // nothing is installed in its place, nor left to resume.
@@ -1482,9 +1503,9 @@ impl<S: Storefront> Installations<S> {
     }
 
     /// Installs `offer`, of the build `chosen` when its player chose one. A
-    /// Transfer of the game that stopped resumes only when it may be of that
-    /// build, and an installed build updates in place only when it is that
-    /// one.
+    /// Transfer of the game that stopped resumes only when it is of the
+    /// offer's version and may be of that build, and an installed build
+    /// updates in place only when it is that one, of that version.
     fn install_asking(&self, offer: Offer<S>, chosen: Option<Platform>) {
         let fresh = Transfer {
             chosen,
@@ -1495,7 +1516,10 @@ impl<S: Storefront> Installations<S> {
             inner
                 .resumable(&fresh.game())
                 .filter(|stopped| {
-                    chosen.is_none_or(|chosen| stopped.build().is_none_or(|build| build == chosen))
+                    stopped.version == fresh.version
+                        && chosen.is_none_or(|chosen| {
+                            stopped.build().is_none_or(|build| build == chosen)
+                        })
                 })
                 .map(|stopped| Transfer {
                     chosen: stopped.chosen.or(chosen),

@@ -186,6 +186,8 @@ pub struct Arrival {
     pub index: usize,
     /// The path and query.
     pub target: String,
+    /// The bytes it asked for, when it asked for a range of them.
+    pub range: Option<std::ops::Range<u64>>,
     /// When it arrived, since the CDN was made, on tokio's clock.
     pub at: Duration,
 }
@@ -331,19 +333,29 @@ impl Served {
         self.arrivals.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    async fn take(&self, target: String) -> Result<Answer, ()> {
+    async fn take(
+        &self,
+        target: String,
+        range: Option<std::ops::Range<u64>>,
+    ) -> Result<Answer, ()> {
         let arrival = {
             let mut arrivals = self.lock();
             let arrival = Arrival {
                 index: arrivals.len(),
                 target,
+                range: range.clone(),
                 at: self.made.elapsed(),
             };
             arrivals.push(arrival.clone());
             arrival
         };
         self.arrived.notify_waiters();
-        self.answer((self.handler)(&arrival)).await
+        let reply = (self.handler)(&arrival);
+        self.answer(match range {
+            Some(range) => ranged(reply, range),
+            None => reply,
+        })
+        .await
     }
 
     async fn answer(&self, mut reply: Reply) -> Result<Answer, ()> {
@@ -412,6 +424,30 @@ impl Served {
     }
 }
 
+/// `reply` as a server that honours ranges gives it to a request for `range`:
+/// the bytes of a whole 200 body in the range, with a 206, or a 416 when the
+/// body ends before the range starts. Any other reply is the handler's own
+/// answer to the ranged request, such as an error or a server that ignores
+/// ranges and says so with its status.
+fn ranged(reply: Reply, range: std::ops::Range<u64>) -> Reply {
+    match reply {
+        Reply::Whole { status: 200, body } => {
+            let length = body.len() as u64;
+            if range.start >= length {
+                return Reply::status(416, "");
+            }
+            let end = range.end.min(length);
+            Reply::status(206, &body[range.start as usize..end as usize])
+        }
+        Reply::After(wait, then) => Reply::After(wait, Box::new(ranged(*then, range))),
+        Reply::Gated { arrivals, then } => Reply::Gated {
+            arrivals,
+            then: Box::new(ranged(*then, range)),
+        },
+        reply => reply,
+    }
+}
+
 /// What a client built by [`reaching`] sends its requests through: CDNs in
 /// memory, found by host. A host no CDN answers to is unreachable.
 struct Memory {
@@ -419,7 +455,11 @@ struct Memory {
 }
 
 impl Transport for Memory {
-    fn open(&self, url: Url) -> BoxFuture<'static, Result<Answer, ()>> {
+    fn open(
+        &self,
+        url: Url,
+        range: Option<std::ops::Range<u64>>,
+    ) -> BoxFuture<'static, Result<Answer, ()>> {
         let Some(served) = url.host_str().and_then(|host| self.cdns.get(host)) else {
             return std::future::ready(Err(())).boxed();
         };
@@ -428,7 +468,7 @@ impl Transport for Memory {
             Some(query) => format!("{}?{query}", url.path()),
             None => url.path().to_owned(),
         };
-        async move { served.take(target).await }.boxed()
+        async move { served.take(target, range).await }.boxed()
     }
 }
 

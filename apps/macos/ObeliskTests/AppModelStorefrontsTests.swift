@@ -4,7 +4,7 @@ import SwiftUI
 import XCTest
 @testable import Obelisk
 
-/// What AppModel does across the three storefronts, over accounts the test
+/// What AppModel does across the storefronts, over accounts the test
 /// signs in: the prompts it shows over the whole app, which storefront's
 /// friends show, how Obelisk restores the saved sessions, and how it reaches a
 /// queued Transfer's storefront.
@@ -16,8 +16,8 @@ final class AppModelStorefrontsTests: XCTestCase {
         AccountPrompt(slot: AccountSlot(section), kind: kind)
     }
 
-    /// Every prompt waiting at once: three storefronts, a newer Voile, Rosetta
-    /// and a Cloud question each, but GOG's, which asks none.
+    /// Every prompt waiting at once: four storefronts, a newer Voile, Rosetta
+    /// and a Cloud question each, but GOG's and Xbox's, which ask none.
     private func askEverything(_ fixture: StorefrontsFixture) async throws {
         let steam = GameSessionState.steam(appID: 620, accountID: StorefrontsFixture.steamAccount,
                                            phase: .preparing, observed: false).askingForVoile()
@@ -38,11 +38,16 @@ final class AppModelStorefrontsTests: XCTestCase {
         fixture.gogSessions.fake.requireRosetta(decisionID: 3)
         fixture.gogSessions.refresh()
 
+        let xbox = GameSessionState.xbox(phase: .preparing, observed: false).askingForVoile()
+        fixture.xboxSessions.fake.show(xbox)
+        fixture.xboxSessions.fake.requireRosetta(decisionID: 4)
+        fixture.xboxSessions.refresh()
+
         try await eventually { fixture.steam.cloud.question != nil && fixture.epic.cloud.question != nil }
     }
 
-    func testPromptsShowOneAtATimeSteamsFirstThenEpicsThenGogsEachVoileThenRosettaThenCloud() async throws {
-        let fixture = StorefrontsFixture(.init(steam: [], epic: [], gog: []))
+    func testPromptsShowOneAtATimeInTheSidebarsOrderEachVoileThenRosettaThenCloud() async throws {
+        let fixture = StorefrontsFixture(.init(steam: [], epic: [], gog: [], xbox: []))
         defer { fixture.finish() }
         await fixture.signIn()
         XCTAssertNil(fixture.app.presentedPrompt)
@@ -70,6 +75,12 @@ final class AppModelStorefrontsTests: XCTestCase {
         XCTAssertEqual(fixture.app.presentedPrompt, prompt(.gog, .rosetta))
         fixture.gogSessions.fake.requireRosetta(decisionID: nil)
         fixture.gogSessions.refresh()
+        XCTAssertEqual(fixture.app.presentedPrompt, prompt(.xbox, .voile))
+
+        fixture.xboxSessions.answerVoileUpdate(.skip)
+        XCTAssertEqual(fixture.app.presentedPrompt, prompt(.xbox, .rosetta))
+        fixture.xboxSessions.fake.requireRosetta(decisionID: nil)
+        fixture.xboxSessions.refresh()
         XCTAssertNil(fixture.app.presentedPrompt)
     }
 
@@ -173,7 +184,7 @@ final class AppModelStorefrontsTests: XCTestCase {
     // MARK: Failures and warnings
 
     func testEachAccountTellsItsFailureAndItsStorageWarningAndTheWindowDismissesThem() async throws {
-        let fixture = StorefrontsFixture(.init(steam: [], epic: [], gog: []))
+        let fixture = StorefrontsFixture(.init(steam: [], epic: [], gog: [], xbox: []))
         defer { fixture.finish() }
         await fixture.signIn()
         let accounts = fixture.app.accounts
@@ -184,8 +195,9 @@ final class AppModelStorefrontsTests: XCTestCase {
 
         fixture.steam.errorMessage = "Steam failed"
         fixture.epic.storageWarning = "Epic's receipts were not saved"
-        XCTAssertEqual(accounts.map(\.errorMessage), ["Steam failed", nil, nil])
-        XCTAssertEqual(accounts.map(\.storageWarning), [nil, "Epic's receipts were not saved", nil])
+        fixture.xbox.errorMessage = "Xbox failed"
+        XCTAssertEqual(accounts.map(\.errorMessage), ["Steam failed", nil, nil, "Xbox failed"])
+        XCTAssertEqual(accounts.map(\.storageWarning), [nil, "Epic's receipts were not saved", nil, nil])
 
         for account in accounts {
             account.errorMessage = nil
@@ -193,6 +205,7 @@ final class AppModelStorefrontsTests: XCTestCase {
         }
         XCTAssertNil(fixture.steam.errorMessage)
         XCTAssertNil(fixture.epic.storageWarning)
+        XCTAssertNil(fixture.xbox.errorMessage)
     }
 
     func testAnAccountWaitsForItsFirstGamesOnlyWhileItLoadsAnEmptyLibrary() async throws {
@@ -200,12 +213,12 @@ final class AppModelStorefrontsTests: XCTestCase {
         defer { fixture.finish() }
         await fixture.signIn()
         let accounts = fixture.app.accounts
-        XCTAssertEqual(accounts.map(\.isFetchingFirstGames), [false, false, false])
+        XCTAssertEqual(accounts.map(\.isFetchingFirstGames), [false, false, false, false])
 
         await fixture.epicWeb.holdNextGames()
         fixture.epic.refresh()
         try await eventually { fixture.app.account(.epic)?.isFetchingFirstGames == true }
-        XCTAssertEqual(accounts.map(\.isFetchingFirstGames), [false, true, false])
+        XCTAssertEqual(accounts.map(\.isFetchingFirstGames), [false, true, false, false])
 
         try await eventually { await fixture.epicWeb.waitingForGames }
         await fixture.epicWeb.completeGames([])
@@ -408,25 +421,35 @@ final class AppModelStorefrontsTests: XCTestCase {
         LibrarySection.storefronts.filter { app.standing(of: AccountSlot($0)) == .restoring }
     }
 
+    /// How many times each storefront's restoration reached its gate, in
+    /// the sidebar's order.
+    private func requested(_ gates: [LibrarySection: GameSessionGate<Void>]) async -> [Int?] {
+        var requests: [Int?] = []
+        for section in LibrarySection.storefronts { requests.append(await gates[section]?.requests) }
+        return requests
+    }
+
     func testEveryStorefrontRestoresAtOnceAndLeavesTheRestoringListWhenItsOwnRestorationEnds() async throws {
-        let fixture = StorefrontsFixture(.init(steam: [], epic: [], gog: [], held: [.steam, .epic, .gog]))
+        let fixture = StorefrontsFixture(.init(steam: [], epic: [], gog: [], xbox: [],
+                                               held: Set(LibrarySection.storefronts)))
         defer { fixture.finish() }
-        XCTAssertEqual(restoring(fixture.app), [.steam, .epic, .gog], "Home waits for all three at launch")
+        XCTAssertEqual(restoring(fixture.app), [.steam, .epic, .gog, .xbox], "Home waits for every storefront at launch")
         XCTAssertEqual(fixture.app.homeContent, .restoring)
 
         let restoration = Task { await fixture.app.restoreStorefronts() }
         let gates = fixture.restoreGates
-        try await eventually {
-            let requested = [await gates[.steam]?.requests, await gates[.epic]?.requests, await gates[.gog]?.requests]
-            return requested == [1, 1, 1]
-        }
-        XCTAssertTrue(fixture.steam.isRestoring && fixture.epic.isRestoring && fixture.gog.isRestoring,
-                      "None waits for another to end")
-        XCTAssertEqual(restoring(fixture.app), [.steam, .epic, .gog])
+        try await eventually { await requested(gates) == [1, 1, 1, 1] }
+        XCTAssertTrue(fixture.steam.isRestoring && fixture.epic.isRestoring && fixture.gog.isRestoring
+                        && fixture.xbox.isRestoring, "None waits for another to end")
+        XCTAssertEqual(restoring(fixture.app), [.steam, .epic, .gog, .xbox])
 
         await gates[.epic]?.resolve(())
-        try await eventually { restoring(fixture.app) == [.steam, .gog] }
+        try await eventually { restoring(fixture.app) == [.steam, .gog, .xbox] }
         XCTAssertTrue(fixture.epic.isConnected)
+
+        await gates[.xbox]?.resolve(())
+        try await eventually { restoring(fixture.app) == [.steam, .gog] }
+        XCTAssertTrue(fixture.xbox.isConnected)
 
         await gates[.gog]?.resolve(())
         try await eventually { restoring(fixture.app) == [.steam] }
@@ -437,28 +460,32 @@ final class AppModelStorefrontsTests: XCTestCase {
         XCTAssertTrue(restoring(fixture.app).isEmpty)
         XCTAssertEqual(fixture.app.homeContent, .libraries)
         XCTAssertTrue(fixture.steam.isConnected)
-        XCTAssertFalse(fixture.steam.isRestoring || fixture.epic.isRestoring || fixture.gog.isRestoring)
+        XCTAssertFalse(fixture.steam.isRestoring || fixture.epic.isRestoring || fixture.gog.isRestoring
+                        || fixture.xbox.isRestoring)
     }
 
     func testAStorefrontLeavesTheRestoringListWhenItsOwnRestorationEndsWithoutAnAccount() async throws {
-        let fixture = StorefrontsFixture(.init(steam: [], epic: [], gog: [], held: [.steam, .epic, .gog],
-                                               failing: [.steam, .epic, .gog]))
+        let fixture = StorefrontsFixture(.init(steam: [], epic: [], gog: [], xbox: [],
+                                               held: Set(LibrarySection.storefronts),
+                                               failing: Set(LibrarySection.storefronts)))
         defer { fixture.finish() }
         let restoration = Task { await fixture.app.restoreStorefronts() }
         let gates = fixture.restoreGates
-        try await eventually {
-            let requested = [await gates[.steam]?.requests, await gates[.epic]?.requests, await gates[.gog]?.requests]
-            return requested == [1, 1, 1]
-        }
-        XCTAssertEqual(restoring(fixture.app), [.steam, .epic, .gog])
+        try await eventually { await requested(gates) == [1, 1, 1, 1] }
+        XCTAssertEqual(restoring(fixture.app), [.steam, .epic, .gog, .xbox])
 
         await gates[.epic]?.resolve(())
         try await eventually { fixture.app.standing(of: .epic) == .signedOut(connecting: false) }
-        XCTAssertEqual(restoring(fixture.app), [.steam, .gog], "Only the storefront whose restoration ended leaves")
+        XCTAssertEqual(restoring(fixture.app), [.steam, .gog, .xbox], "Only the storefront whose restoration ended leaves")
         XCTAssertEqual(fixture.app.homeContent, .restoring)
 
         await gates[.steam]?.resolve(())
         try await eventually { fixture.app.standing(of: .steam) == .signedOut(connecting: false) }
+        XCTAssertEqual(restoring(fixture.app), [.gog, .xbox])
+        XCTAssertEqual(fixture.app.homeContent, .restoring)
+
+        await gates[.xbox]?.resolve(())
+        try await eventually { fixture.app.standing(of: .xbox) == .signedOut(connecting: false) }
         XCTAssertEqual(restoring(fixture.app), [.gog])
         XCTAssertEqual(fixture.app.homeContent, .restoring)
 
@@ -479,13 +506,16 @@ final class AppModelStorefrontsTests: XCTestCase {
         XCTAssertNil(fixture.steam.qrError)
         XCTAssertTrue(restoring(fixture.app).isEmpty)
         XCTAssertEqual(fixture.app.homeContent, .signIn)
-        XCTAssertFalse(fixture.steam.isConnected || fixture.epic.isConnected || fixture.gog.isConnected)
-        XCTAssertFalse(fixture.steam.showsLibrary || fixture.epic.showsLibrary || fixture.gog.showsLibrary)
-        XCTAssertFalse(fixture.steam.isRestoring || fixture.epic.isRestoring || fixture.gog.isRestoring)
+        XCTAssertFalse(fixture.steam.isConnected || fixture.epic.isConnected || fixture.gog.isConnected
+                        || fixture.xbox.isConnected)
+        XCTAssertFalse(fixture.steam.isRestoring || fixture.epic.isRestoring || fixture.gog.isRestoring
+                        || fixture.xbox.isRestoring)
+        for account in fixture.app.accounts { XCTAssertFalse(account.showsLibrary, "\(account.section)") }
     }
 
     func testARestorationThatFailsStillLeavesTheListAndTellsItsStorefrontsError() async throws {
-        let fixture = StorefrontsFixture(.init(steam: [], epic: [], gog: [], failing: [.steam, .epic, .gog]))
+        let fixture = StorefrontsFixture(.init(steam: [], epic: [], gog: [], xbox: [],
+                                               failing: Set(LibrarySection.storefronts)))
         defer { fixture.finish() }
 
         await fixture.signIn()
@@ -495,8 +525,10 @@ final class AppModelStorefrontsTests: XCTestCase {
         XCTAssertNotNil(fixture.steam.errorMessage)
         XCTAssertEqual(fixture.epic.errorMessage, EpicGames.describe(EpicGames.network))
         XCTAssertEqual(fixture.gog.errorMessage, GogGames.describe(GogGames.network))
-        XCTAssertFalse(fixture.steam.showsLibrary || fixture.epic.showsLibrary || fixture.gog.showsLibrary)
-        XCTAssertFalse(fixture.steam.isRestoring || fixture.epic.isRestoring || fixture.gog.isRestoring)
+        XCTAssertEqual(fixture.xbox.errorMessage, XboxGames.describe(XboxGames.network))
+        XCTAssertFalse(fixture.steam.isRestoring || fixture.epic.isRestoring || fixture.gog.isRestoring
+                        || fixture.xbox.isRestoring)
+        for account in fixture.app.accounts { XCTAssertFalse(account.showsLibrary, "\(account.section)") }
     }
 
     // MARK: The download queue

@@ -986,6 +986,13 @@ final class SteamModel {
         }
     }
 
+    /// The branches of `game`'s `platform` build the account may install,
+    /// `public` first, with the depots of the account's language.
+    func versions(of game: SteamGame, platform: GamePlatform) async throws -> [OfferedVersion] {
+        guard let session else { throw SteamError.Failure(reason: "backend.steam.runtime.invalidSession") }
+        return try await session.versions(appId: game.appId, language: language, platform: platform)
+    }
+
     /// The library downloads a game without opening its page: Steam picks the
     /// build the account can install, the native one first, as the Transfer
     /// starts. It needs the session's CM connection to.

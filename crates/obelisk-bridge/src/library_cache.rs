@@ -3,11 +3,11 @@
 //! of an account while its session connects, records launches and forgets an
 //! account that signs out.
 use crate::{
-    EpicGame, GameAccount, GameIdentity, GogGame, SteamGame, SteamGameArtwork,
+    EpicGame, GameAccount, GameIdentity, GogGame, SteamGame, SteamGameArtwork, XboxGame,
     game_session::Bridged, installations::Named, web_account::WebStore,
 };
 use futures_util::{StreamExt, stream};
-use game_runtime::{epic, gog, steam};
+use game_runtime::{epic, gog, steam, xbox};
 use obelisk_core::library_cache::{self, AccountLibrary, Entry};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -22,6 +22,7 @@ use std::{
 const STEAM: &str = "steam";
 pub(crate) const EPIC: &str = "epic";
 pub(crate) const GOG: &str = "gog";
+pub(crate) const XBOX: &str = "xbox";
 /// The entry field that names a game as Swift does.
 const ID: &str = "id";
 /// The entry field that keeps a game's achievement progress.
@@ -106,6 +107,16 @@ pub struct CachedGogGame {
     pub achievement_share: Option<f64>,
 }
 
+/// An Xbox game of the cache. Obelisk reads no Xbox playtime nor
+/// achievements yet: both stay unknown.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct CachedXboxGame {
+    pub game: XboxGame,
+    pub playtime_seconds: Option<u64>,
+    #[uniffi(default = None)]
+    pub achievement_share: Option<f64>,
+}
+
 /// When an account launched a game from Obelisk.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct GameLaunch {
@@ -168,6 +179,18 @@ impl LibraryCache {
             .collect()
     }
 
+    /// The account's last Xbox library, empty when it has none.
+    pub fn xbox_library(&self, xuid: String) -> Vec<CachedXboxGame> {
+        self.web_library::<xbox::Xbox>(&xuid)
+            .into_iter()
+            .map(|cached| CachedXboxGame {
+                game: cached.game,
+                playtime_seconds: cached.playtime_seconds,
+                achievement_share: cached.achievement_share,
+            })
+            .collect()
+    }
+
     /// Every launch the cache keeps, for every storefront and account.
     pub fn launches(&self) -> Vec<GameLaunch> {
         self.inner
@@ -185,6 +208,10 @@ impl LibraryCache {
                     ),
                     GOG => <gog::Gog as Bridged>::identity(
                         &<gog::Gog as Named>::named(&launch.game)?,
+                        &launch.account,
+                    ),
+                    XBOX => <xbox::Xbox as Bridged>::identity(
+                        &<xbox::Xbox as Named>::named(&launch.game)?,
                         &launch.account,
                     ),
                     _ => return None,
@@ -222,6 +249,10 @@ impl LibraryCache {
                 account_id,
                 product_id,
             } => (GOG, account_id, product_id),
+            GameIdentity::Xbox {
+                account_id,
+                product_id,
+            } => (XBOX, account_id, product_id),
         };
         self.inner
             .record_launch(storefront, &account, &game, launch.at);
@@ -234,6 +265,7 @@ impl LibraryCache {
             GameAccount::Steam { steam_id } => self.inner.forget(STEAM, &steam_id.to_string()),
             GameAccount::Epic { account_id } => self.inner.forget(EPIC, &account_id),
             GameAccount::Gog { user_id } => self.inner.forget(GOG, &user_id),
+            GameAccount::Xbox { xuid } => self.inner.forget(XBOX, &xuid),
         }
     }
 

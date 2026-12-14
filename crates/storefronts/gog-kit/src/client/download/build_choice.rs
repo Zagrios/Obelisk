@@ -18,11 +18,12 @@ use crate::{
     manifest::{Build, Installed},
 };
 
-/// A product's current builds, with the depots of `language`.
+/// A product's builds of `version`, with the depots of `language`.
 pub(super) struct CurrentBuilds<'a> {
     pub(super) client: &'a Client,
     pub(super) product_id: &'a str,
     pub(super) language: &'a str,
+    pub(super) version: &'a obelisk_core::Version,
 }
 
 /// Why reading a Mac build stopped.
@@ -70,8 +71,18 @@ impl GameBuilds for CurrentBuilds<'_> {
     async fn builds(&self) -> Result<Offered<Build>, GogError> {
         let api = &self.client.tokens.api;
         let (mac, windows) = tokio::try_join!(
-            present_build(api, self.product_id, content_platform(Platform::Mac)),
-            present_build(api, self.product_id, content_platform(Platform::Windows)),
+            present_build(
+                api,
+                self.product_id,
+                content_platform(Platform::Mac),
+                self.version
+            ),
+            present_build(
+                api,
+                self.product_id,
+                content_platform(Platform::Windows),
+                self.version
+            ),
         )?;
         Ok(Offered { mac, windows })
     }
@@ -156,10 +167,12 @@ mod tests {
     #[tokio::test]
     async fn a_build_gog_gives_no_id_keeps_no_verdict() {
         let client = client();
+        let current = obelisk_core::Version::current();
         let game = CurrentBuilds {
             client: &client,
             product_id: "1",
             language: "en-US",
+            version: &current,
         };
         let build = |build_id: &str| Build {
             build_id: build_id.into(),
@@ -167,6 +180,7 @@ mod tests {
             generation: 2,
             version_name: String::new(),
             link: String::new(),
+            date_published: None,
         };
         assert_eq!(game.key(&build("")).await.unwrap(), None);
         assert_eq!(

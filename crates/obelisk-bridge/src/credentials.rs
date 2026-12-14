@@ -1,4 +1,4 @@
-//! An Epic or GOG account's credentials rotate with its calls. Each rotation
+//! An Epic, GOG or Xbox account's credentials rotate with its calls. Each rotation
 //! is saved in order, one save at a time, so no call has to remember to.
 use std::{
     sync::{Arc, Condvar, Mutex},
@@ -88,6 +88,15 @@ impl Rotating for epic_kit::client::Client {
 }
 
 impl Rotating for gog_kit::client::Client {
+    fn revision(&self) -> u64 {
+        self.credentials_revision()
+    }
+    async fn next(&self, after: u64) -> Option<u64> {
+        self.next_credentials_revision(after).await
+    }
+}
+
+impl Rotating for xbox_kit::client::Client {
     fn revision(&self) -> u64 {
         self.credentials_revision()
     }

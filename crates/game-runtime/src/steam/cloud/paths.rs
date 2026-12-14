@@ -3,7 +3,41 @@ use super::{
     store::{Context, directory},
 };
 use std::path::PathBuf;
-use steam_kit::cloud::{AutoCloudPaths, CloudError, CloudFile, LocalCloudFile, SdkCloudPaths};
+use steam_kit::cloud::{
+    AutoCloudPaths, CloudError, CloudFile, CloudMetadata, LocalCloudFile, SdkCloudPaths,
+};
+
+/// Rules under which Steam keeps no save of the game: no Auto-Cloud
+/// `savefiles`, and no SDK storage a file fits in. Steam gives them for a game
+/// whose Cloud is off, as The Sims 2 Legacy Collection's quota 0 and
+/// maxnumfiles 0. Rules with a name given twice are not these: Obelisk cannot
+/// tell what they keep.
+pub(super) fn keeps_no_saves(metadata: &CloudMetadata) -> bool {
+    unambiguous(metadata) && metadata.field("savefiles").is_none() && !sdk_quota(metadata)
+}
+
+/// Every name of the rules is given once, whatever its case.
+fn unambiguous(metadata: &CloudMetadata) -> bool {
+    let Some(entries) = metadata.entries() else {
+        return false;
+    };
+    let mut keys = std::collections::BTreeSet::new();
+    entries
+        .iter()
+        .all(|(key, _)| keys.insert(key.to_ascii_lowercase()))
+}
+
+/// SDK storage holds at least one file: its byte quota and file count are
+/// both above zero.
+fn sdk_quota(metadata: &CloudMetadata) -> bool {
+    ["quota", "maxnumfiles"].into_iter().all(|key| {
+        metadata
+            .field(key)
+            .and_then(CloudMetadata::text)
+            .and_then(|value| value.parse::<u64>().ok())
+            .is_some_and(|limit| limit > 0)
+    })
+}
 
 pub(super) enum Paths {
     Auto(AutoCloudPaths),
@@ -70,23 +104,8 @@ impl Context {
         Ok(home)
     }
     pub fn sdk_paths(&self) -> Result<SdkCloudPaths, Failure> {
-        let entries = self.metadata.entries().ok_or(Failure::Unsupported)?;
-        let mut keys = std::collections::BTreeSet::new();
-        for (key, _) in entries {
-            if !keys.insert(key.to_ascii_lowercase()) {
-                return Err(Failure::Unsupported);
-            }
-        }
-        for key in ["quota", "maxnumfiles"] {
-            if !self
-                .metadata
-                .field(key)
-                .and_then(|v| v.text())
-                .and_then(|v| v.parse::<u64>().ok())
-                .is_some_and(|n| n > 0)
-            {
-                return Err(Failure::Unsupported);
-            }
+        if !unambiguous(&self.metadata) || !sdk_quota(&self.metadata) {
+            return Err(Failure::Unsupported);
         }
         Ok(SdkCloudPaths::new(
             self.sdk_home()?.join(format!(
@@ -98,7 +117,11 @@ impl Context {
         )?)
     }
     pub fn prepare_sdk(&self) -> Result<Option<crate::steam::host::NativeStorage>, Failure> {
-        if self.metadata.field("savefiles").is_some() && self.metadata.field("quota").is_none() {
+        // Auto-Cloud alone, or rules that keep no save at all, give the native
+        // host no SDK storage to serve.
+        if self.metadata.field("savefiles").is_some() && self.metadata.field("quota").is_none()
+            || keeps_no_saves(&self.metadata)
+        {
             return Ok(None);
         }
         let paths = self.sdk_paths()?;
@@ -205,5 +228,77 @@ mod tests {
                     .is_err()
             );
         }
+    }
+
+    /// Steam's rules, each value as text, under a fresh archive.
+    fn context(fields: &[(&str, &str)], temp: &tempfile::TempDir) -> Context {
+        let base = temp.path().canonicalize().unwrap();
+        let config = super::super::Config {
+            root: base.join("cloud"),
+            home: base.join("home"),
+            install: base.join("game"),
+            app_id: 42,
+            prefix: None,
+        };
+        let metadata = CloudMetadata::Object(
+            fields
+                .iter()
+                .map(|(key, value)| ((*key).into(), CloudMetadata::Value((*value).into())))
+                .collect(),
+        );
+        Context::new(&config, 0x011000010000002a, metadata)
+    }
+
+    /// `context`'s rules with an Auto-Cloud rule added.
+    fn with_savefiles(mut context: Context) -> Context {
+        let rule = CloudMetadata::Object(
+            [("root", "GameInstall"), ("path", ""), ("pattern", "*.sav")]
+                .into_iter()
+                .map(|(key, value)| (key.into(), CloudMetadata::Value(value.into())))
+                .collect(),
+        );
+        if let CloudMetadata::Object(fields) = &mut context.metadata {
+            fields.push((
+                "savefiles".into(),
+                CloudMetadata::Object(vec![("0".into(), rule)]),
+            ));
+        }
+        context
+    }
+
+    #[test]
+    fn rules_without_savefiles_or_a_quota_a_file_fits_in_keep_no_saves() {
+        let temp = tempfile::tempdir().unwrap();
+        for fields in [
+            // The Sims 2 Legacy Collection and GTA V Legacy.
+            &[("quota", "0"), ("maxnumfiles", "0")][..],
+            &[("quota", "1000000"), ("maxnumfiles", "0")],
+            &[("quota", "1000000")],
+            &[("maxnumfiles", "1000")],
+            &[("quota", "unlimited"), ("maxnumfiles", "1000")],
+            &[],
+        ] {
+            let context = context(fields, &temp);
+            assert!(keeps_no_saves(&context.metadata), "{fields:?}");
+            assert!(context.prepare_sdk().unwrap().is_none(), "{fields:?}");
+        }
+    }
+
+    #[test]
+    fn rules_with_savefiles_sdk_storage_or_an_ambiguous_name_are_not_cloud_turned_off() {
+        let temp = tempfile::tempdir().unwrap();
+        let sdk = context(&[("quota", "1000000"), ("maxnumfiles", "1000")], &temp);
+        assert!(!keeps_no_saves(&sdk.metadata));
+        assert!(sdk.prepare_sdk().unwrap().is_some());
+        // Auto-Cloud rules stay followed whatever the SDK quota says.
+        for fields in [&[("quota", "0"), ("maxnumfiles", "0")][..], &[]] {
+            assert!(!keeps_no_saves(
+                &with_savefiles(context(fields, &temp)).metadata
+            ));
+        }
+        let ambiguous = context(&[("quota", "0"), ("QUOTA", "0")], &temp);
+        assert!(!keeps_no_saves(&ambiguous.metadata));
+        assert!(ambiguous.prepare_sdk().is_err());
+        assert!(!keeps_no_saves(&CloudMetadata::Value("invalid".into())));
     }
 }

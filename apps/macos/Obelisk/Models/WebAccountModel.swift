@@ -512,7 +512,8 @@ final class WebAccountModel<Store: WebStorefront> {
         // The playtimes reload with the games: a refresh shows them loading at
         // once. The session tells them for the games it is asked about, so
         // they wait for the games.
-        let listing = Task { Store.games(try await connected.games()) }
+        let language = language
+        let listing = Task { Store.games(try await connected.games(language: language)) }
         let locale = Store.achievementLocale(language)
         library.loadPlaytimes({
             let games = try await listing.value
@@ -603,6 +604,13 @@ final class WebAccountModel<Store: WebStorefront> {
         model.load {
             try await session.achievements(game: game.id, locale: locale, fresh: fresh).map(GameAchievement.init)
         }
+    }
+
+    /// The versions of `game`'s `platform` build the account may install, the
+    /// newest first.
+    func versions(of game: Game, platform: GamePlatform) async throws -> [OfferedVersion] {
+        guard let session else { throw WebAccountError.InvalidResponse }
+        return try await session.gameVersions(offer: game.product, platform: platform)
     }
 
     /// Every change of the game on screen, and the sign-out, cancels it in `closeGame`.

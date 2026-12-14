@@ -935,3 +935,7 @@ final class EpicWebAccountTests: WebAccountModelTests {
 final class GogWebAccountTests: WebAccountModelTests {
     nonisolated override class var store: (any WebStoreFixture.Type)? { GogGames.self }
 }
+
+final class XboxWebAccountTests: WebAccountModelTests {
+    nonisolated override class var store: (any WebStoreFixture.Type)? { XboxGames.self }
+}

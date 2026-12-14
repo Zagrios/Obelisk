@@ -16,6 +16,7 @@ use obelisk_core::{
         self, BodyError, BodySize, Cancelled, DownloadProgress, TransferBusy, TransferContext,
         Transfers,
     },
+    version::Version,
 };
 use serde::{Deserialize, Serialize, Serializer};
 use tokio::sync::Mutex as AsyncMutex;
@@ -148,9 +149,25 @@ pub fn write_platform<S: Serializer>(
     PLATFORM.serialize(*platform, serializer)
 }
 
-/// The folder an installation of `app_id`'s `platform` build gets under its parent.
-pub fn installation_directory_name(app_id: u32, platform: Platform) -> String {
-    format!("steam-{app_id}-{}", PLATFORM.name(platform))
+/// The folder an installation of `app_id`'s `platform` build of `version`
+/// gets under its parent.
+pub fn installation_directory_name(app_id: u32, platform: Platform, version: &Version) -> String {
+    format!(
+        "steam-{app_id}-{}{}",
+        PLATFORM.name(platform),
+        version.folder_suffix()
+    )
+}
+
+/// One of a game's branches the account may install: `public`, or another
+/// its publisher opened without a password.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OfferedBranch {
+    pub branch: crate::cm::Branch,
+    /// What its Windows build weighs; none when the account cannot install one.
+    pub windows_bytes: Option<u64>,
+    /// What its Mac build weighs; none when the account cannot install one.
+    pub macos_bytes: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -163,6 +180,9 @@ pub struct Installation {
     pub language: String,
     pub total_bytes: u64,
     pub manifests: Vec<InstalledDepot>,
+    /// The branch it holds, none for `public`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -716,6 +736,7 @@ impl Client {
             client: self,
             app_id,
             language,
+            branch: None,
         };
         let platform = self
             .build_choice
@@ -767,7 +788,47 @@ impl Client {
         }
         let app = Arc::new(self.cm.app_info(app_id).await?);
         self.remember_app(&app);
-        crate::launch::plan(&app, platform, directory).map_err(Into::into)
+        crate::launch::plan(&app, platform, receipt.branch.as_deref(), directory)
+            .map_err(Into::into)
+    }
+
+    /// The branches the account may install of the game, `public` first,
+    /// then the others, the last updated first, with what each build
+    /// weighs. A branch whose manifests need a password is left out, as is
+    /// one the account can install no build of.
+    pub async fn branches(
+        &self,
+        app_id: u32,
+        language: &str,
+    ) -> Result<Vec<OfferedBranch>, ClientError> {
+        let owned = self.licensed_content().await?;
+        let app = self.app_info(app_id).await?;
+        let mut branches: Vec<OfferedBranch> = app
+            .branches
+            .iter()
+            .filter(|branch| !branch.password_required)
+            .filter_map(|branch| {
+                let name = (!branch.is_public()).then_some(branch.name.as_str());
+                let size = |platform| {
+                    let selection = Selection::on(&app, &owned, platform, language, name);
+                    (!selection.is_empty()).then(|| selection.size_bytes())
+                };
+                let offered = OfferedBranch {
+                    branch: branch.clone(),
+                    windows_bytes: size(Platform::Windows),
+                    macos_bytes: size(Platform::Mac),
+                };
+                (offered.windows_bytes.is_some() || offered.macos_bytes.is_some())
+                    .then_some(offered)
+            })
+            .collect();
+        branches.sort_by_key(|offered| {
+            (
+                !offered.branch.is_public(),
+                std::cmp::Reverse(offered.branch.updated_at),
+            )
+        });
+        Ok(branches)
     }
 
     /// The build a download of the game installs: of those the account's
@@ -780,6 +841,7 @@ impl Client {
         app_id: u32,
         language: &str,
         chosen: Option<Platform>,
+        branch: Option<&str>,
     ) -> Result<Platform, ClientError> {
         if !crate::language::is_supported(language) {
             return Err(ClientError::Failure(
@@ -790,18 +852,21 @@ impl Client {
             client: self,
             app_id,
             language,
+            branch,
         };
         self.build_choice
             .pick(async |pick| pick.of_choice(&game, chosen).await)
             .await
     }
 
-    /// Installs the game's build for `platform` under `parent`.
+    /// Installs the game's build for `platform` of `version` under `parent`.
+    /// Steam serves a branch's newest build alone: a past build is refused.
     pub async fn download(
         &self,
         app_id: u32,
         platform: Platform,
         language: &str,
+        version: &Version,
         parent: &Path,
     ) -> Result<Installation, ClientError> {
         if !crate::language::is_supported(language) {
@@ -809,9 +874,15 @@ impl Client {
                 "backend.steam.client.unsupportedPlatformOrLanguage".into(),
             ));
         }
+        if version.is_pinned() {
+            return Err(ClientError::Failure(
+                obelisk_core::version::VERSION_UNAVAILABLE.into(),
+            ));
+        }
+        let branch = version.branch.as_deref();
         // The chosen folder is the only caller-controlled path. App IDs and depot
         // manifest validation determine every path beneath it.
-        let directory = installation_directory_name(app_id, platform);
+        let directory = installation_directory_name(app_id, platform, version);
         installation::install(
             &self.downloads,
             app_id.to_string(),
@@ -820,7 +891,7 @@ impl Client {
                 directory: &directory,
             },
             |_, cancel| async move {
-                self.prepare_depots(app_id, platform, language, &cancel)
+                self.prepare_depots(app_id, platform, language, branch, &cancel)
                     .await
             },
             |prepared, destination, transfer| async move {
@@ -828,6 +899,7 @@ impl Client {
                     app_id,
                     platform,
                     language,
+                    branch,
                     prepared,
                     &destination,
                     &transfer,
@@ -860,9 +932,10 @@ impl Client {
     }
 
     /// Whether Steam offers a newer build than the one installed in
-    /// `directory`: the public manifests of the depots a download would pick
-    /// differ from those it installed. An installation whose receipt is gone
-    /// needs its Transfer too. It reads PICS only, never the game's files.
+    /// `directory`: the manifests of the depots a download would pick on
+    /// the branch its receipt records differ from those it installed. An
+    /// installation whose receipt is gone needs its Transfer too. It reads
+    /// PICS only, never the game's files.
     pub async fn update_available(
         &self,
         app_id: u32,
@@ -878,18 +951,26 @@ impl Client {
         let owned = self.licensed_content().await?;
         let app = self.app_info(app_id).await?;
         let build = self
-            .build_of(Selection::of(&app, &owned, platform, language))
+            .build_of(Selection::on(
+                &app,
+                &owned,
+                platform,
+                language,
+                installed.branch.as_deref(),
+            ))
             .await?;
         Ok(build.is_update_of(&installed.manifests))
     }
 
     /// Installs every prepared depot under the installation lock, including
     /// waits for refreshed request codes.
+    #[allow(clippy::too_many_arguments)]
     async fn install_depots(
         &self,
         app_id: u32,
         platform: Platform,
         language: &str,
+        branch: Option<&str>,
         mut prepared: PreparedInstall,
         destination: &Path,
         transfer: &TransferContext<TransferProgress>,
@@ -942,6 +1023,7 @@ impl Client {
                 language: language.into(),
                 total_bytes: base.completed,
                 manifests,
+                branch: branch.map(str::to_owned),
             },
             total_bytes: base.completed,
             network_bytes: base.network,
@@ -956,10 +1038,11 @@ impl Client {
         app_id: u32,
         platform: Platform,
         language: &str,
+        branch: Option<&str>,
         cancel: &CancelToken,
     ) -> Result<PreparedInstall, ClientError> {
         let (owned, app) = self.owned_app(app_id).await?;
-        let selection = Selection::of(&app, &owned, platform, language);
+        let selection = Selection::on(&app, &owned, platform, language, branch);
         if selection.is_empty() {
             return Err(ClientError::Failure(
                 "backend.steam.client.noCompatibleDepot".into(),
@@ -1174,18 +1257,25 @@ mod tests {
             language: "english".into(),
             total_bytes: 1,
             manifests: Vec::new(),
+            branch: None,
         };
         let written = serde_json::to_value(&installation).unwrap();
         assert_eq!(written["platform"], "macos");
+        assert!(written.get("branch").is_none());
         let read: Installation = serde_json::from_value(written).unwrap();
         assert_eq!(read.platform, Platform::Mac);
+        let current = Version::current();
         assert_eq!(
-            installation_directory_name(620, Platform::Mac),
+            installation_directory_name(620, Platform::Mac, &current),
             "steam-620-macos"
         );
         assert_eq!(
-            installation_directory_name(620, Platform::Windows),
+            installation_directory_name(620, Platform::Windows, &current),
             "steam-620-windows"
+        );
+        assert_eq!(
+            installation_directory_name(620, Platform::Windows, &Version::branch("beta")),
+            "steam-620-windows-beta"
         );
         assert!(supports_platform(&["windows".into()], Platform::Windows));
         assert!(!supports_platform(&["windows".into()], Platform::Mac));

@@ -26,6 +26,7 @@ steam-kit.workspace = true
 cloud-vault.workspace = true
 epic-kit.workspace = true
 gog-kit.workspace = true
+xbox-kit.workspace = true
 obelisk-core.workspace = true
 
 [dev-dependencies]

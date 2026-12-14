@@ -2,8 +2,8 @@ import SwiftUI
 
 /// The storefronts' cards, or their accounts', three to a row, or, short of
 /// room, two to a row: a card left alone on its row then takes the whole
-/// width. The three storefronts show in one row, or two side by side over
-/// the last.
+/// width. Rows are as even as their number allows: the four storefronts show
+/// two over two, never three over one.
 struct StorefrontRows<Item: Identifiable, Card: View>: View {
     let items: [Item]
     var inOneRow = false
@@ -12,7 +12,7 @@ struct StorefrontRows<Item: Identifiable, Card: View>: View {
     @ViewBuilder let card: (Item, _ spansRow: Bool) -> Card
 
     var body: some View {
-        let perRow = inOneRow ? 3 : 2
+        let perRow = StorefrontRowSize.cards(of: items.count, limit: inOneRow ? 3 : 2)
         let rows = stride(from: 0, to: items.count, by: perRow).map { Array(items[$0..<min($0 + perRow, items.count)]) }
         VStack(spacing: spacing) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
@@ -30,6 +30,15 @@ struct StorefrontRows<Item: Identifiable, Card: View>: View {
                 }
             }
         }
+    }
+}
+
+enum StorefrontRowSize {
+    /// How many cards each row holds when `count` cards show `limit` to a
+    /// row at most: the limit, or fewer when that evens the rows out.
+    static func cards(of count: Int, limit: Int) -> Int {
+        let rows = (count + limit - 1) / limit
+        return rows > 1 ? (count + rows - 1) / rows : limit
     }
 }
 

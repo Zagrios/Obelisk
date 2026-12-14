@@ -1,0 +1,33 @@
+[package]
+name = "xbox-kit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+obelisk-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util"] }
+reqwest.workspace = true
+futures-util.workspace = true
+tempfile.workspace = true
+uuid.workspace = true
+bytes.workspace = true
+# The digest of a package's pages.
+sha2 = "0.11"
+xodus.workspace = true
+msixvc.workspace = true
+xal.workspace = true
+# The runtime's requests, which Xodus describes for serde, and a game's
+# MicrosoftGame.config.
+quick-xml = { version = "0.42", features = ["serialize"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+obelisk-core = { workspace = true, features = ["testing"] }
+tokio = { workspace = true, features = ["test-util"] }

@@ -55,7 +55,11 @@ fn gog_spells_its_builds_as_obelisk_and_its_content_system_do() {
     let read: Installation = serde_json::from_value(written).unwrap();
     assert_eq!(read.platform, Platform::Mac);
     assert_eq!(
-        crate::client::installation_directory_name("1", Platform::Windows),
+        crate::client::installation_directory_name(
+            "1",
+            Platform::Windows,
+            &obelisk_core::Version::current(),
+        ),
         "gog-1-windows"
     );
 }

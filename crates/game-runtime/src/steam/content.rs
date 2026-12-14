@@ -22,15 +22,16 @@ use steam_kit::cloud::{CloudListing, CloudMetadata};
 /// What an account's installations ask of Steam's network. Every call may
 /// wait on it.
 pub trait Network: Send + Sync + 'static {
-    /// The build a Transfer without a platform installs, of those the
-    /// account's licenses grant: the one its player `chosen`, else the Mac
-    /// build when its game runs natively on Apple silicon, else the Windows
-    /// build.
+    /// The build of `branch`, none for `public`, a Transfer without a
+    /// platform installs, of those the account's licenses grant: the one its
+    /// player `chosen`, else the Mac build when its game runs natively on
+    /// Apple silicon, else the Windows build.
     fn platform<'a>(
         &'a self,
         app_id: u32,
         language: &'a str,
         chosen: Option<Platform>,
+        branch: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Platform, Failure>>;
     /// Runs `transfer` into the folder it names.
     fn download<'a>(
@@ -80,9 +81,10 @@ impl Network for steam_kit::client::Client {
         app_id: u32,
         language: &'a str,
         chosen: Option<Platform>,
+        branch: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Platform, Failure>> {
         Box::pin(async move {
-            steam_kit::client::Client::platform(self, app_id, language, chosen)
+            steam_kit::client::Client::platform(self, app_id, language, chosen, branch)
                 .await
                 .map_err(failed)
         })
@@ -106,6 +108,7 @@ impl Network for steam_kit::client::Client {
                 transfer.product.app_id,
                 platform,
                 &transfer.product.language,
+                &transfer.version,
                 &transfer.directory,
             )
             .await
@@ -228,6 +231,7 @@ impl<N: Network> installations::Content<Steam> for Content<N> {
                             transfer.product.app_id,
                             &transfer.product.language,
                             transfer.chosen,
+                            transfer.version.branch.as_deref(),
                         )
                         .await
                 }
@@ -250,6 +254,7 @@ impl<N: Network> installations::Content<Steam> for Content<N> {
                 platform: installed.platform,
                 total_bytes: installed.total_bytes,
                 needs_verification: false,
+                version: transfer.version.clone(),
             })
         })
     }
@@ -306,7 +311,11 @@ impl<N: Network> installations::Content<Steam> for Content<N> {
         Some(saves::of(self))
     }
     fn directory_name(&self, receipt: &Receipt<Steam>) -> String {
-        steam_kit::client::installation_directory_name(receipt.product.app_id, receipt.platform)
+        steam_kit::client::installation_directory_name(
+            receipt.product.app_id,
+            receipt.platform,
+            &receipt.version,
+        )
     }
     fn relocated(&self, receipt: &Receipt<Steam>, from: &Path) -> Result<(), String> {
         receipt.relocated(&self.locations, from)

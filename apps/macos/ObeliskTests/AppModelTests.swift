@@ -69,6 +69,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(model.steam.first.installations.updatesAutomatically)
         XCTAssertFalse(model.epic.first.installations.updatesAutomatically)
         XCTAssertFalse(model.gog.first.installations.updatesAutomatically)
+        XCTAssertFalse(model.xbox.first.installations.updatesAutomatically)
         let restarted = AppModel(directory: root, defaults: defaults)
         XCTAssertFalse(restarted.updatesGamesAutomatically)
         XCTAssertFalse(restarted.gog.first.installations.updatesAutomatically)

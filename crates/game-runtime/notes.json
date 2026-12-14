@@ -102,6 +102,22 @@
         "en": "Story Mode should run, though it hasn't been tried with Obelisk yet. GTA Online does not: its BattlEye anti-cheat runs only in online sessions and is a Windows kernel driver, which Rockstar enables on no other platform, so Obelisk never starts it. Obelisk never modifies or bypasses an anti-cheat.",
         "it": "La Story Mode dovrebbe funzionare, anche se non è ancora stata provata con Obelisk. GTA Online no: il suo anti-cheat BattlEye gira solo nelle sessioni online ed è un driver kernel di Windows, che Rockstar non abilita su nessun'altra piattaforma, quindi Obelisk non lo avvia mai. Obelisk non modifica né aggira mai un anti-cheat."
       }
+    },
+    {
+      "name": "Minecraft Launcher",
+      "xbox": "9PGW18NPBZV5",
+      "text": {
+        "en": "Installs and starts, but its window stays empty for now: the launcher draws its window with Chromium, which Voile does not show yet for this program.",
+        "fr": "S'installe et démarre, mais sa fenêtre reste vide pour l'instant : le lanceur dessine sa fenêtre avec Chromium, que Voile n'affiche pas encore pour ce programme."
+      }
+    },
+    {
+      "name": "Minecraft: Java Edition",
+      "xbox": "9PJ8266BHFWN",
+      "text": {
+        "en": "This Store entry holds only a small program that hands over to Minecraft Launcher, so it closes as soon as it starts. The game itself starts from Minecraft Launcher, whose window does not show yet.",
+        "fr": "Cette entrée du Store ne contient qu'un petit programme qui passe la main à Minecraft Launcher : elle se ferme donc dès son démarrage. Le jeu se lance depuis Minecraft Launcher, dont la fenêtre ne s'affiche pas encore."
+      }
     }
   ]
 }

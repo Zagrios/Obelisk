@@ -573,7 +573,7 @@ private actor EpicPresentationSession: WebAccountSessionProtocol {
         detailsContinuation = nil
     }
     func playtimes(games: [String]) async throws -> [String: UInt64] { playtimeItems }
-    func games() async -> WebAccountGames {
+    func games(language: String) async -> WebAccountGames {
         gameCalls += 1
         if shouldHoldGames {
             shouldHoldGames = false
