@@ -680,6 +680,32 @@ async fn launching_anyway_past_rules_obelisk_cannot_follow_starts_the_game() {
     assert_eq!(status.error.as_deref(), Some(Failure::Unsupported.key()));
 }
 
+/// The first run leaves an exit capture those rules can never satisfy; the
+/// next launch still asks, and does not stop on it.
+#[tokio::test]
+async fn launching_anyway_past_rules_obelisk_cannot_follow_works_on_every_launch() {
+    let game = SteamGame::game();
+    game.cloud.set_metadata(Some(rules(&[
+        ("quota", "1000000"),
+        ("QUOTA", "2000000"),
+        ("maxnumfiles", "1000"),
+    ])));
+
+    for launch in 0..2 {
+        let answering = answer(&game.control, Choice::LaunchAnyway);
+        let mut sync = game.open();
+
+        sync.prepare(&no_other_session)
+            .await
+            .unwrap_or_else(|_| panic!("launch {launch} asks and goes on"));
+
+        answering.join().unwrap();
+        assert_eq!(game.control.status().phase, Phase::Pending);
+        sync.started().unwrap();
+        sync.finished(true).await;
+    }
+}
+
 /// Steam's top-level Cloud rules for a game, each value as text.
 fn rules(fields: &[(&str, &str)]) -> CloudMetadata {
     CloudMetadata::Object(

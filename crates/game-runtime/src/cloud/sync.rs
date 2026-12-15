@@ -419,7 +419,7 @@ impl<S: Storefront> CloudSync<S> {
             self.vault.game_exited(&old)?;
             self.vault.recover_local()?;
             if self.work().is_some() {
-                self.capture_exit()?;
+                self.capture_left_behind()?;
             }
             return Ok(());
         }
@@ -429,9 +429,19 @@ impl<S: Storefront> CloudSync<S> {
             .work()
             .is_some_and(|work| matches!(work.pending, Some(Pending::Capture)))
         {
-            self.capture_exit()?;
+            self.capture_left_behind()?;
         }
         Ok(())
+    }
+
+    /// The exit capture an earlier run still owes. Rules the Cloud cannot
+    /// follow find no saves to capture, on this launch as on that one: the
+    /// capture stays owed and the launch goes on to ask, as the first did.
+    fn capture_left_behind(&mut self) -> Outcome<S> {
+        match self.capture_exit() {
+            Err(failure) if failure.kind() == Kind::Unavailable => Ok(()),
+            captured => captured,
+        }
     }
 
     /// An interrupted Cloud choice either completed or leaves its local
