@@ -12,6 +12,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// What a Windows game's Steam client reads from the folder it starts in: its
+/// player runs Windows. The pinned client is macOS's, which otherwise looks
+/// for a DLC's macOS depots and refuses a DLC made for Windows alone as one
+/// this Mac cannot run, so `BIsDlcInstalled` denies what is installed.
+const CLIENT_SETTINGS: &str = "steam_dev.cfg";
+const WINDOWS_CLIENT: &str = "@sSteamCmdForcePlatformType windows\n";
+
 pub(crate) struct Prepared {
     pub directory: PathBuf,
     pub run_directory: PathBuf,
@@ -47,6 +54,22 @@ impl Prepared {
     }
     pub fn steam_directory(&self) -> PathBuf {
         self.home().join(super::STEAM_DIRECTORY)
+    }
+    /// Where the host starts. The runtime's folder holds nothing but its pinned
+    /// files, so a Windows game's client finds its settings in the launch's.
+    pub fn working_directory(&self, windows: bool) -> &Path {
+        if windows {
+            &self.run_directory
+        } else {
+            &self.directory
+        }
+    }
+    /// Has the client answer as it would on Windows. It may read these
+    /// settings, never write them.
+    fn enable_windows(&self) -> Result<(), Error> {
+        let settings = self.run_directory.join(CLIENT_SETTINGS);
+        fs::write(&settings, WINDOWS_CLIENT)?;
+        self.allow(&settings, &[])
     }
     /// Starts the client from the account's kept caches, lets it write them
     /// in its home, and keeps them again when the launch ends.
@@ -166,6 +189,9 @@ pub(crate) fn prepare(
     private_directory(&run_directory.join("tmp"))?;
     private_directory(&config.diagnostics)?;
     fs::write(&prepared.profile, sandbox(config, &prepared.directory)?)?;
+    if config.wine.is_some() {
+        prepared.enable_windows()?;
+    }
     Ok(prepared)
 }
 fn quote(path: &Path) -> Result<String, Error> {
@@ -272,6 +298,14 @@ mod atomic_tests {
             assert!(fs::write(steam.join("userdata/42/config/licensecache"), b"allowed").is_ok());
             assert!(fs::write(steam.join("userdata/43/config/licensecache"), b"wrong").is_err());
             assert!(fs::write(steam.join("config/loginusers.vdf"), b"credentials").is_err());
+        }
+        if let Some(run) = std::env::var_os("OBELISK_SANDBOX_WINDOWS_FIXTURE") {
+            let settings = PathBuf::from(run).join(CLIENT_SETTINGS);
+            assert_eq!(
+                fs::read_to_string(&settings).unwrap(),
+                "@sSteamCmdForcePlatformType windows\n"
+            );
+            assert!(fs::write(&settings, b"rewritten").is_err());
         }
         if let Some(steam) = std::env::var_os("OBELISK_SANDBOX_LIBRARY_FIXTURE") {
             let steamapps = PathBuf::from(steam).join("steamapps");
@@ -404,6 +438,22 @@ mod atomic_tests {
             launch.profile.as_os_str(),
             &root,
             &[("OBELISK_SANDBOX_LICENSES_FIXTURE", steam.as_os_str())],
+        );
+
+        // A Windows game's client reads its settings where it starts.
+        let windows = self::launch(&runtime, &config.cache.join("launch-windows"));
+        fs::write(&windows.profile, &profile).unwrap();
+        windows.enable_windows().unwrap();
+        assert_eq!(windows.working_directory(true), windows.run_directory);
+        assert_eq!(windows.working_directory(false), runtime);
+        run_sandboxed(
+            "-f",
+            windows.profile.as_os_str(),
+            &root,
+            &[(
+                "OBELISK_SANDBOX_WINDOWS_FIXTURE",
+                windows.run_directory.as_os_str(),
+            )],
         );
 
         // The client reads the game in its library, writes nothing there,
