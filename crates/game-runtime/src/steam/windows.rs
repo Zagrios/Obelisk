@@ -74,14 +74,36 @@ impl wine::Storefront for Prefix<'_> {
     /// Places Valve's steamclient libraries where the prefix's registry
     /// points steam_api.
     fn furnish(&self, config: &wine::Config) -> Result<(), Error> {
+        let libraries = config.runtime.join("steam");
+        for name in CLIENTS {
+            let source = libraries.join(name);
+            match fs::metadata(&source) {
+                Ok(file) if file.is_file() => continue,
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(error.into());
+                }
+                _ => {
+                    crate::diagnostics::log(&format!("Wine is missing {}", source.display()));
+                    return Err(Error::WineIncomplete);
+                }
+            }
+        }
         let steam = config.prefix.join("drive_c/Program Files (x86)/Steam");
         fs::create_dir_all(&steam)?;
         for name in CLIENTS {
-            let source = config.runtime.join("steam").join(name);
+            let source = libraries.join(name);
             let destination = steam.join(name);
-            if !destination.is_file() || !same_contents(&destination, &source)? {
-                fs::copy(&source, &destination)?;
+            if !destination.is_symlink()
+                && destination.is_file()
+                && same_contents(&destination, &source)?
+            {
+                continue;
             }
+            // Replace the prefix copy as a whole. An older copy can be
+            // read-only, and a failed copy must leave it intact.
+            let mut copy = tempfile::NamedTempFile::new_in(&steam)?;
+            std::io::copy(&mut fs::File::open(source)?, &mut copy)?;
+            copy.persist(destination).map_err(|error| error.error)?;
         }
         Ok(())
     }
