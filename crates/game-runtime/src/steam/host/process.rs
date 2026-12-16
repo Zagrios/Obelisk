@@ -58,7 +58,7 @@ impl Child {
             .arg(service)
             // This host has no Steam friends UI to apply persona changes.
             .arg("-nofriendsui")
-            .current_dir(&prepared.directory)
+            .current_dir(prepared.working_directory(config.wine.is_some()))
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", prepared.home())
@@ -203,6 +203,16 @@ mod tests {
         assert_eq!(
             host.get_args().last(),
             Some(std::ffi::OsStr::new("-nofriendsui"))
+        );
+        assert_eq!(host.get_current_dir(), Some(prepared.directory.as_path()));
+        let windows = Config {
+            wine: Some(crate::wine::tests::config(temporary.path())),
+            ..config
+        };
+        let windows = Child::host_command(&prepared, &windows, service);
+        assert_eq!(
+            windows.get_current_dir(),
+            Some(prepared.run_directory.as_path())
         );
         let game = prepared.consumer_environment(service);
         for key in ["Steam3Master", "SteamClientService"] {
