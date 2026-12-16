@@ -73,6 +73,10 @@ fn tickets() -> StoreTickets {
     }
 }
 
+async fn no_renewal() -> Result<StoreTickets, XboxError> {
+    panic!("this response must not trigger device authentication")
+}
+
 fn stores(services: &Services) -> Stores {
     Stores {
         collections: format!("{}/collections", services.base),
@@ -160,6 +164,117 @@ fn a_languages_region_is_its_market() {
 }
 
 #[tokio::test]
+async fn collections_accepts_a_delegated_user_ticket() {
+    library_with_tickets("t=device&p=", "d=user+/==").await;
+}
+
+#[tokio::test]
+async fn collections_accepts_a_delegated_device_ticket() {
+    library_with_tickets("d=device", "t=user+/==&p=").await;
+}
+
+fn collections_server() -> Services {
+    Services::responding(|request| {
+        if request.target().starts_with("/products?") {
+            return Reply::ok(
+                "/products",
+                json!({"Products": [
+                    product("BQVQTL3PCH05", "No Man's Sky", DESKTOP, MSIXVC)
+                ]}),
+            );
+        }
+        let query: Value = serde_json::from_str(&request.body).unwrap();
+        let refused = |code: &str| Reply {
+            path: "/collections",
+            status: 401,
+            body: json!({"code": "Unauthorized", "innererror": {"code": code}}),
+        };
+        let head = request.head.to_ascii_lowercase();
+        if !head.lines().any(|line| {
+            matches!(
+                line,
+                "authorization: t=device" | "authorization: t=device&p="
+            )
+        }) {
+            return refused("InvalidDeviceToken");
+        }
+        if !matches!(
+            query["beneficiaries"][0]["identityValue"].as_str(),
+            Some("t=user+/==" | "t=user+/==&p=")
+        ) {
+            return refused("InvalidMsaTicketFormat");
+        }
+        Reply::ok(
+            "/collections",
+            json!({"items": [
+                {"productId": "BQVQTL3PCH05", "productKind": "Game", "status": "Active"}
+            ]}),
+        )
+    })
+}
+
+async fn library_with_tickets(device: &str, user: &str) {
+    let services = collections_server();
+    let tickets = StoreTickets::new(device.into(), user.into(), "0003BFFD12345678".into());
+    let games = games(
+        &reqwest::Client::new(),
+        &stores(&services),
+        &tickets,
+        "en-US",
+        no_renewal(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(games.len(), 1);
+    assert_eq!(games[0].title, "No Man's Sky");
+}
+
+#[tokio::test]
+async fn collections_reissues_both_tickets_when_the_store_rejects_the_device() {
+    let services = collections_server();
+    let mut stale = tickets();
+    stale.device = "t=old".into();
+    let renew = async {
+        Ok(StoreTickets::new(
+            "t=device".into(),
+            "d=user+/==".into(),
+            stale.puid.clone(),
+        ))
+    };
+    let listed = games(
+        &reqwest::Client::new(),
+        &stores(&services),
+        &stale,
+        "fr-FR",
+        renew,
+    )
+    .await
+    .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].title, "No Man's Sky");
+}
+
+#[tokio::test]
+async fn collections_reports_a_second_device_refusal_without_signing_out() {
+    let services = collections_server();
+    let mut renewed = false;
+    let renew = async {
+        renewed = true;
+        Ok(tickets())
+    };
+    let result = games(
+        &reqwest::Client::new(),
+        &stores(&services),
+        &tickets(),
+        "en-US",
+        renew,
+    )
+    .await;
+    assert!(renewed);
+    assert!(matches!(result, Err(XboxError::Refused(refusal)) if refusal.status() == 401));
+}
+
+#[tokio::test]
 async fn the_library_holds_what_the_account_owns_and_what_its_pass_opens() {
     let services = Services::answering(vec![
         Reply::ok(
@@ -199,7 +314,7 @@ async fn the_library_holds_what_the_account_owns_and_what_its_pass_opens() {
         ),
     ]);
     let http = reqwest::Client::new();
-    let games = games(&http, &stores(&services), &tickets(), "fr-FR")
+    let games = games(&http, &stores(&services), &tickets(), "fr-FR", no_renewal())
         .await
         .unwrap();
     let listed: Vec<_> = games
@@ -273,7 +388,7 @@ async fn an_account_without_a_pass_is_shown_what_it_holds_alone() {
         ),
     ]);
     let http = reqwest::Client::new();
-    let games = games(&http, &stores(&services), &tickets(), "en-US")
+    let games = games(&http, &stores(&services), &tickets(), "en-US", no_renewal())
         .await
         .unwrap();
     assert_eq!(games.len(), 1);
@@ -293,15 +408,20 @@ async fn an_account_without_a_pass_is_shown_what_it_holds_alone() {
 /// Store said.
 #[tokio::test]
 async fn a_collection_the_store_refuses_is_told_by_its_status_not_as_a_lapsed_session() {
-    for status in [401, 403] {
+    for (status, code) in [
+        (401, "InvalidTicket"),
+        (401, "InvalidMsaTicketFormat"),
+        (403, "InvalidDeviceToken"),
+        (403, "InvalidTicket"),
+    ] {
         let refused = || Reply {
             path: "/collections",
             status,
-            body: json!({"code": "Unauthorized", "innererror": {"code": "InvalidTicket"}}),
+            body: json!({"code": "Unauthorized", "innererror": {"code": code}}),
         };
         let services = Services::answering(vec![refused(), refused()]);
         let http = reqwest::Client::new();
-        let games = games(&http, &stores(&services), &tickets(), "en-US").await;
+        let games = games(&http, &stores(&services), &tickets(), "en-US", no_renewal()).await;
         let Err(XboxError::Refused(refusal)) = games else {
             panic!("{status} refuses the request, not the account");
         };
@@ -309,7 +429,7 @@ async fn a_collection_the_store_refuses_is_told_by_its_status_not_as_a_lapsed_se
         assert!(
             refusal
                 .detail()
-                .ends_with("; code: Unauthorized; innererror.code: InvalidTicket"),
+                .ends_with(&format!("; code: Unauthorized; innererror.code: {code}")),
             "{}",
             refusal.detail()
         );

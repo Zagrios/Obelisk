@@ -130,7 +130,14 @@ impl Client {
         self.check()?;
         let language = language_tag(language);
         let tickets = self.account.store_tickets().await?;
-        let games = crate::library::games(&self.http, &self.stores, &tickets, language).await?;
+        let renew = async {
+            self.check()?;
+            let fresh = self.account.renew_store_tickets().await?;
+            self.check()?;
+            Ok(fresh)
+        };
+        let games =
+            crate::library::games(&self.http, &self.stores, &tickets, language, renew).await?;
         // A library read for an account that signed out meanwhile is not shown.
         self.check()?;
         Ok(games)
