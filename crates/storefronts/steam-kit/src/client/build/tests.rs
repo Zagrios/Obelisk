@@ -157,6 +157,22 @@ fn unlicensed_depots_cannot_choose_language_or_architecture() {
 }
 
 #[test]
+fn each_dlc_and_the_base_game_fall_back_to_english_independently() {
+    let app = app(vec![
+        depot(2, "windows", Some("english"), None),
+        depot(3, "windows", Some("french"), Some(99)),
+        depot(4, "windows", Some("english"), Some(99)),
+        depot(5, "windows", Some("english"), Some(100)),
+    ]);
+    let owned = licenses([1, 99, 100], [2, 3, 4, 5]);
+    let selected = selected_depots(&app, &owned, Platform::Windows, "french");
+    assert_eq!(
+        selected.iter().map(|d| d.depot_id).collect::<Vec<_>>(),
+        [2, 3, 5]
+    );
+}
+
+#[test]
 fn selection_respects_platform_language_and_dlc_ownership() {
     let app = AppInfo {
         app_id: 1,

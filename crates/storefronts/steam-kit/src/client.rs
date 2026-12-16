@@ -587,13 +587,39 @@ impl Client {
         Ok(games)
     }
 
-    /// Serves PICS metadata from a short-lived cache.
+    /// The game's depots as both the download and the installed app see
+    /// them. Keep the PICS cache as Steam sent it, independent of licenses.
     async fn app_info(&self, app_id: u32) -> Result<Arc<AppInfo>, ClientError> {
-        if let Some(app) = self.cached_app(app_id) {
+        let mut app = match self.cached_app(app_id) {
+            Some(app) => app,
+            None => {
+                let app = Arc::new(self.cm.app_info(app_id).await?);
+                self.remember_app(&app);
+                app
+            }
+        };
+        let mut ids = app.separate_dlc();
+        if ids.is_empty() {
             return Ok(app);
         }
-        let app = Arc::new(self.cm.app_info(app_id).await?);
-        self.remember_app(&app);
+        let owned = self.licensed_content().await?;
+        let mut seen = HashSet::new();
+        ids.retain(|id| owned.apps.contains(id) && seen.insert(*id));
+        let dlcs = self.cached_app_infos(&ids).await?;
+        let mut listed: HashSet<_> = app.depots.iter().map(|d| d.depot_id).collect();
+        for id in ids {
+            let Some(dlc) = dlcs.get(&id).filter(|dlc| dlc.is_dlc_of(app_id)) else {
+                continue;
+            };
+            for depot in &dlc.depots {
+                if depot.dlc_app_id == Some(id)
+                    && owned.depots.contains(&depot.depot_id)
+                    && listed.insert(depot.depot_id)
+                {
+                    Arc::make_mut(&mut app).depots.push(depot.clone());
+                }
+            }
+        }
         Ok(app)
     }
 

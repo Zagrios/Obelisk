@@ -73,6 +73,28 @@ impl AppInfo {
         root.at(&["config", "installdir"]).and_then(kv::Kv::text)
     }
 
+    /// Some games, such as Liftoff, list the IDs of their DLC but publish
+    /// the depots in each DLC's own app info.
+    pub(crate) fn separate_dlc(&self) -> Vec<u32> {
+        let root = self.tree.get("appinfo").unwrap_or(&self.tree);
+        if number_at::<u32>(root, &["depots", "hasdepotsindlc"]) != Some(1) {
+            return Vec::new();
+        }
+        root.at(&["extended", "listofdlc"])
+            .and_then(kv::Kv::text)
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|id| id.trim().parse().ok())
+            .filter(|&id| id != 0 && id != self.app_id)
+            .collect()
+    }
+
+    pub(crate) fn is_dlc_of(&self, game: u32) -> bool {
+        self.common("type")
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("dlc"))
+            && self.common("parent").and_then(|id| id.parse().ok()) == Some(game)
+    }
+
     fn common(&self, field: &str) -> Option<&str> {
         let root = self.tree.get("appinfo").unwrap_or(&self.tree);
         root.at(&["common", field]).and_then(kv::Kv::text)

@@ -122,6 +122,8 @@ pub(crate) struct AppSpec {
     free_to_download: bool,
     launches: Vec<(String, String)>,
     depots: Vec<DepotSpec>,
+    dlcs: Vec<u32>,
+    parent: Option<u32>,
     /// Its branches: name, build id, when it was updated, password required.
     branches: Vec<(String, u64, i64, bool)>,
 }
@@ -135,6 +137,8 @@ impl AppSpec {
             free_to_download: false,
             launches: Vec::new(),
             depots: Vec::new(),
+            dlcs: Vec::new(),
+            parent: None,
             branches: Vec::new(),
         }
     }
@@ -174,15 +178,38 @@ impl AppSpec {
         self
     }
 
+    pub(crate) fn depots_in_dlc(mut self, dlcs: &[u32]) -> Self {
+        self.dlcs = dlcs.to_vec();
+        self
+    }
+
+    pub(crate) fn dlc_of(mut self, parent: u32) -> Self {
+        self.parent = Some(parent);
+        self
+    }
+
     /// The app as PICS sends it, in text KeyValues.
     fn pics(&self) -> String {
         let mut text = format!(
-            r#""appinfo" {{ "appid" "{}" "common" {{ "name" "{}" "oslist" "{}" "freetodownload" "{}" }}"#,
+            r#""appinfo" {{ "appid" "{}" "common" {{ "name" "{}" "oslist" "{}" "freetodownload" "{}""#,
             self.id,
             self.name,
             self.platforms,
             u8::from(self.free_to_download)
         );
+        if let Some(parent) = self.parent {
+            write!(text, r#" "type" "DLC" "parent" "{parent}""#).unwrap();
+        }
+        text.push_str(" }");
+        if !self.dlcs.is_empty() {
+            let ids = self
+                .dlcs
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            write!(text, r#" "extended" {{ "listofdlc" "{ids}" }}"#).unwrap();
+        }
         text.push_str(r#" "config" { "launch" {"#);
         for (index, (executable, oslist)) in self.launches.iter().enumerate() {
             write!(
@@ -192,6 +219,9 @@ impl AppSpec {
             .unwrap();
         }
         text.push_str(r#" } } "depots" {"#);
+        if !self.dlcs.is_empty() {
+            text.push_str(r#" "hasdepotsindlc" "1""#);
+        }
         for depot in &self.depots {
             text.push_str(&depot.pics());
         }

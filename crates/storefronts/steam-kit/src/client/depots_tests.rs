@@ -1127,6 +1127,64 @@ mod mac_pick {
 mod download {
     use super::*;
 
+    #[tokio::test]
+    async fn an_owned_dlc_can_publish_its_depots_only_in_its_own_app_info() {
+        let base = Held::program(102, 1002, GAME, ARM64);
+        let extra = Held::data(201, 2001, GAME);
+        let cdn = holding(&[base, extra]);
+        let mut world = World::new(
+            vec![
+                game(GAME, "Game")
+                    .branch("public", 30, 1700)
+                    .depot(mac_depot(102).manifest(1002).size(300))
+                    .depots_in_dlc(&[DLC, 299, DLC]),
+                AppSpec::new(DLC, "Expansion")
+                    .dlc_of(GAME)
+                    .depot(mac_depot(201).dlc(DLC).manifest(2001).size(50))
+                    .depot(windows_depot(202).dlc(DLC).manifest(2002))
+                    .depot(mac_depot(203).dlc(DLC).manifest(2003))
+                    .depot(mac_depot(102).dlc(DLC).manifest(9999)),
+            ],
+            vec![PackageSpec::new(1, &[GAME, DLC], &[102, 201, 202, 301])],
+        );
+        world.cdn_host = cdn.host().into();
+        let (client, mut steam) = Steam::account_reaching(world, reaching(&[&cdn])).await;
+        let old = installed(GAME, Platform::Mac, ENGLISH, &[(102, 1002)]);
+        assert!(
+            update_available(
+                &client,
+                &mut steam,
+                GAME,
+                Platform::Mac,
+                ENGLISH,
+                old.path()
+            )
+            .await
+            .unwrap()
+        );
+        let details = steam.during(client.details(GAME, ENGLISH)).await.unwrap();
+        assert_eq!(details.macos_bytes, 350);
+        let parent = tempfile::tempdir().unwrap();
+        let receipt = download(&client, &mut steam, GAME, Platform::Mac, parent.path())
+            .await
+            .unwrap();
+        assert_eq!(recorded(&receipt), [(102, 1002), (201, 2001)]);
+        let path = Path::new(&receipt.directory);
+        assert!(
+            !update_available(&client, &mut steam, GAME, Platform::Mac, ENGLISH, path)
+                .await
+                .unwrap()
+        );
+        let manifest = steam
+            .during(client.installed_app(GAME, Platform::Mac, path))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(manifest.build_id, Some(30));
+        assert_eq!(manifest.depots[1].dlc_app_id, Some(DLC));
+        assert_eq!(steam.app_queries(), [vec![GAME], vec![DLC]]);
+    }
+
     async fn download(
         client: &Client,
         steam: &mut Steam,

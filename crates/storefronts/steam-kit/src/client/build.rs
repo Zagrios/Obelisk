@@ -114,13 +114,21 @@ impl<'a> Selection<'a> {
         {
             return selected(Vec::new());
         }
-        let has_language = eligible
+        // A DLC can ship a different set of translations from its parent.
+        // Its localized depot must not displace the game's English fallback.
+        let localized: HashSet<_> = eligible
             .iter()
-            .any(|depot| depot.language.as_deref() == Some(language));
-        let language = if has_language { language } else { "english" };
+            .filter(|depot| depot.language.as_deref() == Some(language))
+            .map(|depot| depot.dlc_app_id)
+            .collect();
         let eligible: Vec<_> = eligible
             .into_iter()
             .filter(|depot| {
+                let language = if localized.contains(&depot.dlc_app_id) {
+                    language
+                } else {
+                    "english"
+                };
                 depot
                     .language
                     .as_deref()
