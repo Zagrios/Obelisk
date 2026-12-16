@@ -21,6 +21,7 @@ use std::{
 
 pub(crate) mod linux_engine;
 mod macos;
+mod prerequisites;
 
 /// The Windows account every engine uses for its saves.
 const USER: &str = "crossover";
@@ -336,6 +337,7 @@ trait Adapter {
         &self,
         config: &Config,
         locations: &crate::Locations,
+        install: &Path,
         storefront: &dyn Furnisher,
     ) -> Result<(), Error>;
     /// How `program`, checked inside `game.install`, starts with
@@ -557,7 +559,9 @@ fn prepare<S: Storefront>(
     storefront: &S,
 ) -> Result<(), Error> {
     program(install, target, S::SEALED)?;
-    config.adapter().ready(config, locations, storefront)
+    config
+        .adapter()
+        .ready(config, locations, install, storefront)
 }
 
 /// What a Game session shares with its game's Wine while the game runs: a
@@ -700,6 +704,13 @@ impl Installation {
         self.minimum_voile
     }
 
+    pub(crate) fn requirement(&self) -> crate::voile::Requirement {
+        crate::voile::Requirement {
+            engine: self.settings.engine,
+            minimum: self.minimum_voile(),
+        }
+    }
+
     /// The Windows machine the installation runs in.
     pub fn prefix(&self) -> &Path {
         &self.prefix
@@ -740,8 +751,8 @@ impl Installation {
     }
 }
 
-/// After an installation moves, rerun the selected prerequisites in
-/// each macOS prefix that ran them. The Linux engine runs none.
+/// After a move, rerun path-dependent prerequisites in both macOS prefixes.
+/// The Linux engine mounts the installation at the same path.
 pub(crate) fn forget_prerequisites(
     locations: &crate::Locations,
     install: Install<'_>,
@@ -750,8 +761,8 @@ pub(crate) fn forget_prerequisites(
     let Ok(rosetta) = prefix(&locations.wine_prefixes, install) else {
         return Ok(());
     };
-    macos::forget_prerequisites(&rosetta, &forget)?;
-    macos::forget_prerequisites(&macos::arm_prefix(&rosetta)?, forget)
+    prerequisites::forget(&rosetta, &forget)?;
+    prerequisites::forget(&macos::arm_prefix(&rosetta)?, forget)
 }
 
 /// Deletes the prefixes of the uninstalled Windows installation `install`,

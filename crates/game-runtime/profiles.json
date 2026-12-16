@@ -81,6 +81,16 @@
       "graphics": "Dxmt"
     },
     {
+      "name": "Grand Theft Auto V Legacy",
+      "note": "Renders through DXMT rather than D3DMetal. Its process asks for a Direct3D 10 device, which D3DMetal does not offer: with D3DMetal, DXMT's d3d10core.dll asked D3DMetal's d3d11.dll for D3D11CoreCreateDevice, which it lacks, and Wine stopped the game. DXMT renders its Direct3D 11 and offers Direct3D 10.",
+      "steam": 271590,
+      "epic": {
+        "namespace": "0584d2013f0149a791e7b9bad0eec102",
+        "app_name": "9d2d0eb64d5c44529cece33fe2a46482"
+      },
+      "graphics": "Dxmt"
+    },
+    {
       "name": "Team Fortress 2",
       "note": "Picks DirectX level 80 on the GPU Rosetta's Wine reports, where its 64-bit build crashes as each map loads its lightmaps: they overwrite an object of shaderapidx9.dll. Level 95 keeps it on its Direct3D 9 path, which loads maps.",
       "steam": 440,
@@ -137,6 +147,22 @@
         "x3daudio1_7": "n,b",
         "xaudio2_6": "n,b",
         "xaudio2_7": "n,b"
+      }
+    },
+    {
+      "name": "Scrap Mechanic",
+      "note": "Prefers Microsoft's concrt140 when available. Wine leaves the TaskCollection constructor unimplemented.",
+      "steam": 387990,
+      "dll_overrides": {
+        "concrt140": "n,b"
+      }
+    },
+    {
+      "name": "AC Sailing",
+      "note": "Prefers Microsoft's msvcp140_2 when available. Wine leaves __std_smf_expint unimplemented.",
+      "steam": 2706370,
+      "dll_overrides": {
+        "msvcp140_2": "n,b"
       }
     },
     {

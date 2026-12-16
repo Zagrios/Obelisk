@@ -1,5 +1,5 @@
 //! Root-0 RemoteStorage projection. Only use while the native host is stopped.
-use super::{CloudError, CloudFile, LocalCloudFile};
+use super::{CloudError, CloudFile, CloudPlatform, LocalCloudFile};
 use crate::kv::{self, Kv};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -29,13 +29,13 @@ impl SdkCloudPaths {
     }
     pub fn destination(&self, name: &str, platforms: u32) -> Result<Option<PathBuf>, CloudError> {
         let normalized = super::paths::relative(name, false)?;
-        if normalized != name {
+        if normalized != CloudPlatform::local_name(self.mask, name) {
             return Err(CloudError::Invalid("SDK filename alias"));
         }
         if platforms & self.mask == 0 {
             return Ok(None);
         }
-        let path = self.directory.join("remote").join(name);
+        let path = self.directory.join("remote").join(normalized);
         super::paths::plain_path(&path)?;
         Ok(Some(path))
     }
@@ -66,7 +66,7 @@ impl SdkCloudPaths {
         let mut records = Vec::new();
         let mut names = BTreeSet::new();
         for (name, value) in app.children() {
-            if !names.insert(name.to_lowercase()) {
+            if !names.insert(CloudPlatform::local_name(self.mask, name).to_lowercase()) {
                 return Err(CloudError::Invalid("SDK cache alias"));
             }
             if let Kv::Value(_) = value {
@@ -106,7 +106,14 @@ impl SdkCloudPaths {
     }
     pub fn local_files(&self, known: &[CloudFile]) -> Result<Vec<LocalCloudFile>, CloudError> {
         let mut files = BTreeMap::new();
+        // The native host indexes names with slashes. Match those records
+        // back to the original key, including deleted and foreign saves.
+        let mut remote = BTreeMap::new();
         for file in known {
+            let local = CloudPlatform::local_name(self.mask, &file.name);
+            if remote.insert(local, file).is_some() {
+                return Err(CloudError::Invalid("SDK filename alias"));
+            }
             if let Some(path) = self.destination(&file.name, file.platforms)? {
                 files.insert(
                     file.name.clone(),
@@ -118,15 +125,15 @@ impl SdkCloudPaths {
                 );
             }
         }
-        for (name, platforms, state) in self.records()? {
-            if known
-                .iter()
-                .any(|file| file.name == name && file.platforms & self.mask == 0)
-            {
+        for (indexed, platforms, state) in self.records()? {
+            let local = CloudPlatform::local_name(self.mask, &indexed);
+            let known = remote.get(local.as_ref());
+            if known.is_some_and(|file| file.platforms & self.mask == 0) {
                 return Err(CloudError::Invalid(
                     "SDK local record conflicts with foreign platform",
                 ));
             }
+            let name = known.map_or(indexed, |file| file.name.clone());
             if let Some(path) = self.destination(&name, platforms)? {
                 if state == 2 && path.exists() {
                     return Err(CloudError::Invalid("SDK deletion still has bytes"));
@@ -203,7 +210,7 @@ impl SdkCloudPaths {
             let time = fs::metadata(&file.path)
                 .map_err(|_| CloudError::Storage)?
                 .mtime();
-            let name = file.name.replace('"', "\\\"");
+            let name = CloudPlatform::local_name(self.mask, &file.name).replace('"', "\\\"");
             index.push_str(&format!("\"{name}\"\n{{\n\"root\" \"0\"\n\"size\" \"{}\"\n\"localtime\" \"{time}\"\n\"time\" \"{time}\"\n\"remotetime\" \"0\"\n\"sha\" \"{}\"\n\"syncstate\" \"3\"\n\"persiststate\" \"0\"\n\"platformstosync2\" \"{}\"\n}}\n", data.len(), crate::content::hex(&Sha1::digest(&data)), file.platforms as i32));
         }
         index.push_str("}\n");
@@ -256,6 +263,28 @@ mod tests {
         }
         assert_eq!(paths.destination("foreign.dat", 1).unwrap(), None);
     }
+    #[test]
+    fn windows_sdk_names_accept_only_unambiguous_relative_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = SdkCloudPaths::new(temp.path().canonicalize().unwrap(), 42, 1).unwrap();
+        assert_eq!(
+            paths.destination(r"saves\slot", 1).unwrap(),
+            Some(paths.directory.join("remote/saves/slot"))
+        );
+        for name in [
+            r"..\escape",
+            r"\absolute",
+            r"C:\slot",
+            r"\\server\share",
+            r"a\\b",
+            r"a\.\b",
+            r"a\..\b",
+            r"a\/b",
+        ] {
+            assert!(paths.destination(name, 1).is_err(), "{name}");
+        }
+    }
+
     #[test]
     fn a_windows_game_keeps_windows_files_and_leaves_mac_only_files_in_the_cloud() {
         let temp = tempfile::tempdir().unwrap();

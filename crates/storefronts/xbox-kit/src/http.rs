@@ -173,6 +173,13 @@ impl Refusal {
         self.status
     }
 
+    pub(crate) fn invalid_device_token(&self) -> bool {
+        self.status == 401
+            && self.reasons.iter().any(|(name, value)| {
+                name == "innererror.code" && value.eq_ignore_ascii_case("InvalidDeviceToken")
+            })
+    }
+
     /// One line for the log, such as `collections.mp.microsoft.com HTTP 403;
     /// ms-cv: k9zVkA7eQ0C1.0; innererror.code: AuthenticationTokenInvalid`.
     pub fn detail(&self) -> String {

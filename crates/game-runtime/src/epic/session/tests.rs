@@ -327,6 +327,81 @@ async fn a_cloud_that_changes_during_a_read_refuses_the_view_as_a_conflict() {
 }
 
 #[tokio::test]
+async fn cave_story_cloud_restores_and_publishes_only_the_profile_at_the_root() {
+    let mut game = EpicGame::game();
+    game.config.app_name = "1dea8a6ddb544842a58e4b5c8675ff58".into();
+    game.run_in(&game.config.home.join("prefix"));
+    game.cloud.set_rules(Some(CloudRules {
+        cloud_save_folder: Some("{InstallDir}/".into()),
+        cloud_save_folder_mac: None,
+        include: vec!["Profile.dat".into()],
+        exclude: Vec::new(),
+    }));
+    let install = &game.config.install;
+    let save = install.join("Profile.dat");
+    fs::create_dir(install.join("assets")).unwrap();
+    fs::write(install.join("assets/Profile.dat"), b"local data").unwrap();
+    fs::write(install.join("Game.exe"), b"program").unwrap();
+    std::os::unix::fs::symlink(&game.config.home, install.join("other")).unwrap();
+    game.cloud.publish(&[
+        ("Profile.dat", b"save"),
+        ("assets/Profile.dat", b"other platform"),
+    ]);
+    let mut sync = game.open();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        sync.prepare(&no_other_session),
+    )
+    .await
+    .expect("no unsupported Cloud prompt")
+    .unwrap();
+    assert_eq!(fs::read(&save).unwrap(), b"save");
+    assert_eq!(
+        fs::read(install.join("assets/Profile.dat")).unwrap(),
+        b"local data"
+    );
+    sync.started().unwrap();
+    fs::write(&save, b"played").unwrap();
+    sync.finished(true).await;
+    assert_eq!(
+        game.cloud.files(),
+        BTreeMap::from([
+            ("Profile.dat".into(), b"played".to_vec()),
+            ("assets/Profile.dat".into(), b"other platform".to_vec()),
+        ])
+    );
+    assert_eq!(fs::read(install.join("Game.exe")).unwrap(), b"program");
+}
+
+#[test]
+fn cave_story_cloud_rejects_a_link_or_an_archived_name_outside_its_selection() {
+    let (_temporary, vault, mut context) = fixture();
+    context.config.app_name = "1dea8a6ddb544842a58e4b5c8675ff58".into();
+    context.config.platform = Platform::Windows;
+    context.config.prefix = Some(context.config.home.join("prefix"));
+    context.rules = CloudRules {
+        cloud_save_folder: Some("{InstallDir}/".into()),
+        cloud_save_folder_mac: None,
+        include: vec!["Profile.dat".into()],
+        exclude: Vec::new(),
+    };
+    let extra = staged(&vault, "Game.exe", b"foreign");
+    assert!(store::bindings(&context, &vault, Some(&extra), true).is_err());
+    let outside = context.config.home.join("unrelated");
+    fs::write(&outside, "unchanged").unwrap();
+    let save = context.config.install.join("Profile.dat");
+    for link in [
+        std::os::unix::fs::symlink::<&PathBuf, &PathBuf>,
+        fs::hard_link,
+    ] {
+        link(&outside, &save).unwrap();
+        assert!(store::bindings(&context, &vault, None, true).is_err());
+        fs::remove_file(&save).unwrap();
+    }
+    assert_eq!(fs::read(&outside).unwrap(), b"unchanged");
+}
+
+#[tokio::test]
 async fn unmanaged_cloud_files_are_read_with_the_view_and_republished() {
     let game = EpicGame::game();
     fs::write(Harness::save(&game), b"progress").unwrap();
@@ -591,12 +666,21 @@ async fn an_uninstall_is_refused_when_obelisk_holds_saves_of_a_game_without_clou
     assert_eq!(fs::read(Harness::save(&game)).unwrap(), b"progress");
 }
 
+#[tokio::test]
+async fn cloud_still_asks_to_reconnect_when_the_account_changed() {
+    let mut game = EpicGame::game();
+    game.cloud = FakeCloud::new("fedcba9876543210fedcba9876543210", Some(rules()));
+    let failure = game.open().maintain(&no_other_session).await.unwrap_err();
+    assert_eq!(failure.to_string(), "backend.epic.cloud.session");
+    assert_eq!(game.cloud.uploads(), 0);
+}
+
 #[test]
-fn a_lost_archive_capture_is_a_failure_of_the_epic_session() {
+fn a_lost_archive_capture_reports_a_cloud_failure() {
     use crate::cloud::saves::Storefront as _;
     assert_eq!(
         Content::<FakeCloud>::capture_lost(),
-        "backend.epic.cloud.session"
+        "backend.epic.cloud.failed"
     );
 }
 

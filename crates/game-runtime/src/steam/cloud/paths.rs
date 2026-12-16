@@ -39,6 +39,17 @@ fn sdk_quota(metadata: &CloudMetadata) -> bool {
     })
 }
 
+/// Auto-Cloud can still apply when Steam explicitly gives the SDK no
+/// storage. A malformed or ambiguous quota must not hide SDK saves.
+pub(super) fn auto_only(metadata: &CloudMetadata) -> bool {
+    metadata.field("savefiles").is_some()
+        && unambiguous(metadata)
+        && (metadata.field("quota").is_none()
+            || ["quota", "maxnumfiles"]
+                .into_iter()
+                .any(|key| metadata.field(key).and_then(CloudMetadata::text) == Some("0")))
+}
+
 pub(super) enum Paths {
     Auto(AutoCloudPaths),
     Sdk(SdkCloudPaths),
@@ -103,8 +114,11 @@ impl Context {
         crate::files::safe_storage_path(&home)?;
         Ok(home)
     }
+    pub(super) fn has_sdk_storage(&self) -> bool {
+        unambiguous(&self.metadata) && sdk_quota(&self.metadata)
+    }
     pub fn sdk_paths(&self) -> Result<SdkCloudPaths, Failure> {
-        if !unambiguous(&self.metadata) || !sdk_quota(&self.metadata) {
+        if !self.has_sdk_storage() {
             return Err(Failure::Unsupported);
         }
         Ok(SdkCloudPaths::new(
@@ -119,9 +133,7 @@ impl Context {
     pub fn prepare_sdk(&self) -> Result<Option<crate::steam::host::NativeStorage>, Failure> {
         // Auto-Cloud alone, or rules that keep no save at all, give the native
         // host no SDK storage to serve.
-        if self.metadata.field("savefiles").is_some() && self.metadata.field("quota").is_none()
-            || keeps_no_saves(&self.metadata)
-        {
+        if auto_only(&self.metadata) || keeps_no_saves(&self.metadata) {
             return Ok(None);
         }
         let paths = self.sdk_paths()?;

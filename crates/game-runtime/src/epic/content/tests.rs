@@ -536,7 +536,7 @@ async fn a_launch_saves_the_credentials_its_exchange_code_rotated_however_it_end
     // key a lost start shows.
     assert_eq!(
         launched,
-        Err(Failure::Failed("backend.epic.cloud.session".into()))
+        Err(Failure::Failed("backend.epic.session".into()))
     );
     assert_eq!(asked(&fixture.fake), ["account", "exchange", "account"]);
     eventually(|| fixture.fake.calls().len() == 4).await;
@@ -564,7 +564,7 @@ impl Setup for Fixture {
     type G = Epic;
     const SUPERVISE: &'static str = "epic-supervise";
     const UNSUPPORTED: &'static str = "backend.epic.cloud.unsupported";
-    const SESSION: &'static str = "backend.epic.cloud.session";
+    const SESSION: &'static str = "backend.epic.session";
     const CANCELLED: &'static str = "backend.epic.cloud.cancelled";
     const BAD_ACCOUNT: &'static str = "backend.epic.cloud.storage";
     const WINDOWS: &'static str = "Windows";
@@ -584,15 +584,15 @@ impl Setup for Fixture {
             (Launch::WineIncomplete, "backend.runtime.wineIncomplete"),
             (Launch::InvalidApplication, "backend.epic.cloud.unsupported"),
             (Launch::NotExecutable, "backend.epic.cloud.unsupported"),
-            (Launch::Storage, "backend.epic.cloud.session"),
-            (Launch::StartFailed, "backend.epic.cloud.session"),
-            (Launch::Unavailable, "backend.epic.cloud.session"),
+            (Launch::Storage, "backend.runtime.storageFailed"),
+            (Launch::StartFailed, "backend.epic.session"),
+            (Launch::Unavailable, "backend.runtime.fileUnavailable"),
         ]
     };
     const SUPERVISOR_KEYS: [(supervisor::Error, &'static str); 8] = {
         use supervisor::Error as Core;
         [
-            (Core::Storage, "backend.epic.cloud.storage"),
+            (Core::Storage, "backend.runtime.storageFailed"),
             (Core::NewerSession, "backend.epic.cloud.busy"),
             (Core::Busy, "backend.epic.cloud.busy"),
             (Core::Cancelled, "backend.epic.cloud.cancelled"),
@@ -600,9 +600,9 @@ impl Setup for Fixture {
                 Core::RosettaUnavailable,
                 "backend.runtime.rosettaUnavailable",
             ),
-            (Core::InvalidSession, "backend.epic.cloud.session"),
-            (Core::Unavailable, "backend.epic.cloud.session"),
-            (Core::StartFailed, "backend.epic.cloud.session"),
+            (Core::InvalidSession, "backend.epic.session"),
+            (Core::Unavailable, "backend.epic.session"),
+            (Core::StartFailed, "backend.epic.session"),
         ]
     };
 
@@ -838,4 +838,29 @@ impl Library for Fixture {
     fn saved(&self) -> bool {
         self.fake.calls().iter().any(|call| call == "saved")
     }
+}
+
+#[test]
+fn recovery_keeps_the_epic_catalog_identity_of_the_finished_build() {
+    use crate::installations::Storefront as _;
+    let fixture = Fixture::new();
+    fixture.complete_windows_build(b"test");
+    let old = fixture
+        .locations
+        .library
+        .join("Games/Epic/epic-hash-Windows");
+    let name = epic_kit::client::installation_directory_name(
+        "sandbox",
+        "catalog",
+        "game",
+        Platform::Windows,
+    );
+    let directory = old.with_file_name(&name);
+    std::fs::rename(old, &directory).unwrap();
+    let receipt = Epic::recover(&directory).unwrap();
+    assert_eq!(receipt.product.catalog_item_id, "catalog");
+    assert_eq!(receipt.product.namespace, "sandbox");
+    assert_eq!(receipt.product.app_name, "game");
+    assert_eq!(fixture.content.directory_name(&receipt), name);
+    assert!(receipt.needs_verification);
 }

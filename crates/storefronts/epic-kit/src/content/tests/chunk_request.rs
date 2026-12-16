@@ -256,14 +256,17 @@ async fn a_failing_mirror_gets_three_requests_before_the_next_mirror_is_asked() 
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_corrupt_chunk_is_asked_for_again_and_fails_as_integrity() {
+async fn a_corrupt_chunk_is_asked_for_again_and_identified_as_a_download_failure() {
     let game = game(&noise(1_000));
     let mut corrupt = game.wire.clone();
     *corrupt.last_mut().unwrap() ^= 1;
     let (result, _) = game
         .against(&quick(), move |_| Reply::ok(corrupt.clone()))
         .await;
-    assert!(matches!(result, Err(EpicError::Integrity)), "{result:?}");
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "backend.epic.chunkIntegrity"
+    );
 }
 
 #[tokio::test]

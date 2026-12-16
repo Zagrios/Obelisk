@@ -370,15 +370,15 @@ impl Setup for Fixture {
             (Launch::WineIncomplete, "backend.runtime.wineIncomplete"),
             (Launch::InvalidApplication, "backend.gog.unsupported"),
             (Launch::NotExecutable, "backend.gog.unsupported"),
-            (Launch::Storage, "backend.gog.session"),
+            (Launch::Storage, "backend.runtime.storageFailed"),
             (Launch::StartFailed, "backend.gog.session"),
-            (Launch::Unavailable, "backend.gog.session"),
+            (Launch::Unavailable, "backend.runtime.fileUnavailable"),
         ]
     };
     const SUPERVISOR_KEYS: [(supervisor::Error, &'static str); 8] = {
         use supervisor::Error as Core;
         [
-            (Core::Storage, "backend.gog.storage"),
+            (Core::Storage, "backend.runtime.storageFailed"),
             (Core::NewerSession, "backend.gog.busy"),
             (Core::Busy, "backend.gog.busy"),
             (Core::Cancelled, "backend.gog.cancelled"),
@@ -622,4 +622,21 @@ impl Library for Fixture {
     fn saved(&self) -> bool {
         self.fake.calls().iter().any(|call| call == "saved")
     }
+}
+
+#[test]
+fn recovery_distinguishes_the_current_gog_folder_from_a_pinned_build() {
+    use crate::installations::Storefront as _;
+    let fixture = Fixture::new();
+    fixture.complete_windows_build(b"test");
+    let current = fixture.windows_directory();
+    assert!(Gog::recover(&current).unwrap().version.is_current());
+    let name = "gog-1207658924-windows-build-1";
+    let pinned = current.with_file_name(name);
+    std::fs::rename(current, &pinned).unwrap();
+    let receipt = Gog::recover(&pinned).unwrap();
+    assert!(receipt.version.is_pinned());
+    assert_eq!(receipt.version.label(), Some("1.0"));
+    assert_eq!(fixture.content.directory_name(&receipt), name);
+    assert!(receipt.needs_verification);
 }

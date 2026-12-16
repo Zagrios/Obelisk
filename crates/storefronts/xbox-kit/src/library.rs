@@ -200,17 +200,18 @@ pub(crate) async fn games(
     stores: &Stores,
     tickets: &StoreTickets,
     language: &str,
+    renew: impl Future<Output = Result<StoreTickets, XboxError>>,
 ) -> Result<Vec<Game>, XboxError> {
     let market = market(language);
-    let (held, passes) = tokio::try_join!(
-        holdings(http, stores, tickets, market, "Game"),
-        // A collection that names no subscription leaves the games held.
-        async {
-            Ok(holdings(http, stores, tickets, market, "Pass")
-                .await
-                .unwrap_or_default())
-        },
-    )?;
+    // Restart at page one with one fresh pair. Other refusals and a
+    // repeated rejection reach the player with the Store's status.
+    let (held, passes) = match collections(http, stores, tickets, market).await {
+        Err(XboxError::Refused(refusal)) if refusal.invalid_device_token() => {
+            let fresh = renew.await?;
+            collections(http, stores, &fresh, market).await?
+        }
+        result => result?,
+    };
     let mut holdings: Vec<Holding> = Vec::new();
     for holding in held {
         match holdings
@@ -244,6 +245,23 @@ pub(crate) async fn games(
         );
     }
     described(http, stores, &holdings, language).await
+}
+
+async fn collections(
+    http: &reqwest::Client,
+    stores: &Stores,
+    tickets: &StoreTickets,
+    market: &str,
+) -> Result<(Vec<Holding>, Vec<Holding>), XboxError> {
+    tokio::try_join!(
+        holdings(http, stores, tickets, market, "Game"),
+        // A collection that names no subscription leaves the games held.
+        async {
+            Ok(holdings(http, stores, tickets, market, "Pass")
+                .await
+                .unwrap_or_default())
+        },
+    )
 }
 
 /// The games Obelisk can install among `holdings`, as the catalog describes

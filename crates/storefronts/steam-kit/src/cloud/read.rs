@@ -103,7 +103,7 @@ pub(crate) fn listing(
         };
         // The path-prefix index is presence-sensitive. These are remote names,
         // never joined to the filesystem path of the backup.
-        let separator = if prefix.is_empty() || prefix.ends_with('/') {
+        let separator = if prefix.is_empty() || prefix.ends_with(['/', '\\']) {
             ""
         } else {
             "/"
@@ -280,6 +280,10 @@ mod tests {
         };
         let full = listing(123, 42, raw.clone()).unwrap();
         assert_eq!(full.files[0].name, "%MacDocuments%Game/save.dat");
+        let mut windows = raw.clone();
+        windows.path_prefixes[0] = r"settings\".into();
+        let full = listing(123, 42, windows).unwrap();
+        assert_eq!(full.files[0].name, r"settings\save.dat");
         assert!(matches!(
             listing(
                 123,

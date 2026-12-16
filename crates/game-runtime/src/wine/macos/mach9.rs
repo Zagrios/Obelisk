@@ -58,10 +58,7 @@ pub(super) fn has_bridge(runtime: &Path) -> bool {
 pub(in crate::wine) fn place_bridge(folder: &Path, prefix: &Path) -> std::io::Result<()> {
     for (from, to) in SYSTEM_FOLDERS {
         for name in PLACED {
-            crate::files::copy_if_changed(
-                &folder.join(from).join(name),
-                &prefix.join(to).join(name),
-            )?;
+            crate::files::copy_library(&folder.join(from).join(name), &prefix.join(to).join(name))?;
         }
     }
     Ok(())

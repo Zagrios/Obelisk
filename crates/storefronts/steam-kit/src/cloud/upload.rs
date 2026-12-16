@@ -648,8 +648,10 @@ async fn upload_wave(
         .iter()
         .map(|(file, _, sha)| wire::BeginUploadRequest {
             app_id: job.app_id(),
-            file_size: file.size,
-            raw_size: file.size,
+            // An empty save still has both sizes. A plain protobuf scalar
+            // would omit them from the request when their value is zero.
+            file_size: Some(file.size),
+            raw_size: Some(file.size),
             sha: sha.clone(),
             timestamp: file.timestamp,
             name: file.name.clone(),

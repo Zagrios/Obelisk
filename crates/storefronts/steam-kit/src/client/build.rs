@@ -94,9 +94,7 @@ impl<'a> Selection<'a> {
                 let redistributable = is_redistributable(depot);
                 supports_platform(&depot.os_list, platform)
                     && !(redistributable && SKIPPED_REDISTRIBUTABLES.contains(&depot.depot_id))
-                    && (app.free_to_download
-                        || owned.depots.contains(&depot.depot_id)
-                        || redistributable)
+                    && (app.free_to_download || owned.grants_depot(depot) || redistributable)
                     && depot.dlc_app_id.is_none_or(|dlc| owned.apps.contains(&dlc))
                     && (depot.manifest_on(branch).is_some() || depot.shared_from_app.is_some())
             })
@@ -114,13 +112,21 @@ impl<'a> Selection<'a> {
         {
             return selected(Vec::new());
         }
-        let has_language = eligible
+        // A DLC can ship a different set of translations from its parent.
+        // Its localized depot must not displace the game's English fallback.
+        let localized: HashSet<_> = eligible
             .iter()
-            .any(|depot| depot.language.as_deref() == Some(language));
-        let language = if has_language { language } else { "english" };
+            .filter(|depot| depot.language.as_deref() == Some(language))
+            .map(|depot| depot.dlc_app_id)
+            .collect();
         let eligible: Vec<_> = eligible
             .into_iter()
             .filter(|depot| {
+                let language = if localized.contains(&depot.dlc_app_id) {
+                    language
+                } else {
+                    "english"
+                };
                 depot
                     .language
                     .as_deref()

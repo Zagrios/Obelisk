@@ -9,6 +9,7 @@ struct CloudIndicatorPresentation: Equatable {
     let symbol: String?
     let value: String
     let tone: Tone
+    private(set) var details: [String] = []
 
     /// `nil` hides the indicator. An uninstalled game shows it only while an
     /// upload is pending, and a game its storefront keeps no Cloud saves for
@@ -16,6 +17,7 @@ struct CloudIndicatorPresentation: Equatable {
     static func make(saved: CloudIndicator?, isSyncing: Bool, isPlaying: Bool, isInstalled: Bool,
                      now: Date = Date()) -> CloudIndicatorPresentation? {
         let saved = saved ?? CloudIndicator(state: .neverSynced, gameSession: false, syncedAt: nil,
+                                            uploadedAt: nil, failureKey: nil,
                                             pendingUpload: false, installationRemoved: false)
         guard isInstalled || saved.pendingUpload else { return nil }
         // Not even its launch check shows: only a guard its game left behind
@@ -24,6 +26,18 @@ struct CloudIndicatorPresentation: Equatable {
         if isSyncing {
             return CloudIndicatorPresentation(symbol: nil, value: L10n.string("ui.cloud.indicator.syncing"), tone: .normal)
         }
+        guard var status = status(saved, isPlaying: isPlaying, now: now) else { return nil }
+        if status.tone == .warning, let key = saved.failureKey {
+            status.details.append(L10n.message(key))
+        }
+        if let uploaded = saved.uploadedAt {
+            let date = CloudSyncDate.text(Date(timeIntervalSince1970: TimeInterval(uploaded)), now: now)
+            status.details.append(L10n.string("ui.cloud.indicator.uploaded_at", date))
+        }
+        return status
+    }
+
+    private static func status(_ saved: CloudIndicator, isPlaying: Bool, now: Date) -> Self? {
         let lastSync = saved.syncedAt.map { CloudSyncDate.text(Date(timeIntervalSince1970: TimeInterval($0)), now: now) }
         let pending = L10n.string("ui.cloud.indicator.pending")
         if saved.gameSession {
@@ -35,12 +49,17 @@ struct CloudIndicatorPresentation: Equatable {
             return .warning(pending)
         }
         switch saved.state {
-        case .recoveryNeeded, .uploadUncertain, .localChanges:
+        case .recoveryNeeded:
             return .warning(pending)
+        case .uploadUncertain:
+            return .warning(L10n.string("ui.cloud.indicator.unconfirmed"))
+        case .localChanges:
+            return .warning(L10n.string("ui.cloud.indicator.local"))
         case .conflict:
             return .warning(L10n.string("ui.cloud.indicator.conflict"))
         case .pending:
-            return .warning(lastSync.map { L10n.string("ui.cloud.indicator.pending_since", $0) } ?? pending)
+            return .warning(lastSync.map { L10n.string("ui.cloud.indicator.pending_since", $0) }
+                            ?? L10n.string("ui.cloud.indicator.local"))
         case .unavailable:
             return CloudIndicatorPresentation(symbol: "icloud.slash", value: L10n.string("ui.cloud.indicator.unavailable"),
                                               tone: .normal)
@@ -91,6 +110,10 @@ struct CloudIndicatorButton: View {
 
     var body: some View {
         Menu {
+            if !presentation.details.isEmpty {
+                ForEach(presentation.details, id: \.self) { Text($0) }
+                Divider()
+            }
             Button(L10n.string("ui.cloud.sync_now"), systemImage: "arrow.triangle.2.circlepath", action: sync)
                 .disabled(!canSync)
         } label: {
@@ -109,12 +132,13 @@ struct CloudIndicatorButton: View {
         .menuIndicator(.hidden)
         // Horizontally flexible so a narrow metrics row truncates the value.
         .fixedSize(horizontal: false, vertical: true)
-        .disabled(!canSync)
+        .disabled(!canSync && presentation.details.isEmpty)
         .onHover { isHovered = $0 }
         .accessibilityLabel(L10n.string("ui.cloud.indicator.caption"))
-        .accessibilityValue(presentation.value)
+        .accessibilityValue(([presentation.value] + presentation.details).joined(separator: ". "))
         .accessibilityIdentifier("game-cloud-indicator")
-        .help(L10n.string("ui.cloud.indicator.help"))
+        .help(presentation.details.isEmpty ? L10n.string("ui.cloud.indicator.help")
+                                           : presentation.details.joined(separator: "\n"))
     }
 
     @ViewBuilder private var icon: some View {

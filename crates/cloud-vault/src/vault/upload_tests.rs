@@ -94,6 +94,7 @@ fn an_upload_is_recorded_before_it_may_commit_and_counts_with_its_readback() {
     assert!(vault.pending().is_none());
     assert_eq!(vault.baseline(), Some(&remote("2", &local)));
     assert_eq!(vault.synced_at(), Some(1_000));
+    assert_eq!(vault.confirmed_upload_at(), Some(1_000));
 }
 
 #[test]
@@ -118,6 +119,11 @@ fn a_failed_record_stops_the_upload_before_it_may_commit() {
             .pending()
             .is_some_and(|pending| !pending.may_have_committed)
     );
+    vault
+        .settle_pending(scope().steam_id, &remote("2", &local), true)
+        .unwrap();
+    assert_eq!(vault.synced_at(), Some(1_000));
+    assert_eq!(vault.confirmed_upload_at(), None);
 }
 
 #[test]
@@ -175,6 +181,7 @@ fn settling_counts_a_settled_upload_and_otherwise_leaves_a_fresh_comparison() {
         assert!(vault.pending().is_none());
         assert_eq!(vault.baseline(), settled.then_some(&current));
         assert_eq!(vault.synced_at(), settled.then_some(1_000));
+        assert_eq!(vault.confirmed_upload_at(), settled.then_some(1_000));
     }
 }
 

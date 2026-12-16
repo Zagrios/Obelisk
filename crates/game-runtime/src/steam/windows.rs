@@ -20,9 +20,6 @@ const GAME_ENVIRONMENT: &[&str] = &[
     "Steam3Master",
     "SteamClientService",
 ];
-/// The largest install script read.
-const MAX_SCRIPT_BYTES: usize = 1024 * 1024;
-
 /// What Steam adds to the prefix of the installation in `install`.
 pub(super) struct Prefix<'a> {
     pub install: &'a Path,
@@ -38,8 +35,12 @@ impl wine::Storefront for Prefix<'_> {
     /// out.
     fn prerequisites(&self) -> Result<Vec<wine::Prerequisite>, Error> {
         let read = |relative: &Path| {
-            obelisk_core::install::read_cached_file(self.install, relative, MAX_SCRIPT_BYTES)
-                .map_err(|_| Error::Storage)
+            obelisk_core::install::read_cached_file(
+                self.install,
+                relative,
+                steam_kit::install_script::MAX_BYTES,
+            )
+            .map_err(|_| Error::Storage)
         };
         let Some(list) = read(Path::new(steam_kit::install_script::LIST))? else {
             return Ok(Vec::new());
@@ -72,12 +73,26 @@ impl wine::Storefront for Prefix<'_> {
     /// Places Valve's steamclient libraries where the prefix's registry
     /// points steam_api.
     fn furnish(&self, config: &wine::Config) -> Result<(), Error> {
+        let libraries = config.runtime.join("steam");
+        for name in CLIENTS {
+            let source = libraries.join(name);
+            match fs::metadata(&source) {
+                Ok(file) if file.is_file() => continue,
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(error.into());
+                }
+                _ => {
+                    crate::diagnostics::log(&format!("Wine is missing {}", source.display()));
+                    return Err(Error::WineIncomplete);
+                }
+            }
+        }
         let steam = config.prefix.join("drive_c/Program Files (x86)/Steam");
         fs::create_dir_all(&steam)?;
         for name in CLIENTS {
-            let source = config.runtime.join("steam").join(name);
+            let source = libraries.join(name);
             let destination = steam.join(name);
-            crate::files::copy_if_changed(&source, &destination)?;
+            crate::files::copy_library(&source, &destination)?;
         }
         Ok(())
     }

@@ -1176,7 +1176,7 @@ impl<P: Storefront> Admission<P> {
                     handover.platform(),
                     handover
                         .windows()
-                        .and_then(crate::wine::Installation::minimum_voile),
+                        .map(crate::wine::Installation::requirement),
                     &cancel,
                     |progress| admission.runtime_install(Some(progress.into())),
                     |update| admission.offer_voile_update(update),

@@ -134,6 +134,26 @@ fn depot_rights_do_not_grant_dlc_app_ownership() {
 }
 
 #[test]
+fn an_owned_dlc_selects_its_primary_depot_without_a_separate_depot_grant() {
+    // Shadow of the Erdtree's package lists the expansion in appids only.
+    let app = app(vec![
+        depot(2, "windows", None, None),
+        depot(99, "", None, Some(99)),
+        depot(100, "", None, Some(99)),
+        depot(101, "", None, None),
+    ]);
+    let selected = |rights: &ContentLicenses| {
+        selected_depots(&app, rights, Platform::Windows, "english")
+            .iter()
+            .map(|d| d.depot_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(&licenses([1], [2])), [2]);
+    // Owning other apps with IDs 100 and 101 grants neither extra depot.
+    assert_eq!(selected(&licenses([1, 99, 100, 101], [2])), [2, 99]);
+}
+
+#[test]
 fn free_to_download_depots_do_not_require_package_membership() {
     let mut app = app(vec![depot(2, "macos", None, None)]);
     assert!(selected_depots(&app, &licenses([1], []), Platform::Mac, "english").is_empty());
@@ -154,6 +174,22 @@ fn unlicensed_depots_cannot_choose_language_or_architecture() {
     let rights = licenses([1], [2]);
     let selected = selected_depots(&app, &rights, Platform::Mac, "french");
     assert_eq!(selected.iter().map(|d| d.depot_id).collect::<Vec<_>>(), [2]);
+}
+
+#[test]
+fn each_dlc_and_the_base_game_fall_back_to_english_independently() {
+    let app = app(vec![
+        depot(2, "windows", Some("english"), None),
+        depot(3, "windows", Some("french"), Some(99)),
+        depot(4, "windows", Some("english"), Some(99)),
+        depot(5, "windows", Some("english"), Some(100)),
+    ]);
+    let owned = licenses([1, 99, 100], [2, 3, 4, 5]);
+    let selected = selected_depots(&app, &owned, Platform::Windows, "french");
+    assert_eq!(
+        selected.iter().map(|d| d.depot_id).collect::<Vec<_>>(),
+        [2, 3, 5]
+    );
 }
 
 #[test]

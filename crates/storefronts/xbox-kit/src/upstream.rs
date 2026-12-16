@@ -201,6 +201,25 @@ pub(crate) struct StoreTickets {
     pub puid: String,
 }
 
+impl StoreTickets {
+    pub(crate) fn new(device: String, user: String, puid: String) -> Self {
+        // Xodus marks a delegation-compact ticket with "d=" for Xbox Live.
+        // Collections and licensing expect "t=" for the same payload.
+        // Keep compact() unchanged for Xbox Live and the game's own sign-in.
+        fn store_ticket(mut ticket: String) -> String {
+            if ticket.starts_with("d=") {
+                ticket.replace_range(..1, "t");
+            }
+            ticket
+        }
+        Self {
+            device: store_ticket(device),
+            user: store_ticket(user),
+            puid,
+        }
+    }
+}
+
 /// An Xbox Live authorization, and the player it names.
 #[derive(Clone)]
 pub(crate) struct Authorization {
@@ -514,7 +533,25 @@ impl Account {
 
     /// The tickets the Store's licensing and collections take.
     pub async fn store_tickets(&self) -> Result<StoreTickets, XboxError> {
-        let device = self.device_token().await?;
+        self.exchange_store_tickets(self.device_token().await?)
+            .await
+    }
+
+    /// On a device refusal, authenticate the same registered device and
+    /// exchange both tickets against its fresh token.
+    pub async fn renew_store_tickets(&self) -> Result<StoreTickets, XboxError> {
+        let token = contained(async {
+            let device = self
+                .tokens
+                .get_device_license()
+                .map_err(|_| XboxError::Protocol)?;
+            self.authenticate_device(&device).await
+        })
+        .await?;
+        self.exchange_store_tickets(token).await
+    }
+
+    async fn exchange_store_tickets(&self, device: LegacyToken) -> Result<StoreTickets, XboxError> {
         contained(async {
             let user = self.user()?;
             let ticket = xodus::api::live::exchange_device_token(
@@ -526,19 +563,17 @@ impl Account {
             )
             .await
             .map_err(|error| failure(&error))?;
-            Ok(StoreTickets {
-                device: compact(ticket.into())?,
-                user: self
-                    .user_ticket(
-                        device,
-                        user.username,
-                        STORE_APP,
-                        STORE_SITE,
-                        soap::PolicyReference::mbi_ssl(),
-                    )
-                    .await?,
-                puid: user.puid,
-            })
+            let device_ticket = compact(ticket.into())?;
+            let user_ticket = self
+                .user_ticket(
+                    device,
+                    user.username,
+                    STORE_APP,
+                    STORE_SITE,
+                    soap::PolicyReference::mbi_ssl(),
+                )
+                .await?;
+            Ok(StoreTickets::new(device_ticket, user_ticket, user.puid))
         })
         .await
     }
@@ -1053,6 +1088,26 @@ mod tests {
     use super::*;
 
     fn sendable<T: Send>(_: T) {}
+
+    #[test]
+    fn a_delegation_ticket_keeps_its_xbox_live_form_outside_the_store() {
+        let response: soap::RequestSecurityTokenResponse = quick_xml::de::from_str(
+            r#"<RequestSecurityTokenResponse>
+                <TokenType>urn:passport:delegationcompact</TokenType>
+                <AppliesTo><EndpointReference><Address>www.microsoft.com</Address></EndpointReference></AppliesTo>
+                <Lifetime><Created>2026-12-01T10:00:00Z</Created><Expires>2026-12-01T11:00:00Z</Expires></Lifetime>
+                <RequestedSecurityToken>
+                    <BinarySecurityToken Id="Compact0">opaque+/==</BinarySecurityToken>
+                </RequestedSecurityToken>
+            </RequestSecurityTokenResponse>"#,
+        )
+        .unwrap();
+        let live = compact(response.into()).unwrap();
+        let store = StoreTickets::new("t=device&p=".into(), live.clone(), "account".into());
+        assert_eq!(live, "d=opaque+/==");
+        assert_eq!(store.user, "t=opaque+/==");
+        assert_eq!(store.device, "t=device&p=");
+    }
 
     /// Xbox Live refused the ticket of an account sent without its device
     /// with this status, on 2026-11-20: the player is told the status, and

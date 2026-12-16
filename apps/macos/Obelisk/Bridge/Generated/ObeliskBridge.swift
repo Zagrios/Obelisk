@@ -6480,6 +6480,11 @@ public struct CloudIndicator: Equatable, Hashable {
      * Last Cloud sync, in Unix seconds.
      */
     public var syncedAt: UInt64?
+    /**
+     * Last upload confirmed by remote readback, in Unix seconds.
+     */
+    public var uploadedAt: UInt64?
+    public var failureKey: String?
     public var pendingUpload: Bool
     public var installationRemoved: Bool
 
@@ -6488,10 +6493,15 @@ public struct CloudIndicator: Equatable, Hashable {
     public init(state: CloudSavedState, gameSession: Bool, 
         /**
          * Last Cloud sync, in Unix seconds.
-         */syncedAt: UInt64?, pendingUpload: Bool, installationRemoved: Bool) {
+         */syncedAt: UInt64?, 
+        /**
+         * Last upload confirmed by remote readback, in Unix seconds.
+         */uploadedAt: UInt64?, failureKey: String?, pendingUpload: Bool, installationRemoved: Bool) {
         self.state = state
         self.gameSession = gameSession
         self.syncedAt = syncedAt
+        self.uploadedAt = uploadedAt
+        self.failureKey = failureKey
         self.pendingUpload = pendingUpload
         self.installationRemoved = installationRemoved
     }
@@ -6515,6 +6525,8 @@ public struct FfiConverterTypeCloudIndicator: FfiConverterRustBuffer {
                 state: FfiConverterTypeCloudSavedState.read(from: &buf), 
                 gameSession: FfiConverterBool.read(from: &buf), 
                 syncedAt: FfiConverterOptionUInt64.read(from: &buf), 
+                uploadedAt: FfiConverterOptionUInt64.read(from: &buf), 
+                failureKey: FfiConverterOptionString.read(from: &buf), 
                 pendingUpload: FfiConverterBool.read(from: &buf), 
                 installationRemoved: FfiConverterBool.read(from: &buf)
         )
@@ -6524,6 +6536,8 @@ public struct FfiConverterTypeCloudIndicator: FfiConverterRustBuffer {
         FfiConverterTypeCloudSavedState.write(value.state, into: &buf)
         FfiConverterBool.write(value.gameSession, into: &buf)
         FfiConverterOptionUInt64.write(value.syncedAt, into: &buf)
+        FfiConverterOptionUInt64.write(value.uploadedAt, into: &buf)
+        FfiConverterOptionString.write(value.failureKey, into: &buf)
         FfiConverterBool.write(value.pendingUpload, into: &buf)
         FfiConverterBool.write(value.installationRemoved, into: &buf)
     }

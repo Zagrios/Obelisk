@@ -67,6 +67,33 @@ fn elden_ring_renders_through_d3dmetal_rocket_league_through_dxmt_and_others_thr
     assert_eq!(Profile::default().options, GraphicsOptions::default());
 }
 
+#[test]
+fn gta_v_legacy_uses_dxmt_on_both_stores_and_the_direct3d_12_games_keep_d3dmetal() {
+    for legacy in [
+        Game::Steam { app_id: 271590 },
+        Game::Epic {
+            namespace: "0584d2013f0149a791e7b9bad0eec102",
+            app_name: "9d2d0eb64d5c44529cece33fe2a46482",
+        },
+    ] {
+        assert_eq!(by_id(legacy).graphics, Graphics::Dxmt);
+    }
+    for app_id in [3240220, 1174180] {
+        assert_eq!(by_id(Game::Steam { app_id }).graphics, Graphics::D3DMetal);
+    }
+}
+
+#[test]
+fn games_that_call_visual_cpp_stubs_prefer_only_the_affected_native_library() {
+    for (app_id, library) in [(387990, "concrt140"), (2706370, "msvcp140_2")] {
+        let profile = by_id(Game::Steam { app_id });
+        assert_eq!(profile.dll_overrides.len(), 1, "{app_id}");
+        assert_eq!(profile.dll_overrides[library], "n,b", "{app_id}");
+        assert_eq!(profile.engine, Profile::default().engine);
+        assert_eq!(profile.graphics, Profile::default().graphics);
+    }
+}
+
 /// Every game of `profiles.json` as written there.
 fn entries() -> Vec<serde_json::Map<String, serde_json::Value>> {
     let table: serde_json::Value = serde_json::from_str(TABLE).unwrap();

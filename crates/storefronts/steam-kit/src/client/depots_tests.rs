@@ -331,6 +331,40 @@ mod update_check {
     use super::*;
 
     #[tokio::test]
+    async fn a_dlc_bought_or_refunded_in_this_session_changes_the_next_update_check() {
+        let (client, mut steam) = account().await;
+        let folder = installed(
+            GAME,
+            Platform::Windows,
+            ENGLISH,
+            &[(101, 1001), (103, 1003)],
+        );
+        let needs_update = async |steam: &mut Steam| {
+            update_available(
+                &client,
+                steam,
+                GAME,
+                Platform::Windows,
+                ENGLISH,
+                folder.path(),
+            )
+            .await
+            .unwrap()
+        };
+        assert!(!needs_update(&mut steam).await);
+        steam
+            .world
+            .packages
+            .push(PackageSpec::new(90, &[DLC], &[106]));
+        steam.push_licenses(&client.cm).await;
+        assert!(needs_update(&mut steam).await);
+        steam.world.packages.pop();
+        steam.push_licenses(&client.cm).await;
+        assert!(!needs_update(&mut steam).await);
+        assert_eq!(steam.package_queries(), 3);
+    }
+
+    #[tokio::test]
     async fn an_installation_without_a_receipt_of_this_build_needs_its_transfer_and_asks_steam_nothing()
      {
         let (client, mut steam) = account().await;
@@ -1126,6 +1160,179 @@ mod mac_pick {
 
 mod download {
     use super::*;
+
+    #[tokio::test]
+    async fn a_pics_install_script_must_belong_to_an_installed_windows_depot() {
+        let windows = Held::data(101, 1001, GAME)
+            .with_file("game.exe", b"program")
+            .with_file("InstallScript.vdf", b"script");
+        let cdn = holding(&[windows]);
+        let (client, mut steam) = account_served_by(&cdn).await;
+        steam.world.replace_app(
+            windows_game(GAME, "Tropico 4")
+                .depot(windows_depot(101).manifest(1001))
+                .install_script("installscript.vdf"),
+        );
+        let parent = tempfile::tempdir().unwrap();
+        let receipt = download(&client, &mut steam, GAME, Platform::Windows, parent.path())
+            .await
+            .unwrap();
+        let path = Path::new(&receipt.directory);
+        let list = path.join(crate::install_script::LIST);
+        assert_eq!(std::fs::read_to_string(&list).unwrap(), "InstallScript.vdf");
+
+        let keys = steam.depot_keys();
+        steam
+            .during(client.launch_plan(GAME, Platform::Windows, path))
+            .await
+            .unwrap();
+        assert_eq!(steam.depot_keys(), keys, "already listed");
+
+        // A pre-upgrade Transfer recorded only files with the manifest flag.
+        // An older installation can also predate the list itself.
+        for contents in [Some(""), None] {
+            if let Some(text) = contents {
+                std::fs::write(&list, text).unwrap();
+            } else {
+                std::fs::remove_file(&list).unwrap();
+            }
+            steam
+                .during(client.launch_plan(GAME, Platform::Windows, path))
+                .await
+                .unwrap();
+            assert_eq!(std::fs::read_to_string(&list).unwrap(), "InstallScript.vdf");
+        }
+
+        std::fs::write(&list, "").unwrap();
+        std::fs::write(path.join("InstallScript.vdf"), "not the script").unwrap();
+        steam
+            .during(client.launch_plan(GAME, Platform::Windows, path))
+            .await
+            .unwrap();
+        assert!(std::fs::read(&list).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_pics_install_script_in_an_unselected_depot_is_not_listed() {
+        let cdn = holding(&[Held::data(101, 1001, GAME).with_file("game.exe", b"program")]);
+        let (client, mut steam) = account_served_by(&cdn).await;
+        steam.world.replace_app(
+            windows_game(GAME, "Game")
+                .depot(windows_depot(101).manifest(1001))
+                .depot(windows_depot(104).language("french").manifest(1004))
+                .install_script("data/104.bin"),
+        );
+        let parent = tempfile::tempdir().unwrap();
+        let receipt = download(&client, &mut steam, GAME, Platform::Windows, parent.path())
+            .await
+            .unwrap();
+        assert!(
+            std::fs::read(Path::new(&receipt.directory).join(crate::install_script::LIST))
+                .unwrap()
+                .is_empty()
+        );
+        let keys = steam.depot_keys();
+        steam
+            .during(client.launch_plan(GAME, Platform::Windows, Path::new(&receipt.directory)))
+            .await
+            .unwrap();
+        assert_eq!(steam.depot_keys(), keys, "no local script to recover");
+    }
+
+    #[tokio::test]
+    async fn a_dlc_can_list_its_primary_depot_only_in_its_own_app_info() {
+        let depots = [Held::data(101, 1001, GAME), Held::data(DLC, 1002, GAME)];
+        let cdn = holding(&depots);
+        let mut world = World::new(
+            vec![
+                windows_game(GAME, "Game")
+                    .depot(windows_depot(101).manifest(1001).size(100))
+                    .depots_in_dlc(&[DLC]),
+                AppSpec::new(DLC, "Expansion")
+                    .dlc_of(GAME)
+                    .depot(windows_depot(DLC).dlc(DLC).manifest(1002).size(50))
+                    .depot(windows_depot(201).dlc(DLC).manifest(1003).size(25)),
+            ],
+            vec![PackageSpec::new(1, &[GAME, DLC, 201], &[101])],
+        );
+        world.cdn_host = cdn.host().into();
+        let (client, mut steam) = Steam::account_reaching(world, reaching(&[&cdn])).await;
+        let details = steam.during(client.details(GAME, ENGLISH)).await.unwrap();
+        assert_eq!(details.windows_bytes, 150);
+        let parent = tempfile::tempdir().unwrap();
+        let receipt = download(&client, &mut steam, GAME, Platform::Windows, parent.path())
+            .await
+            .unwrap();
+        assert_eq!(recorded(&receipt), [(101, 1001), (DLC, 1002)]);
+        let path = Path::new(&receipt.directory);
+        assert_installed(path, &[&depots[0], &depots[1]]);
+        let update = update_available(&client, &mut steam, GAME, Platform::Windows, ENGLISH, path);
+        assert!(!update.await.unwrap());
+        let installed = steam
+            .during(client.installed_app(GAME, Platform::Windows, path))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(installed.depots[1].dlc_app_id, Some(DLC));
+    }
+
+    #[tokio::test]
+    async fn an_owned_dlc_can_publish_its_depots_only_in_its_own_app_info() {
+        let base = Held::program(102, 1002, GAME, ARM64);
+        let extra = Held::data(201, 2001, GAME);
+        let cdn = holding(&[base, extra]);
+        let mut world = World::new(
+            vec![
+                game(GAME, "Game")
+                    .branch("public", 30, 1700)
+                    .depot(mac_depot(102).manifest(1002).size(300))
+                    .depots_in_dlc(&[DLC, 299, DLC]),
+                AppSpec::new(DLC, "Expansion")
+                    .dlc_of(GAME)
+                    .depot(mac_depot(201).dlc(DLC).manifest(2001).size(50))
+                    .depot(windows_depot(202).dlc(DLC).manifest(2002))
+                    .depot(mac_depot(203).dlc(DLC).manifest(2003))
+                    .depot(mac_depot(102).dlc(DLC).manifest(9999)),
+            ],
+            vec![PackageSpec::new(1, &[GAME, DLC], &[102, 201, 202, 301])],
+        );
+        world.cdn_host = cdn.host().into();
+        let (client, mut steam) = Steam::account_reaching(world, reaching(&[&cdn])).await;
+        let old = installed(GAME, Platform::Mac, ENGLISH, &[(102, 1002)]);
+        assert!(
+            update_available(
+                &client,
+                &mut steam,
+                GAME,
+                Platform::Mac,
+                ENGLISH,
+                old.path()
+            )
+            .await
+            .unwrap()
+        );
+        let details = steam.during(client.details(GAME, ENGLISH)).await.unwrap();
+        assert_eq!(details.macos_bytes, 350);
+        let parent = tempfile::tempdir().unwrap();
+        let receipt = download(&client, &mut steam, GAME, Platform::Mac, parent.path())
+            .await
+            .unwrap();
+        assert_eq!(recorded(&receipt), [(102, 1002), (201, 2001)]);
+        let path = Path::new(&receipt.directory);
+        assert!(
+            !update_available(&client, &mut steam, GAME, Platform::Mac, ENGLISH, path)
+                .await
+                .unwrap()
+        );
+        let manifest = steam
+            .during(client.installed_app(GAME, Platform::Mac, path))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(manifest.build_id, Some(30));
+        assert_eq!(manifest.depots[1].dlc_app_id, Some(DLC));
+        assert_eq!(steam.app_queries(), [vec![GAME], vec![DLC]]);
+    }
 
     async fn download(
         client: &Client,

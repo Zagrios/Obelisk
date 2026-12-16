@@ -37,6 +37,7 @@ use sha1::{Digest, Sha1};
 use thiserror::Error;
 
 use crate::cm::ContentServer;
+use crate::install_script;
 use format::{Chunk, Manifest, ManifestFile, decode_chunk, parse_manifest, unpack_zip};
 use mirrors::{Mirrors, Ticket};
 
@@ -114,8 +115,24 @@ pub trait CdnAuthorization: Sync {
 #[derive(Debug)]
 pub struct DepotInstallation {
     pub summary: DownloadSummary,
-    /// The installation paths of the install scripts its manifest flags.
+    /// The paths of the install scripts verified in the installed depot.
     pub install_scripts: Vec<String>,
+}
+
+impl CachedManifest {
+    /// A launch upgrading an old installation has no Transfer to verify
+    /// the script for it. Require the exact bytes in the selected manifest.
+    pub(crate) fn verified_script(&self, directory: &Path, script: &str) -> Option<String> {
+        let file =
+            self.manifest.files.iter().find(|f| {
+                !f.is_link() && !f.is_directory() && f.name.eq_ignore_ascii_case(script)
+            })?;
+        let bytes =
+            install::read_cached_file(directory, Path::new(&file.name), install_script::MAX_BYTES)
+                .ok()??;
+        (bytes.len() as u64 == file.size && Sha1::digest(&bytes)[..] == file.sha)
+            .then(|| file.name.clone())
+    }
 }
 
 #[derive(Debug, Error)]
@@ -337,6 +354,16 @@ impl ContentClient {
         cancel: &CancelToken,
         progress: impl Fn(DownloadProgress) + Send + Sync + 'static,
     ) -> Result<DepotInstallation, ContentError> {
+        self.download_for_app(plan, None, cancel, progress).await
+    }
+
+    pub(crate) async fn download_for_app(
+        &self,
+        plan: &DepotDownload<'_>,
+        declared_script: Option<&str>,
+        cancel: &CancelToken,
+        progress: impl Fn(DownloadProgress) + Send + Sync + 'static,
+    ) -> Result<DepotInstallation, ContentError> {
         cancel.check()?;
         let mirrors = Mirrors::new(&plan.servers, plan.authorization)?;
         let reporter = Reporter::new(
@@ -418,7 +445,9 @@ impl ContentClient {
             .filter(|file| {
                 !file.is_directory()
                     && !file.is_link()
-                    && file.flags & crate::install_script::FLAG != 0
+                    && !file.name.contains(['\n', '\r'])
+                    && (file.flags & install_script::FLAG != 0
+                        || declared_script.is_some_and(|name| file.name.eq_ignore_ascii_case(name)))
             })
             .map(|file| file.name.clone())
             .collect();

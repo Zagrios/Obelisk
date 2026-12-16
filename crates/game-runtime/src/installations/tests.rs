@@ -390,6 +390,8 @@ impl cloud::saves::Saves<Steam> for Content {
                         state: cloud_status::SavedState::NeverSynced,
                         game_session: false,
                         synced_at: None,
+                        uploaded_at: None,
+                        failure_key: None,
                         pending_upload: false,
                         installation_removed: false,
                     },
@@ -2863,6 +2865,7 @@ mod receipt_book;
 // MARK: The accounts of a storefront signed in at once
 
 mod neighbours;
+mod recovery;
 
 /// The games whose Transfer waits in the download queue.
 fn queued(state: &State<Steam>) -> Vec<u32> {

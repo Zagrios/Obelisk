@@ -1,7 +1,7 @@
 //! Private files and folders any part of Obelisk writes.
 use std::{
     fs,
-    io::Read,
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 
@@ -61,14 +61,21 @@ pub(crate) fn private_temp_file(
     Ok((directory, path))
 }
 
-/// A runtime update can change a DLL without changing its size.
-pub(crate) fn copy_if_changed(source: &Path, destination: &Path) -> std::io::Result<()> {
-    if !destination.is_file() || !same_contents(destination, source)? {
-        fs::copy(source, destination)?;
+/// Keep the prefix copy when it is already current. Stream a replacement
+/// beside it so a failed copy leaves the old library intact, even if it is
+/// read-only. The caller chooses and validates the destination directory.
+pub(crate) fn copy_library(source: &Path, destination: &Path) -> io::Result<()> {
+    if !destination.is_symlink() && destination.is_file() && same_contents(destination, source)? {
+        return Ok(());
     }
+    let parent = destination.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let mut copy = tempfile::NamedTempFile::new_in(parent)?;
+    io::copy(&mut fs::File::open(source)?, &mut copy)?;
+    copy.persist(destination).map_err(|error| error.error)?;
     Ok(())
 }
 
+/// How much of each library is compared at a time.
 const BLOCK: u64 = 64 * 1024;
 
 /// Whether the files at `a` and `b` hold the same bytes. Reading stops at

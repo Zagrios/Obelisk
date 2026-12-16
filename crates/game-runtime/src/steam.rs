@@ -347,6 +347,29 @@ impl crate::installations::Storefront for Steam {
     fn transfer_name(app_id: &u32) -> String {
         app_id.to_string()
     }
+    fn recover(directory: &Path) -> Option<crate::installations::Receipt<Self>> {
+        let installed =
+            obelisk_core::installation::read_receipt::<steam_kit::client::Installation>(directory)
+                .ok()??;
+        if installed.app_id == 0 || installed.manifests.is_empty() {
+            return None;
+        }
+        let mut receipt = crate::installations::Receipt::<Self>::recovered(
+            directory,
+            Product {
+                app_id: installed.app_id,
+                language: installed.language,
+            },
+            installed.platform,
+            installed.total_bytes,
+            installed
+                .branch
+                .map(obelisk_core::Version::branch)
+                .unwrap_or_default(),
+        )?;
+        receipt.name = installed.name;
+        Some(receipt)
+    }
     /// Steam serves each branch's newest build alone, never a past one.
     fn serves(version: &obelisk_core::Version) -> bool {
         !version.is_pinned()

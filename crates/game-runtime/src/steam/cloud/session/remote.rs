@@ -154,8 +154,14 @@ impl SteamListing {
     /// leaves out persist-state files.
     pub(super) fn managed(listing: CloudListing, paths: &Paths) -> Result<Self, Failure> {
         let mut managed = Vec::new();
+        let mut destinations = BTreeSet::new();
         for (index, file) in listing.files.iter().enumerate() {
-            if paths.existing_file(file)?.is_some() {
+            if let Some(path) = paths.existing_file(file)? {
+                // The vault rejects case variants even for new files. Catch
+                // these here while the path and transfer are still known.
+                if !destinations.insert(path.to_string_lossy().to_lowercase()) {
+                    return Err(CloudError::Invalid("aliased Cloud destination").into());
+                }
                 managed.push(index);
             }
         }
@@ -190,6 +196,7 @@ impl view::Listing for SteamListing {
 /// Steam Cloud for one app and account, over one CM connection: the game's
 /// Cloud record keeps the listing and view it adopts.
 pub(crate) struct SteamRemote<'a, C> {
+    pub(super) step: &'a mut Step,
     pub(super) cm: &'a mut C,
     pub(super) context: &'a mut Context,
     pub(super) config: &'a Config,
@@ -202,13 +209,16 @@ impl<C: CloudConnection> view::Remote for SteamRemote<'_, C> {
     const JOURNAL: &'static str = "steam-cm-autocloud";
 
     async fn list(&mut self) -> Result<SteamListing, Failure> {
+        *self.step = Step::Listing;
         let listing = self.cm.listing().await?;
         if listing.steam_id != self.steam_id || listing.app_id != self.config.app_id {
             return Err(Failure::Authentication);
         }
+        *self.step = Step::Paths;
         SteamListing::managed(listing, &self.context.paths()?)
     }
     async fn unchanged(&mut self, listing: &SteamListing) -> Result<bool, Failure> {
+        *self.step = Step::Listing;
         Ok(self.cm.listing().await? == listing.listing)
     }
     async fn fetch(
@@ -223,6 +233,7 @@ impl<C: CloudConnection> view::Remote for SteamRemote<'_, C> {
             .filter(|file| names.contains(file.name.as_str()))
             .cloned()
             .collect();
+        *self.step = Step::Download;
         self.cm
             .download_files(&files, |file, bytes| {
                 receive(&file.name, bytes).map_err(|_| CloudError::Storage)
@@ -235,6 +246,7 @@ impl<C: CloudConnection> view::Remote for SteamRemote<'_, C> {
         view: &RemoteView,
         vault: &Vault,
     ) -> Result<(), Failure> {
+        *self.step = Step::Paths;
         self.context.listing = listing.listing;
         self.context.remote = view.clone();
         self.context.refresh_bindings(vault.local())?;
@@ -247,6 +259,7 @@ impl<C: CloudConnection> view::Remote for SteamRemote<'_, C> {
         &mut self,
         change: view::Change<'_, Failure>,
     ) -> Result<view::Committed<SteamListing>, Failure> {
+        *self.step = Step::Upload;
         let mut uploads = Vec::new();
         for (name, file) in change.uploads() {
             uploads.push(CloudUpload {

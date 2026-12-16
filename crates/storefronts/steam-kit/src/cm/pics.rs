@@ -73,6 +73,46 @@ impl AppInfo {
         root.at(&["config", "installdir"]).and_then(kv::Kv::text)
     }
 
+    /// Older Windows games name an unflagged depot file in PICS. This is
+    /// only a lookup key, never a path to execute directly.
+    pub(crate) fn install_script(&self, platform: Platform) -> Option<String> {
+        if platform != Platform::Windows {
+            return None;
+        }
+        let root = self.tree.get("appinfo").unwrap_or(&self.tree);
+        let name = root.at(&["extended", "installscript"])?.text()?;
+        if name.contains(['\r', '\n']) {
+            return None;
+        }
+        obelisk_core::install::safe_relative_path(name)
+            .ok()?
+            .into_os_string()
+            .into_string()
+            .ok()
+    }
+
+    /// Some games, such as Liftoff, list the IDs of their DLC but publish
+    /// the depots in each DLC's own app info.
+    pub(crate) fn separate_dlc(&self) -> Vec<u32> {
+        let root = self.tree.get("appinfo").unwrap_or(&self.tree);
+        if number_at::<u32>(root, &["depots", "hasdepotsindlc"]) != Some(1) {
+            return Vec::new();
+        }
+        root.at(&["extended", "listofdlc"])
+            .and_then(kv::Kv::text)
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|id| id.trim().parse().ok())
+            .filter(|&id| id != 0 && id != self.app_id)
+            .collect()
+    }
+
+    pub(crate) fn is_dlc_of(&self, game: u32) -> bool {
+        self.common("type")
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("dlc"))
+            && self.common("parent").and_then(|id| id.parse().ok()) == Some(game)
+    }
+
     fn common(&self, field: &str) -> Option<&str> {
         let root = self.tree.get("appinfo").unwrap_or(&self.tree);
         root.at(&["common", field]).and_then(kv::Kv::text)
@@ -99,6 +139,13 @@ pub struct ContentLicenses {
 }
 
 impl ContentLicenses {
+    /// Some packages grant only the DLC app for its primary depot. An app
+    /// with the same ID as an untagged or secondary depot grants it nothing.
+    pub(crate) fn grants_depot(&self, depot: &DepotInfo) -> bool {
+        self.depots.contains(&depot.depot_id)
+            || (depot.dlc_app_id == Some(depot.depot_id) && self.apps.contains(&depot.depot_id))
+    }
+
     /// Fails when Steam left a package out: depot and DLC rights read
     /// without it would leave depots out of a download.
     pub(crate) fn complete(&self) -> Result<(), CmError> {

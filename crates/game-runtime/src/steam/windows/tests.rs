@@ -102,6 +102,64 @@ fn a_steam_installation_lists_the_steps_of_its_install_scripts() {
 }
 
 #[test]
+fn a_tropico_script_runs_once_only_when_the_installer_belongs_to_the_game() {
+    use std::os::unix::fs::symlink;
+    use wine::tests::calls;
+    let (_directory, root) = installation();
+    let locations = locations(&root);
+    let runtime = locations.voile.join("current");
+    record_calls(&runtime);
+    fs::create_dir_all(runtime.join("steam")).unwrap();
+    for name in CLIENTS {
+        fs::write(runtime.join("steam").join(name), name).unwrap();
+    }
+    let install = steam_game(&root);
+    let receipt = receipt(&install, 57690, "Tropico 4");
+    let windows = receipt.windows(&locations).unwrap().unwrap();
+    fs::create_dir_all(windows.prefix()).unwrap();
+    fs::write(windows.prefix().join("system.reg"), "").unwrap();
+    let ready = || {
+        windows
+            .ready(
+                &locations,
+                &target(&install.join("Game.exe"), &[]),
+                &Prefix { install: &install },
+            )
+            .unwrap();
+    };
+    fs::create_dir_all(install.join(".obelisk-content")).unwrap();
+    fs::write(
+        install.join(steam_kit::install_script::LIST),
+        "InstallScript.vdf",
+    )
+    .unwrap();
+    fs::write(
+        install.join("InstallScript.vdf"),
+        r#""InstallScript" { "Run Process" { "DirectX" {
+            "process 1" "%INSTALLDIR%\\DirectXRedist\\DXSETUP.exe"
+            "command 1" "/silent"
+        } } }"#,
+    )
+    .unwrap();
+    let outside = root.join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("DXSETUP.exe"), "program").unwrap();
+    let redist = install.join("DirectXRedist");
+    symlink(&outside, &redist).unwrap();
+    let logs = windows.prefix().parent().unwrap();
+    ready();
+    assert!(calls(logs).is_empty());
+    fs::remove_file(&redist).unwrap();
+    fs::rename(&outside, &redist).unwrap();
+    ready();
+    ready();
+    assert_eq!(
+        calls(logs),
+        [format!("{}/DXSETUP.exe /silent", redist.display())]
+    );
+}
+
+#[test]
 fn a_windows_launch_readies_the_installation_prefix_and_names_it_once() {
     let (_directory, root) = installation();
     let locations = locations(&root);
@@ -244,6 +302,45 @@ fn a_windows_game_saves_under_its_prefix_profile() {
         }
     );
     assert_eq!(cloud.platform().mask(), 1);
+}
+
+#[test]
+fn a_prefix_gets_fresh_steam_libraries_even_when_the_older_copies_are_read_only() {
+    use crate::wine::Storefront;
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_directory, root) = installation();
+    let config = config(&root);
+    let prefix = Prefix { install: &root };
+    let source = config.runtime.join("steam");
+    let copies = config.prefix.join("drive_c/Program Files (x86)/Steam");
+    fs::create_dir_all(&source).unwrap();
+    fs::create_dir_all(&copies).unwrap();
+    for name in CLIENTS {
+        fs::write(source.join(name), name).unwrap();
+        fs::write(copies.join(name), "old").unwrap();
+        fs::set_permissions(copies.join(name), fs::Permissions::from_mode(0o400)).unwrap();
+    }
+    prefix.furnish(&config).unwrap();
+    for name in CLIENTS {
+        assert_eq!(fs::read_to_string(copies.join(name)).unwrap(), name);
+    }
+}
+
+#[test]
+fn a_missing_steam_library_in_voile_is_reported_before_changing_the_prefix() {
+    use crate::wine::Storefront;
+
+    let (_directory, root) = installation();
+    let config = config(&root);
+    let source = config.runtime.join("steam");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join(CLIENTS[0]), "available").unwrap();
+    assert!(matches!(
+        (Prefix { install: &root }).furnish(&config),
+        Err(Error::WineIncomplete)
+    ));
+    assert!(!config.prefix.exists());
 }
 
 #[test]

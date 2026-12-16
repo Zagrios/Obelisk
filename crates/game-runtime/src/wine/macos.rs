@@ -3,7 +3,7 @@
 //! the signed Wine bundle.
 use super::{
     Adapter, Additions, Config, Engine, Facts, Furnisher, Game, Graphics, Prerequisite, Program,
-    Programs,
+    Programs, prerequisites,
 };
 use crate::{
     launch::Error,
@@ -11,16 +11,13 @@ use crate::{
 };
 use obelisk_core::launch::LaunchTarget;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::HashMap,
     fs,
     io::Read as _,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::Duration,
 };
 
-/// The prerequisites a prefix ran, one id per line.
-const PREREQUISITES: &str = "obelisk-prerequisites";
 /// The Wine Mono whose .NET registration the prefix holds.
 const MONO: &str = "obelisk-mono";
 /// The runtime's graphics backends whose DLLs the prefix holds placeholders
@@ -50,12 +47,8 @@ const fn system_folders(engine: Engine) -> [(&'static str, &'static str); 2] {
 const LOADER_LOG_BYTES: u64 = 1024 * 1024;
 /// D3DMetal's library, which its unix libraries load.
 const D3DMETAL_FRAMEWORK: &str = "lib/external/D3DMetal.framework/D3DMetal";
-/// Their output, rewritten by each launch that runs one.
-const PREREQUISITES_LOG: &str = "obelisk-prerequisites.log";
 /// The registry GStreamer keeps of the runtime's plugins.
 const GSTREAMER_REGISTRY: &str = "obelisk-gstreamer-registry.bin";
-/// An installer still running after this long is stopped.
-const PREREQUISITE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// Success, "a newer version is already installed" and "restart required".
 const INSTALLED: [i32; 3] = [0, 1638, 3010];
 /// DXMT's options, `key=value` each, separated by `;`.
@@ -188,6 +181,7 @@ impl Adapter for MacWine {
         &self,
         config: &Config,
         locations: &crate::Locations,
+        install: &Path,
         storefront: &dyn Furnisher,
     ) -> Result<(), Error> {
         let additions = storefront.additions();
@@ -201,7 +195,16 @@ impl Adapter for MacWine {
         if bridge {
             mach9::prepare_steam(config, &locations.home)?;
         }
-        install_prerequisites(config, &locations.home, &storefront.prerequisites_to_run()?)?;
+        if prerequisites::install(
+            &config.prefix,
+            install,
+            &storefront.prerequisites_to_run()?,
+            Some,
+            |step, log| run_prerequisite(config, &locations.home, step, log),
+        )? {
+            // The game must not start while an installer's processes still run.
+            wineserver(&config.runtime, &config.prefix, "-w")?;
+        }
         match config.log.parent() {
             Some(logs) => Ok(crate::files::private_directory(logs)?),
             None => Err(Error::Storage),
@@ -738,6 +741,16 @@ fn lost_placeholder(config: &Config) -> bool {
 /// The DLL's file name, when `line` of Wine's log says a program did not
 /// find it.
 fn dll_not_found(line: &str) -> Option<String> {
+    if let Some((_, forward)) =
+        line.split_once(":err:module:find_forwarded_export module not found for forward '")
+    {
+        let (module, _) = forward.split_once('.')?;
+        return (!module.is_empty()
+            && module
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')))
+        .then(|| format!("{}.dll", module.to_ascii_lowercase()));
+    }
     let (_, found) = line.split_once(":err:module:import_dll Library ")?;
     let (dll, _) = found.split_once(" (which is needed by ")?;
     (found.ends_with(") not found") && !dll.contains(['/', '\\'])).then(|| dll.to_ascii_lowercase())
@@ -793,63 +806,6 @@ fn unlink_home_folders(profile: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-/// The prerequisites `prefix` ran, as its record keeps them.
-fn ran_prerequisites(prefix: &Path) -> std::io::Result<BTreeSet<String>> {
-    match fs::read_to_string(prefix.join(PREREQUISITES)) {
-        Ok(text) => Ok(text.lines().map(str::to_owned).collect()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeSet::new()),
-        Err(error) => Err(error),
-    }
-}
-
-/// Records `ran` as the prerequisites `prefix` ran.
-fn record_prerequisites(prefix: &Path, ran: &BTreeSet<String>) -> std::io::Result<()> {
-    let text: Vec<_> = ran.iter().map(String::as_str).collect();
-    obelisk_core::write_atomic(&prefix.join(PREREQUISITES), text.join("\n").as_bytes())
-}
-
-/// Forgets the prerequisites `forget` picks among those `prefix` ran.
-pub(super) fn forget_prerequisites(
-    prefix: &Path,
-    forget: impl Fn(&str) -> bool,
-) -> std::io::Result<()> {
-    let mut ran = ran_prerequisites(prefix)?;
-    let before = ran.len();
-    ran.retain(|id| !forget(id));
-    if ran.len() == before {
-        return Ok(());
-    }
-    record_prerequisites(prefix, &ran)
-}
-
-/// Runs, in order, the prerequisites this prefix has not run yet. One that
-/// fails or outlasts its timeout runs again on the next launch; the game still
-/// starts, and may tell what it misses.
-fn install_prerequisites(
-    config: &Config,
-    home: &Path,
-    prerequisites: &[Prerequisite],
-) -> Result<(), Error> {
-    let mut ran = ran_prerequisites(&config.prefix)?;
-    let pending: Vec<_> = prerequisites
-        .iter()
-        .filter(|prerequisite| !prerequisite.id.contains('\n') && !ran.contains(&prerequisite.id))
-        .collect();
-    if pending.is_empty() {
-        return Ok(());
-    }
-    let log = fs::File::create(config.prefix.join(PREREQUISITES_LOG))?;
-    for prerequisite in pending {
-        if run_prerequisite(config, home, prerequisite, &log)? {
-            ran.insert(prerequisite.id.clone());
-            record_prerequisites(&config.prefix, &ran)?;
-        }
-    }
-    // The game must not start while an installer's processes still run.
-    wineserver(&config.runtime, &config.prefix, "-w")?;
-    Ok(())
-}
-
 /// Whether every program of `prerequisite` ran and reported success.
 fn run_prerequisite(
     config: &Config,
@@ -893,7 +849,7 @@ fn run_prerequisite(
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log.try_clone()?);
-        let code = super::wait(command.spawn()?, PREREQUISITE_TIMEOUT)?;
+        let code = super::wait(command.spawn()?, prerequisites::TIMEOUT)?;
         if code.is_none() {
             wineserver(&config.runtime, &config.prefix, "-k")?;
         }

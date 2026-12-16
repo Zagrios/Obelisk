@@ -56,17 +56,18 @@ pub(crate) fn locations(root: &Path) -> crate::Locations {
 /// placeholder.
 pub(crate) fn engine_runtime(locations: &crate::Locations) -> PathBuf {
     let runtime = locations.voile.join("current/linux");
-    for file in [
-        "engine/fexdarwin-run",
-        "wine/bin/wine",
-        "wine/lib/wine/x86_64-windows/nptunix.dll",
-    ] {
+    for file in ["engine/fexdarwin-run", "wine/bin/wine"] {
         fs::create_dir_all(runtime.join(file).parent().unwrap()).unwrap();
         fs::write(runtime.join(file), "").unwrap();
     }
+    let dlls = runtime.join("wine/lib/wine/x86_64-windows");
+    fs::create_dir_all(&dlls).unwrap();
+    for library in ["nptunix.dll", "advapi32.dll", "cryptbase.dll"] {
+        fs::write(dlls.join(library), pe()).unwrap();
+    }
     fs::create_dir_all(runtime.join("windows")).unwrap();
     for library in ["d3d11.dll", "dxgi.dll", "d3d12.dll"] {
-        fs::write(runtime.join("windows").join(library), library).unwrap();
+        fs::write(runtime.join("windows").join(library), pe()).unwrap();
     }
     runtime
 }
@@ -691,7 +692,7 @@ fn the_program_a_profile_names_instead_is_the_one_readied_and_the_one_started() 
     // The engine's prefix renders through Neptune's Direct3D.
     assert_eq!(
         fs::read(windows.prefix().join("drive_c/windows/system32/d3d11.dll")).unwrap(),
-        b"d3d11.dll"
+        pe()
     );
     // Without the profile, the publisher's program is neither readied nor
     // started.
@@ -716,6 +717,117 @@ fn the_program_a_profile_names_instead_is_the_one_readied_and_the_one_started() 
 }
 
 #[test]
+fn linux_runs_silent_directx_in_its_own_prefix_and_retries_only_a_failure() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let (_directory, root) = installation();
+    let locations = locations(&root);
+    let runtime = engine_runtime(&locations);
+    let (install, target) = game(&root);
+    let windows = windows_of(&locations, ELDEN_RING, &install);
+    fs::create_dir_all(windows.prefix().join("drive_c/windows/system32")).unwrap();
+    fs::write(windows.prefix().join("system.reg"), "registry").unwrap();
+    let runner = runtime.join("engine/run-with-timeout.sh");
+    fs::write(
+        &runner,
+        r#"#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+printf '%s\n' "$FEXDARWIN_BIND" "$@" >> calls
+if [ ! -f retried ]; then touch retried; exit 1; fi
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&runner, fs::Permissions::from_mode(0o700)).unwrap();
+    let redist = install.join("_CommonRedist/DirectX/Jun 2010");
+    fs::create_dir_all(&redist).unwrap();
+    let setup = redist.join("DXSETUP.exe");
+    let outside = root.join("DXSETUP.exe");
+    fs::write(&outside, "outside").unwrap();
+    symlink(&outside, &setup).unwrap();
+    let step = |name: &str, path: &Path, args: &str| Prerequisite {
+        id: name.into(),
+        programs: vec![(path.into(), args.into())],
+    };
+    let storefront = Plain {
+        prerequisites: vec![
+            step("DX", &setup, "/silent"),
+            step("UI", &setup, "/interactive"),
+            step("other", &install.join("Game.exe"), "/silent"),
+            step("external", &outside, "/silent"),
+        ],
+    };
+    let ready = || windows.ready(&locations, &target, &storefront).unwrap();
+    let record = windows.prefix().join("obelisk-prerequisites");
+    let calls = runtime.join("engine/calls");
+    ready();
+    assert!(!calls.exists(), "links must never escape the guest mount");
+    fs::remove_file(&setup).unwrap();
+    fs::write(&setup, "DX").unwrap();
+    ready();
+    assert!(!record.exists(), "a failure must remain pending");
+    ready();
+    assert_eq!(fs::read_to_string(record).unwrap(), "DX");
+    ready();
+    let calls = fs::read_to_string(calls).unwrap();
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|l| *l == "/opt/game/_CommonRedist/DirectX/Jun 2010/DXSETUP.exe")
+            .count(),
+        2
+    );
+    assert!(calls.contains(&format!("/opt/game={}", install.display())));
+    assert!(calls.contains("WINEPREFIX=/home/user/prefix"));
+    assert!(!calls.contains("/interactive"));
+    assert!(!calls.contains("Game.exe"));
+}
+
+#[test]
+fn linux_restores_cryptbase_without_resetting_the_prefix_or_following_links() {
+    use std::os::unix::fs::{MetadataExt, symlink};
+    let (_directory, root) = installation();
+    let locations = locations(&root);
+    let runtime = engine_runtime(&locations);
+    let (install, target) = game(&root);
+    let windows = windows_of(&locations, ELDEN_RING, &install);
+    let system = windows.prefix().join("drive_c/windows/system32");
+    fs::create_dir_all(&system).unwrap();
+    let registry = windows.prefix().join("system.reg");
+    fs::write(&registry, "my settings").unwrap();
+    let carried = runtime.join("wine/lib/wine/x86_64-windows/cryptbase.dll");
+    fs::write(&carried, pe()).unwrap();
+    let copy = system.join("cryptbase.dll");
+    let ready = || windows.ready(&locations, &target, &Plain::default());
+    ready().unwrap();
+    let d3d = system.join("d3d11.dll");
+    let original = fs::metadata(&d3d).unwrap().ino();
+    assert_eq!(fs::read(&copy).unwrap(), pe());
+    fs::write(&copy, "truncated").unwrap();
+    ready().unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), pe());
+    assert_eq!(fs::metadata(&d3d).unwrap().ino(), original);
+    fs::write(&d3d, "outdated").unwrap();
+    // Both PE headers and the full section table survived a short write.
+    let mut partial = pe();
+    partial.pop();
+    fs::write(&copy, partial).unwrap();
+    ready().unwrap();
+    assert_eq!(fs::metadata(&copy).unwrap().len(), pe().len() as u64);
+    assert_eq!(fs::read(&d3d).unwrap(), pe());
+    let mut native = pe();
+    native.extend(b"native");
+    fs::write(&copy, &native).unwrap();
+    ready().unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), native);
+    fs::remove_file(&copy).unwrap();
+    symlink(&registry, &copy).unwrap();
+    assert!(matches!(ready(), Err(Error::Storage)));
+    assert_eq!(fs::read_to_string(&registry).unwrap(), "my settings");
+    fs::remove_file(&carried).unwrap();
+    assert!(matches!(ready(), Err(Error::WineIncomplete)));
+}
+
+#[test]
 fn a_runtime_that_lost_a_library_readies_no_game_and_a_prefix_without_neptune_s_gets_the_runtime_s()
 {
     let (_directory, root) = installation();
@@ -735,7 +847,7 @@ fn a_runtime_that_lost_a_library_readies_no_game_and_a_prefix_without_neptune_s_
         fs::remove_file(lost).unwrap();
         assert!(matches!(ready(), Err(Error::WineIncomplete)));
         assert!(!windows.prefix().exists());
-        fs::write(lost, "the runtime's").unwrap();
+        fs::write(lost, pe()).unwrap();
     }
 
     // The runtime is whole again, and the prefix it made while it was not
@@ -743,12 +855,14 @@ fn a_runtime_that_lost_a_library_readies_no_game_and_a_prefix_without_neptune_s_
     fs::create_dir_all(copy.parent().unwrap()).unwrap();
     fs::write(windows.prefix().join("system.reg"), "registry").unwrap();
     ready().unwrap();
-    assert_eq!(fs::read(&copy).unwrap(), b"the runtime's");
+    assert_eq!(fs::read(&copy).unwrap(), pe());
 
     // The copy Wine made is left as it is.
-    fs::write(&copy, "wine's").unwrap();
+    let mut existing = pe();
+    existing.extend(b"wine's");
+    fs::write(&copy, &existing).unwrap();
     ready().unwrap();
-    assert_eq!(fs::read(&copy).unwrap(), b"wine's");
+    assert_eq!(fs::read(&copy).unwrap(), existing);
 }
 
 #[test]
@@ -1520,6 +1634,17 @@ fn carried(config: &Config, folder: &str, dll: &str) {
 }
 
 #[test]
+fn a_missing_forwarded_dll_triggers_a_rosetta_prefix_update() {
+    let (_directory, root) = installation();
+    let config = recording_runtime(&root);
+    carried(&config, "lib/wine/x86_64-windows", "cryptbase.dll");
+    prefix_after_a_launch_without(&config, &root, "unrelated.dll");
+    fs::write(&config.log, r#"0024:err:module:find_forwarded_export module not found for forward 'cryptbase.SystemFunction036' used by L"C:\\windows\\system32\\advapi32.dll""#).unwrap();
+    prepare_plain(&config, &root);
+    assert_eq!(calls(&root), ["wineboot --init", "wineboot --update"]);
+}
+
+#[test]
 fn a_placeholder_a_launch_found_missing_comes_back_before_the_next_one() {
     let (_directory, root) = installation();
     let config = recording_runtime(&root);
@@ -2280,7 +2405,7 @@ fn the_arm64_engine_keeps_its_own_prefix_and_refuses_steam_without_its_bridge() 
     let locations = locations(root.path());
     for storefront in [&Behind as &dyn super::Furnisher, &Client] {
         assert_eq!(
-            adapter.ready(&config, &locations, storefront),
+            adapter.ready(&config, &locations, root.path(), storefront),
             Err(Error::WineUnavailable)
         );
     }

@@ -13,7 +13,10 @@
 //! in `current` takes precedence.
 //!
 //! The Linux and ARM engines live inside that same release, in linux/ and arm64/.
-use crate::runtimes::{Standing, Update};
+use crate::{
+    runtimes::{Standing, Update},
+    wine::{Engine, linux_engine::missing_libraries},
+};
 use obelisk_core::transfer::CancelToken;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -306,29 +309,47 @@ impl Offer {
     }
 }
 
-/// What a launch makes of the runtimes in `root`, for a game whose profile
-/// needs `minimum` or a newer release. A newer release comes with what each
+/// What a Windows game needs from Voile, after applying Launch settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Requirement {
+    pub engine: Engine,
+    pub minimum: Option<&'static str>,
+}
+
+/// What a launch makes of the runtimes in `root`. A newer release comes with what each
 /// release newer than the one in place brings, up to it, newest first.
-pub(crate) fn standing(root: &Path, minimum: Option<&str>) -> Standing {
+pub(crate) fn standing(root: &Path, game: Option<Requirement>) -> Standing {
     if development(root).is_some() {
         return Standing::Current;
     }
     let offer = Offer::read(root);
-    let Some((installed, _)) = newest(root, &offer) else {
+    let Some((installed, current)) = newest(root, &offer) else {
         return Standing::Missing;
     };
     let version = offer.wanted().version;
     let Some(wanted) = numbers(&version) else {
         return Standing::Current;
     };
-    if installed >= wanted {
+    if installed > wanted {
+        // Never downgrade to repair a release absent from the cached feed.
         return Standing::Current;
+    }
+    let damaged = game.is_some_and(|game| game.engine == Engine::Linux)
+        && !missing_libraries(&current.join(LINUX)).is_empty();
+    if installed == wanted {
+        return if damaged {
+            Standing::Missing
+        } else {
+            Standing::Current
+        };
     }
     // A game that needs a newer release cannot skip the one wanted, when that
     // one is enough.
-    let required = minimum
-        .and_then(numbers)
-        .is_some_and(|minimum| installed < minimum && wanted >= minimum);
+    let required = damaged
+        || game
+            .and_then(|game| game.minimum)
+            .and_then(numbers)
+            .is_some_and(|minimum| installed < minimum && wanted >= minimum);
     let mut newer: Vec<_> = offer
         .runnable()
         .filter(|(order, _)| *order > installed && *order <= wanted)
@@ -410,15 +431,36 @@ impl Install {
             return Ok(development);
         }
         let destination = root.join(&release.version);
-        if holds(&destination, &release.version) {
+        let present = holds(&destination, &release.version);
+        let lost = if present {
+            missing_libraries(&destination.join(LINUX))
+        } else {
+            Vec::new()
+        };
+        if present && lost.is_empty() {
             return Ok(destination);
         }
         let extracted = self.extract(root, release, archive).await?;
         let runtime = extracted.path().join(format!("voile-{}", release.version));
-        if !holds(&runtime, &release.version) {
+        if !holds(&runtime, &release.version) || !missing_libraries(&runtime.join(LINUX)).is_empty()
+        {
             return Err(Failure::Damaged);
         }
         tokio::task::spawn_blocking(move || {
+            if present {
+                // Another game may still be running from this release.
+                // Publish only missing libraries, with no remove/rename gap.
+                for relative in lost {
+                    let bytes = fs::read(runtime.join(LINUX).join(&relative))?;
+                    obelisk_core::install::write_cached_file(
+                        &destination,
+                        &Path::new(LINUX).join(relative),
+                        &bytes,
+                    )
+                    .map_err(|_| Failure::Storage)?;
+                }
+                return Ok(destination);
+            }
             if destination.exists() {
                 fs::remove_dir_all(&destination)?;
             }

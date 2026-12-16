@@ -973,6 +973,85 @@ final class SteamPresentationTests: XCTestCase {
     }
 
     @MainActor
+    func testReturningNetworkRestoresTheSavedSessionBehindAnUnscannedQRCode() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let keychain = FixtureCredentialStore()
+        let session = FixtureSteamSession(games: fixtureGames, details: FixtureResponses<DetailsRequest, SteamGameDetails>())
+        let model = SteamModel(directory: root, keychain: keychain, connect: { _ in
+            if await keychain.loadCount == 1 { throw SteamError.Failure(reason: "backend.steam.cm.timeout") }
+            return session
+        }, news: { _ in [] }, beginLogin: { _ in
+            FixtureLogin(qrUrl: "https://s.team/q/fallback", failsPolling: true)
+        })
+
+        await model.start()
+        try await eventually { model.qrURL != nil }
+        NotificationCenter.default.post(name: NetworkPath.restored, object: nil)
+
+        try await eventually { model.isConnected }
+        let reads = await keychain.loadCount
+        XCTAssertEqual(reads, 2)
+        XCTAssertNil(model.qrURL)
+        XCTAssertNil(model.qrError)
+        XCTAssertNil(model.errorMessage)
+        model.signOut()
+        model.retire()
+    }
+
+    @MainActor
+    func testReturningNetworkDoesNotInterruptAScannedQRCode() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let keychain = FixtureCredentialStore()
+        let session = FixtureSteamSession(games: fixtureGames, details: FixtureResponses<DetailsRequest, SteamGameDetails>())
+        let scanned = SteamCredentials(accountName: "Scanned", steamId: 42, refreshToken: "fixture")
+        let model = SteamModel(directory: root, keychain: keychain, connect: { credentials in
+            guard credentials.accountName == scanned.accountName else {
+                throw SteamError.Failure(reason: "backend.steam.cm.timeout")
+            }
+            return session
+        }, news: { _ in [] }, beginLogin: { _ in
+            FixtureLogin(qrUrl: "https://s.team/q/fallback", credentials: scanned, remoteInteraction: true)
+        })
+
+        await model.start()
+        try await eventually { model.challenge?.remoteInteraction == true }
+        NotificationCenter.default.post(name: NetworkPath.restored, object: nil)
+
+        try await eventually { model.isConnected }
+        let reads = await keychain.loadCount
+        XCTAssertEqual(reads, 1)
+        model.signOut()
+        model.retire()
+    }
+
+    @MainActor
+    func testReturningNetworkRetriesAnInterruptedQRCodeWithoutResendingThePassword() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let starts = FixtureLoginStarts()
+        let model = SteamModel(directory: root, keychain: FixtureCredentialStore(value: nil),
+                               connect: { _ in throw FixtureFailure.timeout }, news: { _ in [] },
+                               beginLogin: { start in
+                                   await starts.record(start)
+                                   if await starts.all.count <= 2 {
+                                       throw SteamError.Failure(reason: "backend.steam.auth.network")
+                                   }
+                                   return FixtureLogin(qrUrl: "https://s.team/q/fallback", failsPolling: true)
+                               })
+
+        model.signIn(account: "account", password: "fixture")
+        try await eventually { model.qrError != nil }
+        NotificationCenter.default.post(name: NetworkPath.restored, object: nil)
+        try await eventually { model.qrURL != nil }
+
+        let calls = await starts.all
+        XCTAssertEqual(calls, [.credentials(account: "account", password: "fixture"), .qr, .qr])
+        XCTAssertNil(model.qrError)
+    }
+
+    @MainActor
     func testCredentialSignInSubmitsSteamGuardAndConnects() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let details = FixtureResponses<DetailsRequest, SteamGameDetails>()
@@ -994,6 +1073,7 @@ final class SteamPresentationTests: XCTestCase {
         XCTAssertFalse(model.isConnected, "Steam Guard must gate the session")
 
         model.submitGuard("12345")
+        NotificationCenter.default.post(name: NetworkPath.restored, object: nil)
         try await eventually(timeout: .seconds(10)) { model.isConnected }
         XCTAssertEqual(login.submittedKinds, [.deviceCode])
         let recorded = await starts.all
@@ -1198,8 +1278,10 @@ private final class FixtureLogin: SteamLoginProtocol, @unchecked Sendable {
     private var submissions: [SteamGuardKind] = []
 
     init(qrUrl: String? = nil, confirmations: [SteamGuardMethod] = [], credentials: SteamCredentials? = nil,
-         guardRequired: Bool = false, failsPolling: Bool = false, pollIntervalMs: UInt32 = 1) {
-        snapshot = SteamChallenge(qrUrl: qrUrl, confirmations: confirmations, pollIntervalMs: pollIntervalMs, remoteInteraction: false)
+         guardRequired: Bool = false, failsPolling: Bool = false, pollIntervalMs: UInt32 = 1,
+         remoteInteraction: Bool = false) {
+        snapshot = SteamChallenge(qrUrl: qrUrl, confirmations: confirmations, pollIntervalMs: pollIntervalMs,
+                                  remoteInteraction: remoteInteraction)
         self.credentials = credentials
         self.guardRequired = guardRequired
         self.failsPolling = failsPolling

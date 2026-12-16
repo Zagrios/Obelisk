@@ -8,7 +8,7 @@ use std::{
 };
 
 fn lock_file(root: &Path, name: &str) -> Result<File, Error> {
-    crate::files::private_directory(root).map_err(|_| Error::Storage)?;
+    crate::files::private_directory(root)?;
     let path = root.join(name);
     if fs::symlink_metadata(&path).is_ok_and(|m| !m.file_type().is_file()) {
         return Err(Error::Storage);
@@ -38,7 +38,7 @@ pub(crate) fn owner_released(root: &Path, starting: File) -> Result<File, Error>
     let owner = lock_file(root, "owner.lock")?;
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
-        let result = owner.lock().map_err(|_| Error::Storage);
+        let result = owner.lock().map_err(Error::from);
         drop(owner);
         let _ = send.send(result.map(|()| starting));
     });

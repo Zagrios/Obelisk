@@ -386,7 +386,7 @@ impl<N: Network> saves::Storefront for Content<N> {
         found.map(Some)
     }
     fn capture_lost() -> String {
-        Error::Session.to_string()
+        Error::Failed.to_string()
     }
     /// The configuration the game's record names, with this Obelisk's paths.
     fn recorded(&self, saved: Option<Configuration>) -> Result<Configuration, Failure> {

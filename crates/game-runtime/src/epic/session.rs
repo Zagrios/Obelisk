@@ -173,7 +173,7 @@ impl<R: CloudRemote> Storefront for Adapter<R> {
     async fn connect(&mut self, _: &Arc<Control>) -> Result<()> {
         // The authenticated session, never a remembered account.
         if self.api.account_id().await? != self.account {
-            return Err(Error::Session);
+            return Err(Error::AccountMismatch);
         }
         Ok(())
     }
