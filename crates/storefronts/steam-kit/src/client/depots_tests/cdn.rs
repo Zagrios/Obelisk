@@ -29,6 +29,11 @@ pub(super) struct Held {
 }
 
 impl Held {
+    pub(super) fn with_file(mut self, name: &str, bytes: &[u8]) -> Self {
+        self.files.push((name.into(), vec![bytes.to_vec()]));
+        self
+    }
+
     /// A depot of one data file, which no other depot holds.
     pub(super) fn data(depot: u32, manifest: u64, key_app: u32) -> Self {
         let bytes = format!("depot {depot} at {manifest}").into_bytes();

@@ -73,6 +73,24 @@ impl AppInfo {
         root.at(&["config", "installdir"]).and_then(kv::Kv::text)
     }
 
+    /// Older Windows games name an unflagged depot file in PICS. This is
+    /// only a lookup key, never a path to execute directly.
+    pub(crate) fn install_script(&self, platform: Platform) -> Option<String> {
+        if platform != Platform::Windows {
+            return None;
+        }
+        let root = self.tree.get("appinfo").unwrap_or(&self.tree);
+        let name = root.at(&["extended", "installscript"])?.text()?;
+        if name.contains(['\r', '\n']) {
+            return None;
+        }
+        obelisk_core::install::safe_relative_path(name)
+            .ok()?
+            .into_os_string()
+            .into_string()
+            .ok()
+    }
+
     /// Some games, such as Liftoff, list the IDs of their DLC but publish
     /// the depots in each DLC's own app info.
     pub(crate) fn separate_dlc(&self) -> Vec<u32> {

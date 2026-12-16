@@ -123,6 +123,7 @@ pub(crate) struct AppSpec {
     launches: Vec<(String, String)>,
     depots: Vec<DepotSpec>,
     dlcs: Vec<u32>,
+    install_script: Option<String>,
     parent: Option<u32>,
     /// Its branches: name, build id, when it was updated, password required.
     branches: Vec<(String, u64, i64, bool)>,
@@ -138,6 +139,7 @@ impl AppSpec {
             launches: Vec::new(),
             depots: Vec::new(),
             dlcs: Vec::new(),
+            install_script: None,
             parent: None,
             branches: Vec::new(),
         }
@@ -183,6 +185,11 @@ impl AppSpec {
         self
     }
 
+    pub(crate) fn install_script(mut self, name: &str) -> Self {
+        self.install_script = Some(name.into());
+        self
+    }
+
     pub(crate) fn dlc_of(mut self, parent: u32) -> Self {
         self.parent = Some(parent);
         self
@@ -201,6 +208,10 @@ impl AppSpec {
             write!(text, r#" "type" "DLC" "parent" "{parent}""#).unwrap();
         }
         text.push_str(" }");
+        text.push_str(r#" "extended" {"#);
+        if let Some(script) = &self.install_script {
+            write!(text, r#" "installscript" "{script}""#).unwrap();
+        }
         if !self.dlcs.is_empty() {
             let ids = self
                 .dlcs
@@ -208,9 +219,9 @@ impl AppSpec {
                 .map(u32::to_string)
                 .collect::<Vec<_>>()
                 .join(",");
-            write!(text, r#" "extended" {{ "listofdlc" "{ids}" }}"#).unwrap();
+            write!(text, r#" "listofdlc" "{ids}""#).unwrap();
         }
-        text.push_str(r#" "config" { "launch" {"#);
+        text.push_str(r#" } "config" { "launch" {"#);
         for (index, (executable, oslist)) in self.launches.iter().enumerate() {
             write!(
                 text,

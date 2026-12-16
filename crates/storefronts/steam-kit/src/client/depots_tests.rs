@@ -1162,6 +1162,84 @@ mod download {
     use super::*;
 
     #[tokio::test]
+    async fn a_pics_install_script_must_belong_to_an_installed_windows_depot() {
+        let windows = Held::data(101, 1001, GAME)
+            .with_file("game.exe", b"program")
+            .with_file("InstallScript.vdf", b"script");
+        let cdn = holding(&[windows]);
+        let (client, mut steam) = account_served_by(&cdn).await;
+        steam.world.replace_app(
+            windows_game(GAME, "Tropico 4")
+                .depot(windows_depot(101).manifest(1001))
+                .install_script("installscript.vdf"),
+        );
+        let parent = tempfile::tempdir().unwrap();
+        let receipt = download(&client, &mut steam, GAME, Platform::Windows, parent.path())
+            .await
+            .unwrap();
+        let path = Path::new(&receipt.directory);
+        let list = path.join(crate::install_script::LIST);
+        assert_eq!(std::fs::read_to_string(&list).unwrap(), "InstallScript.vdf");
+
+        let keys = steam.depot_keys();
+        steam
+            .during(client.launch_plan(GAME, Platform::Windows, path))
+            .await
+            .unwrap();
+        assert_eq!(steam.depot_keys(), keys, "already listed");
+
+        // A pre-upgrade Transfer recorded only files with the manifest flag.
+        // An older installation can also predate the list itself.
+        for contents in [Some(""), None] {
+            if let Some(text) = contents {
+                std::fs::write(&list, text).unwrap();
+            } else {
+                std::fs::remove_file(&list).unwrap();
+            }
+            steam
+                .during(client.launch_plan(GAME, Platform::Windows, path))
+                .await
+                .unwrap();
+            assert_eq!(std::fs::read_to_string(&list).unwrap(), "InstallScript.vdf");
+        }
+
+        std::fs::write(&list, "").unwrap();
+        std::fs::write(path.join("InstallScript.vdf"), "not the script").unwrap();
+        steam
+            .during(client.launch_plan(GAME, Platform::Windows, path))
+            .await
+            .unwrap();
+        assert!(std::fs::read(&list).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_pics_install_script_in_an_unselected_depot_is_not_listed() {
+        let cdn = holding(&[Held::data(101, 1001, GAME).with_file("game.exe", b"program")]);
+        let (client, mut steam) = account_served_by(&cdn).await;
+        steam.world.replace_app(
+            windows_game(GAME, "Game")
+                .depot(windows_depot(101).manifest(1001))
+                .depot(windows_depot(104).language("french").manifest(1004))
+                .install_script("data/104.bin"),
+        );
+        let parent = tempfile::tempdir().unwrap();
+        let receipt = download(&client, &mut steam, GAME, Platform::Windows, parent.path())
+            .await
+            .unwrap();
+        assert!(
+            std::fs::read(Path::new(&receipt.directory).join(crate::install_script::LIST))
+                .unwrap()
+                .is_empty()
+        );
+        let keys = steam.depot_keys();
+        steam
+            .during(client.launch_plan(GAME, Platform::Windows, Path::new(&receipt.directory)))
+            .await
+            .unwrap();
+        assert_eq!(steam.depot_keys(), keys, "no local script to recover");
+    }
+
+    #[tokio::test]
     async fn a_dlc_can_list_its_primary_depot_only_in_its_own_app_info() {
         let depots = [Held::data(101, 1001, GAME), Held::data(DLC, 1002, GAME)];
         let cdn = holding(&depots);
