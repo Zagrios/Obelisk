@@ -2,7 +2,9 @@ use super::{
     Failure,
     store::{Context, directory},
 };
-use std::path::PathBuf;
+use crate::files::safe_storage_path;
+use cloud_vault::{Bindings, Manifest, SelectedFile};
+use std::{collections::BTreeSet, path::PathBuf};
 use steam_kit::cloud::{
     AutoCloudPaths, CloudError, CloudFile, CloudMetadata, LocalCloudFile, SdkCloudPaths,
 };
@@ -50,26 +52,104 @@ pub(super) fn auto_only(metadata: &CloudMetadata) -> bool {
                 .any(|key| metadata.field(key).and_then(CloudMetadata::text) == Some("0")))
 }
 
-pub(super) enum Paths {
+/// Steam keeps exact remote names. The local filesystem can give two
+/// different names the same destination, even before either file exists.
+#[derive(Default)]
+struct Destinations {
+    bindings: Bindings,
+    folded: BTreeSet<String>,
+}
+
+impl Destinations {
+    fn insert(&mut self, name: &str, path: PathBuf, platforms: u32) -> Result<(), Failure> {
+        // Match the vault's conservative check for case variants. It still
+        // checks physical aliases and ownership before touching any save.
+        if !self.folded.insert(path.to_string_lossy().to_lowercase()) {
+            return Err(Failure::AmbiguousPaths);
+        }
+        self.bindings
+            .insert(name.into(), SelectedFile { path, platforms });
+        Ok(())
+    }
+}
+
+/// One game's path rules and the account snapshot they must also place.
+pub(super) struct Projection<'a> {
+    paths: Paths,
+    mask: u32,
+    local: Option<&'a Manifest>,
+}
+
+impl Projection<'_> {
+    /// Select live files for transfer without scanning the installation.
+    pub(super) fn managed(&self, files: &[CloudFile]) -> Result<Vec<usize>, Failure> {
+        let mut managed = Vec::new();
+        let mut selected = Destinations::default();
+        for (index, file) in files.iter().enumerate() {
+            if file.persist_state == 0
+                && let Some(path) = self.paths.destination(&file.name, file.platforms)?
+            {
+                // A malformed listing on its own still allows offline play.
+                selected
+                    .insert(&file.name, path, file.platforms)
+                    .map_err(|_| CloudError::Invalid("aliased Cloud destination"))?;
+                managed.push(index);
+            }
+        }
+        self.include_archive(files, &mut selected)?;
+        Ok(managed)
+    }
+
+    /// Local discovery also sees the native index and recreated saves.
+    fn bindings(&self, files: &[CloudFile]) -> Result<Bindings, Failure> {
+        let mut selected = Destinations::default();
+        for file in self.paths.local_files(files)? {
+            selected.insert(&file.name, file.path, file.platforms)?;
+        }
+        self.include_archive(files, &mut selected)?;
+        for binding in selected.bindings.values() {
+            safe_storage_path(&binding.path)?;
+        }
+        Ok(selected.bindings)
+    }
+
+    /// Keep the complete snapshot for account switches. A newer listing
+    /// that excludes a file from this platform takes precedence.
+    fn include_archive(
+        &self,
+        files: &[CloudFile],
+        selected: &mut Destinations,
+    ) -> Result<(), Failure> {
+        let Some(local) = self.local else {
+            return Ok(());
+        };
+        let mut foreign = BTreeSet::new();
+        for file in files {
+            if file.platforms & self.mask == 0
+                && let Some(path) = self.paths.destination(&file.name, self.mask)?
+            {
+                foreign.insert(path);
+            }
+        }
+        for (name, file) in &local.0 {
+            if !selected.bindings.contains_key(name)
+                && let Some(path) = self.paths.destination(name, file.platforms)?
+                && !foreign.contains(&path)
+            {
+                selected.insert(name, path, file.platforms)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+enum Paths {
     Auto(AutoCloudPaths),
     Sdk(SdkCloudPaths),
     Mixed(AutoCloudPaths, SdkCloudPaths),
 }
 impl Paths {
-    pub fn existing_file(&self, file: &CloudFile) -> Result<Option<PathBuf>, CloudError> {
-        Ok(match self {
-            Self::Auto(p) => p.existing_file(file)?,
-            Self::Sdk(p) => p.existing_file(file)?,
-            Self::Mixed(auto, sdk) => {
-                if file.name.starts_with('%') {
-                    auto.existing_file(file)?
-                } else {
-                    sdk.existing_file(file)?
-                }
-            }
-        })
-    }
-    pub fn destination(&self, name: &str, platforms: u32) -> Result<Option<PathBuf>, CloudError> {
+    fn destination(&self, name: &str, platforms: u32) -> Result<Option<PathBuf>, CloudError> {
         Ok(match self {
             Self::Auto(p) => p.destination(name, platforms)?,
             Self::Sdk(p) => p.destination(name, platforms)?,
@@ -82,7 +162,7 @@ impl Paths {
             }
         })
     }
-    pub fn local_files(&self, files: &[CloudFile]) -> Result<Vec<LocalCloudFile>, CloudError> {
+    fn local_files(&self, files: &[CloudFile]) -> Result<Vec<LocalCloudFile>, CloudError> {
         Ok(match self {
             Self::Auto(p) => p.local_files(files)?,
             Self::Sdk(p) => p.local_files(files)?,
@@ -97,6 +177,40 @@ impl Paths {
     }
 }
 impl Context {
+    pub(super) fn projection<'a>(
+        &self,
+        local: Option<&'a Manifest>,
+    ) -> Result<Projection<'a>, Failure> {
+        Ok(Projection {
+            paths: self.paths()?,
+            mask: self.config.platform().mask(),
+            local,
+        })
+    }
+
+    fn paths(&self) -> Result<Paths, Failure> {
+        // RemoteStorage files live in the macOS Steam engine's storage, whatever
+        // the game's platform: a Windows game reaches it through lsteamclient.
+        if self.metadata.field("savefiles").is_none() {
+            return Ok(Paths::Sdk(self.sdk_paths()?));
+        }
+        let auto = AutoCloudPaths::new(
+            &self.metadata,
+            self.account_id,
+            &self.config.platform(),
+            &self.config.install,
+        )?;
+        if auto_only(&self.metadata) {
+            Ok(Paths::Auto(auto))
+        } else {
+            Ok(Paths::Mixed(auto, self.sdk_paths()?))
+        }
+    }
+    pub fn refresh_bindings(&mut self, local: Option<&Manifest>) -> Result<(), Failure> {
+        self.bindings = self.projection(local)?.bindings(&self.listing.files)?;
+        Ok(())
+    }
+
     pub fn sdk_home(&self) -> Result<PathBuf, Failure> {
         directory(&self.config, self.account_id)?;
         let name = self

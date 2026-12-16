@@ -589,10 +589,9 @@ impl Client {
         Ok(games)
     }
 
-    /// The game's depots as both the download and the installed app see
-    /// them. Keep the PICS cache as Steam sent it, independent of licenses.
+    /// The game and its depots, reusing the last PICS read while fresh.
     async fn app_info(&self, app_id: u32) -> Result<Arc<AppInfo>, ClientError> {
-        let mut app = match self.cached_app(app_id) {
+        let app = match self.cached_app(app_id) {
             Some(app) => app,
             None => {
                 let app = Arc::new(self.cm.app_info(app_id).await?);
@@ -600,6 +599,13 @@ impl Client {
                 app
             }
         };
+        self.with_dlc_depots(app).await
+    }
+
+    /// Include the depots the game's DLC list separately, whether the
+    /// game's own PICS information came from the cache or a fresh launch
+    /// query. Keep the cache as Steam sent it, independent of licenses.
+    async fn with_dlc_depots(&self, mut app: Arc<AppInfo>) -> Result<Arc<AppInfo>, ClientError> {
         let mut ids = app.separate_dlc();
         if ids.is_empty() {
             return Ok(app);
@@ -610,7 +616,7 @@ impl Client {
         let dlcs = self.cached_app_infos(&ids).await?;
         let mut listed: HashSet<_> = app.depots.iter().map(|d| d.depot_id).collect();
         for id in ids {
-            let Some(dlc) = dlcs.get(&id).filter(|dlc| dlc.is_dlc_of(app_id)) else {
+            let Some(dlc) = dlcs.get(&id).filter(|dlc| dlc.is_dlc_of(app.app_id)) else {
                 continue;
             };
             for depot in &dlc.depots {
@@ -827,7 +833,7 @@ impl Client {
         if let Some(script) = app.install_script(platform)
             && let Some(mut list) = install_script::missing_from(directory, &script)
             && let Some(name) = self
-                .recover_script(&app, &owned, receipt, directory, &script)
+                .recover_script(app, &owned, receipt, directory, &script)
                 .await
         {
             list.push(name);
@@ -841,14 +847,15 @@ impl Client {
     /// leave the list alone until the next Transfer verifies the files.
     async fn recover_script(
         &self,
-        app: &AppInfo,
+        app: Arc<AppInfo>,
         owned: &ContentLicenses,
         receipt: &Installation,
         directory: &Path,
         script: &str,
     ) -> Option<String> {
+        let app = self.with_dlc_depots(app).await.ok()?;
         let selection = Selection::on(
-            app,
+            &app,
             owned,
             receipt.platform,
             &receipt.language,

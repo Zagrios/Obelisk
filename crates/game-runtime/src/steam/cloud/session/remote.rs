@@ -1,4 +1,4 @@
-use super::super::paths::Paths;
+use super::super::paths::Projection;
 use super::*;
 use crate::cloud::view::{self, Listed};
 use cloud_vault::RemoteView;
@@ -150,21 +150,8 @@ pub(crate) struct SteamListing {
 }
 
 impl SteamListing {
-    /// `paths.existing_file` decides which files Obelisk manages; it also
-    /// leaves out persist-state files.
-    pub(super) fn managed(listing: CloudListing, paths: &Paths) -> Result<Self, Failure> {
-        let mut managed = Vec::new();
-        let mut destinations = BTreeSet::new();
-        for (index, file) in listing.files.iter().enumerate() {
-            if let Some(path) = paths.existing_file(file)? {
-                // The vault rejects case variants even for new files. Catch
-                // these here while the path and transfer are still known.
-                if !destinations.insert(path.to_string_lossy().to_lowercase()) {
-                    return Err(CloudError::Invalid("aliased Cloud destination").into());
-                }
-                managed.push(index);
-            }
-        }
+    fn managed(listing: CloudListing, projection: &Projection<'_>) -> Result<Self, Failure> {
+        let managed = projection.managed(&listing.files)?;
         Ok(Self { listing, managed })
     }
 
@@ -208,14 +195,14 @@ impl<C: CloudConnection> view::Remote for SteamRemote<'_, C> {
     type Listing = SteamListing;
     const JOURNAL: &'static str = "steam-cm-autocloud";
 
-    async fn list(&mut self) -> Result<SteamListing, Failure> {
+    async fn list(&mut self, local: Option<&Manifest>) -> Result<SteamListing, Failure> {
         *self.step = Step::Listing;
         let listing = self.cm.listing().await?;
         if listing.steam_id != self.steam_id || listing.app_id != self.config.app_id {
             return Err(Failure::Authentication);
         }
         *self.step = Step::Paths;
-        SteamListing::managed(listing, &self.context.paths()?)
+        SteamListing::managed(listing, &self.context.projection(local)?)
     }
     async fn unchanged(&mut self, listing: &SteamListing) -> Result<bool, Failure> {
         *self.step = Step::Listing;
@@ -278,7 +265,7 @@ impl<C: CloudConnection> view::Remote for SteamRemote<'_, C> {
             uploads,
             deletes,
         )?;
-        let paths = self.context.paths()?;
+        let projection = self.context.projection(Some(change.local()))?;
         let directory = transaction.directory().to_path_buf();
         let (context, cm) = (&mut *self.context, &mut *self.cm);
         let committed = change
@@ -288,7 +275,7 @@ impl<C: CloudConnection> view::Remote for SteamRemote<'_, C> {
                     context.transaction = Some(directory);
                     context.save()
                 },
-                async || SteamListing::managed(cm.upload(&mut transaction).await?, &paths),
+                async || SteamListing::managed(cm.upload(&mut transaction).await?, &projection),
             )
             .await?;
         self.context.transaction = None;

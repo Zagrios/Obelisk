@@ -79,7 +79,7 @@ One storefront account's games as Obelisk shows them, with what orders and narro
 _Avoid_: filtered games, Library cache (its saved copy)
 
 **Cloud archive**:
-Obelisk's own local store of each account's save versions, together with the record of which account currently owns each physical save location. One archive serves every storefront, so two storefront copies of a game that share a save location cannot silently adopt each other's saves.
+Obelisk's own local store of each account's save versions, together with the record of which account currently owns each physical save location. One archive serves every storefront, so two storefront copies of a game that share a save location cannot silently adopt each other's saves. If Steam lists a save under a different name that points to the same file as an archived save, the Cloud sync stops and keeps both versions.
 _Avoid_: vault root, SteamCloud folder
 
 **Last Cloud sync**:
@@ -111,7 +111,7 @@ The share of the screen's backing pixels, per axis and in whole percent, that a 
 _Avoid_: resolution (the game's own, which it picks in its settings), scale, Retina mode
 
 **Prerequisite**:
-A program a storefront names to run once in a Wine prefix before its game first starts, such as a DirectX or Visual C++ installer. Rosetta's Wine can run the storefront's full steps. The Linux engine runs only a single silent DirectX installer per supported step. Steam may name its script in the app information or flag it in a depot. Either way the script must belong to a selected depot. A failed step runs again on the next launch and the game can still start.
+A program a storefront names to run once in a Wine prefix before its game first starts, such as a DirectX or Visual C++ installer. Rosetta's Wine can run the storefront's full steps. The Linux engine runs only a single silent DirectX installer per supported step. Steam may name its script in the app information or flag it in a depot. Either way the script must belong to a selected depot. To recover a missing script entry at launch, Obelisk checks the installation receipt against the same selection a Transfer would use, including depots listed only by the game's DLC. A failed step runs again on the next launch and the game can still start.
 _Avoid_: redistributable (Steam's name for the package, not the run), dependency
 
 **Runtime**:

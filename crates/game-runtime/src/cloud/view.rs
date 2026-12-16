@@ -44,7 +44,9 @@ pub(crate) trait Remote {
     /// disk: never change it.
     const JOURNAL: &'static str;
 
-    async fn list(&mut self) -> Result<Self::Listing, Self::Failure>;
+    /// Select the saves to read, checking their destinations against the
+    /// account's archived saves before fetching any bytes.
+    async fn list(&mut self, local: Option<&Manifest>) -> Result<Self::Listing, Self::Failure>;
     /// True while the Cloud still lists exactly `listing`.
     async fn unchanged(&mut self, listing: &Self::Listing) -> Result<bool, Self::Failure>;
     /// Reads these saves of `listing`, each checked against it, and hands each
@@ -205,7 +207,7 @@ impl Views {
         vault: &Vault,
         control: &Control,
     ) -> Result<RemoteView, R::Failure> {
-        let listing = remote.list().await?;
+        let listing = remote.list(vault.local()).await?;
         let saves = listing.saves();
         let mut files = Manifest::default();
         let mut missing = BTreeMap::new();
