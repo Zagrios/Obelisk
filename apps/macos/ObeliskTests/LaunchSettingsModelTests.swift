@@ -10,6 +10,7 @@ final class LaunchSettingsModelTests: XCTestCase {
             renderPercent: engine == .linux ? choices.renderPercent ?? RenderPercent.native : RenderPercent.native,
             metalfxSpatial: engine == .rosetta && choices.graphics == .dxmt && choices.metalfxSpatial,
             performanceHud: choices.performanceHud, gameMode: choices.gameMode ?? true,
+            variables: choices.variables, dllOverrides: choices.dllOverrides,
             choices: choices, defaultEngine: .rosetta,
             engines: [
                 LaunchEngineOffer(
@@ -199,6 +200,58 @@ final class LaunchSettingsModelTests: XCTestCase {
 
         try await waitUntil { !model.isCustomized }
         XCTAssertEqual(saved, [LaunchChoices()])
+    }
+
+    func testEntriesAreSplitAtTheirFirstEqualsSignOnePerLine() {
+        let typed = "  DXMT_LOG_LEVEL = info \n\nDXMT_CONFIG=d3d11.preferredMaxFrameRate=60\nd3dcompiler_47=n,b\n"
+            + "xinput1_3=\n dinput8 \n=lost"
+        let entries = LaunchSettingsModel.entries(typed)
+        XCTAssertEqual(entries.entries,
+                       ["DXMT_LOG_LEVEL": "info", "DXMT_CONFIG": "d3d11.preferredMaxFrameRate=60",
+                        "d3dcompiler_47": "n,b", "xinput1_3": ""])
+        XCTAssertEqual(entries.malformed, ["dinput8", "=lost"], "a name alone, or a value alone, is no entry")
+        XCTAssertEqual(LaunchSettingsModel.lines(["b": "2", "a": "1=1"]), "a=1=1\nb=2")
+        XCTAssertEqual(LaunchSettingsModel.entries(LaunchSettingsModel.lines(["a": "1=1", "b": ""])).entries,
+                       ["a": "1=1", "b": ""])
+        XCTAssertEqual(LaunchSettingsModel.dllName("D3DCompiler_47.DLL"), "d3dcompiler_47")
+        XCTAssertEqual(LaunchSettingsModel.dllName("winemenubuilder.exe"), "winemenubuilder.exe")
+    }
+
+    @MainActor
+    func testTypedVariablesAndOverridesAreKeptOnceDoneAndThoseRustRefusesAreNamed() async throws {
+        var saved: [LaunchChoices] = []
+        let model = LaunchSettingsModel(
+            load: { Self.settings() },
+            save: { choices in
+                saved.append(choices)
+                var kept = choices
+                kept.variables["WINEPREFIX"] = nil
+                // Rust keeps a DLL by its plain name.
+                kept.dllOverrides = Dictionary(uniqueKeysWithValues: kept.dllOverrides.map {
+                    (LaunchSettingsModel.dllName($0.key), $0.value)
+                })
+                kept.dllOverrides["mscoree"] = nil
+                return Self.settings(choices: kept)
+            }
+        )
+        await model.appear()
+
+        model.variables = "DXMT_LOG_LEVEL=info\nWINEPREFIX=/tmp"
+        model.dllOverrides = "mscoree=n\nDInput8.dll=n\nxinput1_3"
+        XCTAssertTrue(saved.isEmpty)
+        model.keepEntries()
+
+        try await waitUntil { model.settings?.choices.dllOverrides == ["dinput8": "n"] }
+        XCTAssertEqual(saved.last?.variables, ["DXMT_LOG_LEVEL": "info", "WINEPREFIX": "/tmp"])
+        XCTAssertEqual(saved.last?.dllOverrides, ["mscoree": "n", "DInput8.dll": "n"])
+        XCTAssertEqual(model.variables, "DXMT_LOG_LEVEL=info")
+        XCTAssertEqual(model.dllOverrides, "dinput8=n")
+        XCTAssertEqual(model.refusedEntries, ["WINEPREFIX", "mscoree", "xinput1_3"])
+
+        model.reset()
+
+        try await waitUntil { !model.isCustomized }
+        XCTAssertEqual(model.refusedEntries, [])
     }
 
     @MainActor

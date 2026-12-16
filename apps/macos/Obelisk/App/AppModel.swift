@@ -171,7 +171,9 @@ final class AppModel {
     private func report<Store: GameStorefront>(_ sessions: GameSessions<Store>,
                                                title: @escaping (Store.GameID) -> String?) {
         let performance = performance
-        sessions.reportPlayed = { game, played in
+        let thermal = thermal
+        sessions.reportPlayed = { [weak sessions] game, played in
+            sessions?.strainedGame = thermal.takeLastRunStrained() ? game : nil
             guard let id = Store.storeGameID(game) else { return }
             performance.report(played, of: id, titled: title(game), in: Store.storefront)
         }

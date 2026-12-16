@@ -265,6 +265,12 @@ protocol InstallationsBackend<Store>: AnyObject {
     /// installation, and returns them as its next launch applies them.
     func setLaunchSettings(_ receipt: InstallationReceipt<Store.GameID>, choices: LaunchChoices) async throws
         -> LaunchSettings?
+    /// What the last run of `receipt`'s Windows installation went wrong on,
+    /// until its game launches again.
+    func runFinding(_ receipt: InstallationReceipt<Store.GameID>) async -> RunFinding?
+    /// Applies the fix of that finding from the game's next launch; false
+    /// when there was none.
+    func fixRun(_ receipt: InstallationReceipt<Store.GameID>) async throws -> Bool
 }
 
 /// One storefront's installed games and the actions on them, as Rust keeps
@@ -883,6 +889,19 @@ final class GameInstallations<Store: InstallationStorefront> {
         guard let backend, receipts.contains(receipt) else { return nil }
         return try await backend.setLaunchSettings(receipt, choices: choices)
     }
+
+    /// What the last run of an installed Windows build went wrong on, until
+    /// its game launches again.
+    func runFinding(_ receipt: Receipt) async -> RunFinding? {
+        guard let backend, receipts.contains(receipt) else { return nil }
+        return await backend.runFinding(receipt)
+    }
+
+    /// Applies the fix of that finding from the game's next launch.
+    func fixRun(_ receipt: Receipt) async throws -> Bool {
+        guard let backend, receipts.contains(receipt) else { return false }
+        return try await backend.fixRun(receipt)
+    }
 }
 
 extension GameInstallations where Store == SteamGames {
@@ -976,6 +995,8 @@ final class NoInstallations<Store: InstallationStorefront>: InstallationsBackend
     func launchSettings(_ receipt: InstallationReceipt<Store.GameID>) async throws -> LaunchSettings? { nil }
     func setLaunchSettings(_ receipt: InstallationReceipt<Store.GameID>, choices: LaunchChoices) async throws
         -> LaunchSettings? { nil }
+    func runFinding(_ receipt: InstallationReceipt<Store.GameID>) async -> RunFinding? { nil }
+    func fixRun(_ receipt: InstallationReceipt<Store.GameID>) async throws -> Bool { false }
 }
 
 /// The file that keeps `account`'s Installation receipts in `directory`.
@@ -1031,6 +1052,13 @@ final class RustInstallations<Store: InstallationStorefront>: InstallationsBacke
     func setLaunchSettings(_ receipt: InstallationReceipt<Store.GameID>, choices: LaunchChoices) async throws
         -> LaunchSettings? {
         do { return try await core.setLaunchSettings(installation: receipt.id, choices: choices) }
+        catch { throw GameSessions<Store>.translated(error) }
+    }
+    func runFinding(_ receipt: InstallationReceipt<Store.GameID>) async -> RunFinding? {
+        await core.runFinding(installation: receipt.id)
+    }
+    func fixRun(_ receipt: InstallationReceipt<Store.GameID>) async throws -> Bool {
+        do { return try await core.fixRun(installation: receipt.id) }
         catch { throw GameSessions<Store>.translated(error) }
     }
 

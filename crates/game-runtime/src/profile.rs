@@ -114,6 +114,10 @@ pub(crate) struct Profile {
     /// unless its entry says no: some run slower with it. It only stays off
     /// on an engine that can keep it off, and its player may turn it back on.
     pub game_mode: bool,
+    /// Its installation ships NVIDIA's DLSS, which D3DMetal can run on
+    /// MetalFX. `of` leaves it false: the launch settings look only where
+    /// they run D3DMetal.
+    pub dlss: bool,
 }
 
 static NONE: BTreeMap<String, String> = BTreeMap::new();
@@ -131,6 +135,7 @@ impl Default for Profile {
             dll_overrides: &NONE,
             minimum_voile: None,
             game_mode: true,
+            dlss: false,
         }
     }
 }
@@ -195,7 +200,7 @@ fn reserved() -> impl Iterator<Item = &'static crate::wine::Reserved> {
         .map(|offer| offer.engine.reserved())
 }
 
-fn variable_allowed(name: &str) -> bool {
+pub(crate) fn variable_allowed(name: &str) -> bool {
     let mut characters = name.chars();
     characters
         .next()
@@ -205,7 +210,7 @@ fn variable_allowed(name: &str) -> bool {
         && reserved().all(|own| !own.variables.contains(&name))
 }
 
-fn dll_allowed(dll: &str, mode: &str) -> bool {
+pub(crate) fn dll_allowed(dll: &str, mode: &str) -> bool {
     let name = dll.to_ascii_lowercase();
     !dll.is_empty()
         && !dll.contains([',', '=', ';'])
@@ -263,6 +268,7 @@ impl Known {
             dll_overrides: &self.dll_overrides,
             minimum_voile: self.minimum_voile.as_deref(),
             game_mode: self.game_mode.unwrap_or(true),
+            dlss: false,
         }
     }
 
@@ -305,6 +311,35 @@ pub(crate) fn of(game: Game<'_>, install: &Path) -> Profile {
             .map(|found| found.bootstrapper.to_string_lossy().into_owned()),
         ..profile
     }
+}
+
+/// NVIDIA's DLSS library, and how deep below the installation and in how
+/// many folders it is looked for: Unreal's plugin keeps it eight down.
+const DLSS: &str = "nvngx_dlss.dll";
+const DLSS_DEPTH: usize = 8;
+const DLSS_FOLDERS: usize = 4096;
+
+/// Whether the installation in `install` ships DLSS, in any case; links are
+/// not followed.
+pub(crate) fn ships_dlss(install: &Path) -> bool {
+    let mut folders = std::collections::VecDeque::from([(install.to_owned(), 0)]);
+    for _ in 0..DLSS_FOLDERS {
+        let Some((folder, depth)) = folders.pop_front() else {
+            return false;
+        };
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let (Ok(kind), name) = (entry.file_type(), entry.file_name()) else {
+                continue;
+            };
+            if kind.is_file() && name.eq_ignore_ascii_case(DLSS) {
+                return true;
+            }
+            if kind.is_dir() && depth < DLSS_DEPTH {
+                folders.push_back((entry.path(), depth + 1));
+            }
+        }
+    }
+    false
 }
 
 /// The engine `game`, installed in `install`, runs on without choices, as

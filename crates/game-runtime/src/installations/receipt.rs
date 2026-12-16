@@ -90,19 +90,26 @@ impl<S: Storefront> Receipt<S> {
 
     /// Its installation as its Wine prefix and launch settings know it:
     /// named after its folder.
-    fn install(&self) -> crate::wine::Install<'_> {
+    pub(super) fn install(&self) -> crate::wine::Install<'_> {
         crate::wine::Install::new(Path::new(&self.directory))
     }
 
     /// Its launch settings, by its game's profile, the choices kept for it in
-    /// Obelisk's `library` and the player's language.
-    pub(crate) fn launch_settings(&self, library: &Path) -> crate::launch_settings::View {
-        crate::launch_settings::of(
+    /// Obelisk's `library` and the player's language. DLSS on MetalFX is off
+    /// when the game failed early with it on, as its log's folder in `home`'s
+    /// diagnostics keeps; only a launch keeps that in the choices.
+    pub(crate) fn launch_settings(
+        &self,
+        library: &Path,
+        home: &Path,
+    ) -> crate::launch_settings::View {
+        crate::launch_settings::of_after_stop(
             library,
             S::profile_game(&self.product),
             self.install(),
             crate::native::player_locale().as_deref(),
             crate::launch_settings::display_rate(),
+            &self.dlss_on_metalfx_stopped(home),
         )
     }
 
@@ -123,6 +130,24 @@ impl<S: Storefront> Receipt<S> {
         )
     }
 
+    /// The log Wine writes its game's run to, among `home`'s diagnostics.
+    pub(crate) fn wine_log(&self, home: &Path) -> PathBuf {
+        crate::diagnostics::game_log(
+            home,
+            S::profile_game(&self.product).into(),
+            Platform::Windows,
+        )
+    }
+
+    /// Left among `home`'s diagnostics once its game failed early with DLSS
+    /// on MetalFX.
+    fn dlss_on_metalfx_stopped(&self, home: &Path) -> PathBuf {
+        crate::diagnostics::dlss_on_metalfx_stopped(
+            &self.wine_log(home),
+            Path::new(&self.directory),
+        )
+    }
+
     /// Its Wine prefix and how its game runs there, when it is a Windows
     /// build: its launch settings resolved once, for one launch.
     pub fn windows(
@@ -132,7 +157,7 @@ impl<S: Storefront> Receipt<S> {
         if self.platform != Platform::Windows {
             return Ok(None);
         }
-        let launch_settings = self.launch_settings(&locations.library);
+        let launch_settings = self.launch_settings(&locations.library, &locations.home);
         crate::wine::Installation::new(
             locations,
             S::profile_game(&self.product),
@@ -143,8 +168,9 @@ impl<S: Storefront> Receipt<S> {
     }
 
     /// `windows`, worked out off the async runtime as a launch reads it:
-    /// finding Easy Anti-Cheat may read hundreds of folders. `failed` names a
-    /// lost join.
+    /// finding Easy Anti-Cheat may read hundreds of folders. DLSS on MetalFX
+    /// that went off for an early failure stays off in its choices from
+    /// here. `failed` names a lost join.
     pub(crate) async fn windows_for_launch(
         &self,
         locations: &crate::Locations,
@@ -154,7 +180,17 @@ impl<S: Storefront> Receipt<S> {
         crate::sessions::Failure,
     > {
         let (locations, receipt) = (locations.clone(), self.clone());
-        super::blocking(failed, move || receipt.windows(&locations)).await
+        super::blocking(failed, move || {
+            if receipt.platform == Platform::Windows {
+                crate::launch_settings::stop_dlss_on_metalfx(
+                    &locations.library,
+                    receipt.install(),
+                    &receipt.dlss_on_metalfx_stopped(&locations.home),
+                );
+            }
+            receipt.windows(&locations)
+        })
+        .await
     }
 
     /// Its Wine prefix when it is a Windows build, the one of the engine it
@@ -194,12 +230,15 @@ impl<S: Storefront> Receipt<S> {
             .map_err(|error| error.to_string())
     }
 
-    /// Deletes its Wine prefix once its folder is gone. `None` when it has
-    /// none.
+    /// Deletes its Wine prefix once its folder is gone, what its last run
+    /// went wrong on, and DLSS on MetalFX's early failure. `None` when it has
+    /// no prefix.
     pub(crate) fn remove_prefix(&self, locations: &crate::Locations) -> Option<Result<(), String>> {
         if self.platform != Platform::Windows {
             return None;
         }
+        crate::explain::forget(&self.wine_log(&locations.home), Path::new(&self.directory));
+        let _ = std::fs::remove_file(self.dlss_on_metalfx_stopped(&locations.home));
         crate::wine::remove(locations, self.install())
             .map(|removed| removed.map_err(|error| error.to_string()))
     }
