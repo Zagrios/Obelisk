@@ -17,6 +17,10 @@ pub struct Record {
     pub unavailable: Option<Unavailable>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<Problem>,
+    /// Last confirmed upload. A download or an equal comparison can
+    /// advance the last sync without ever sending this device's saves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uploaded_at: Option<u64>,
 }
 
 /// The last check found that Cloud cannot sync this game.
@@ -49,8 +53,8 @@ pub struct Problem {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProblemKind {
-    /// It failed, was cancelled, or the game launched without it, and no
-    /// pending work remains to show that.
+    /// It failed, was cancelled, or the game launched without it. A pending
+    /// upload still takes precedence, with this key available for detail.
     Failed,
     /// A conflict question ended without an answer.
     Conflict,
@@ -96,18 +100,20 @@ pub(crate) fn available(record: &mut Record) {
     record.unavailable = None;
 }
 
-pub(crate) fn problem(kind: ProblemKind, key: &str) -> impl FnOnce(&mut Record) + '_ {
+/// A comparison can fail after confirming a previous upload. Preserve both
+/// facts together, and keep the last upload across download-only syncs.
+pub(crate) fn outcome(
+    problem: Option<(ProblemKind, String)>,
+    confirmed_upload_at: Option<u64>,
+) -> impl FnOnce(&mut Record) {
     move |record| {
-        record.problem = Some(Problem {
+        record.uploaded_at = confirmed_upload_at.or(record.uploaded_at);
+        record.problem = problem.map(|(kind, key)| Problem {
             kind,
-            key: key.into(),
+            key,
             at: crate::unix_now(),
         });
     }
-}
-
-pub(crate) fn synced(record: &mut Record) {
-    record.problem = None;
 }
 
 /// A conflict that got its answer is no longer unanswered.
@@ -146,6 +152,8 @@ pub struct Indicator {
     /// whether that game still runs or its supervisor died.
     pub game_session: bool,
     pub synced_at: Option<u64>,
+    pub uploaded_at: Option<u64>,
+    pub failure_key: Option<String>,
     /// Saves wait to be sent. An uninstalled game shows its indicator only
     /// while this holds.
     pub pending_upload: bool,
@@ -202,6 +210,8 @@ pub(crate) fn indicator(
         state,
         game_session: vault.game_session,
         synced_at: vault.synced_at,
+        uploaded_at: record.uploaded_at,
+        failure_key: record.problem.as_ref().map(|problem| problem.key.clone()),
         pending_upload: pending || uncertain,
         installation_removed: journal.installation_removed,
     }

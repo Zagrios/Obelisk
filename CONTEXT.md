@@ -86,6 +86,10 @@ _Avoid_: vault root, SteamCloud folder
 The last moment Obelisk confirmed that an account's local saves for a game and its Cloud saves were identical, by uploading, downloading or finding them equal. Capturing or choosing a version without that confirmation does not count.
 _Avoid_: last upload, last played
 
+**Last confirmed upload**:
+The last time Obelisk verified that this Mac's upload reached the Cloud. A download or a matching save sent by another device can advance the Last Cloud sync alone.
+_Avoid_: last sync, local save time
+
 **Wine prefix**:
 The Windows machine one Windows installation runs in, shared by every account that launches it. It holds the game's Windows saves, is readied before each launch of the game, and goes when the installation is uninstalled.
 _Avoid_: bottle, Wine folder

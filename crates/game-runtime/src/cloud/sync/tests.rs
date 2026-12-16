@@ -219,6 +219,7 @@ pub(crate) async fn a_launch_with_equal_saves_is_ready_and_records_a_cloud_sync<
 
     assert_eq!(status(&game).phase, Phase::Ready);
     assert!(sync.vault.synced_at().is_some());
+    assert_eq!(record(&game).uploaded_at, None);
     assert_eq!(game.uploads(), 0);
 }
 
@@ -231,6 +232,7 @@ pub(crate) async fn a_launch_downloads_a_newer_cloud_save<H: Harness>() {
 
     assert_eq!(status(&game).phase, Phase::Ready);
     assert_eq!(fs::read(game.save()).unwrap(), b"from another device");
+    assert_eq!(record(&game).uploaded_at, None);
 }
 
 pub(crate) async fn an_unconfirmed_game_exit_only_captures_its_save<H: Harness>() {
@@ -277,6 +279,8 @@ pub(crate) async fn a_game_exit_uploads_local_progress<H: Harness>() {
     assert_eq!(status(&game).phase, Phase::Synced);
     assert_eq!(game.cloud().unwrap(), b"new progress");
     assert_eq!(game.uploads(), 1);
+    assert!(record(&game).uploaded_at.is_some());
+    assert_eq!(record(&game).uploaded_at, sync.vault.synced_at());
     assert_eq!(pending(&game), None);
 }
 
@@ -301,6 +305,8 @@ pub(crate) async fn a_failed_exit_upload_keeps_the_exit_save_pending<H: Harness>
     played_offline(&game, b"new progress").await;
 
     assert_eq!(status(&game).error, Some(game.failure_key()));
+    assert_eq!(record(&game).problem.unwrap().key, game.failure_key());
+    assert_eq!(record(&game).uploaded_at, None);
     assert_eq!(game.cloud().unwrap(), b"old");
     assert!(uploading(pending(&game)).is_some());
     assert!(listed(&game));

@@ -46,6 +46,7 @@ pub(crate) fn open_with<R: CloudRemote>(
     control: Arc<Control>,
 ) -> Result<Session<R>, Failure> {
     let adapter = Adapter {
+        step: Step::SignIn,
         config,
         credentials,
         remote,
@@ -57,6 +58,7 @@ pub(crate) fn open_with<R: CloudRemote>(
 
 /// Steam Cloud for one app and account.
 pub(crate) struct Adapter<R: CloudRemote = SteamCm> {
+    step: Step,
     config: Config,
     credentials: Credentials,
     remote: R,
@@ -92,6 +94,7 @@ impl<R: CloudRemote> Adapter<R> {
         cm: &mut R::Connection,
         vault: &mut Vault,
     ) -> Result<Availability, Failure> {
+        self.step = Step::Preferences;
         let preferences = cm.preferences(&mut self.preferences).await?;
         vault.set_preferences(Preferences {
             account_enabled: preferences.account_enabled,
@@ -103,6 +106,8 @@ impl<R: CloudRemote> Adapter<R> {
         if preferences.account_enabled != Some(true) || preferences.game_enabled != Some(true) {
             return Err(Failure::Preferences);
         }
+        // The next local operation can fail before the first remote read.
+        self.step = Step::Paths;
         Ok(Availability::Available)
     }
 }
@@ -110,9 +115,11 @@ impl<R: CloudRemote> Adapter<R> {
 impl sync::Failure for Failure {
     fn kind(&self) -> Kind {
         match self {
-            Self::Network | Self::Changed | Self::Uncertain => Kind::Transient,
+            Self::Network | Self::NetworkAt(_) | Self::Changed | Self::Uncertain => Kind::Transient,
             Self::Conflict => Kind::Conflict,
-            Self::Preferences | Self::Unsupported | Self::Quota => Kind::Unavailable,
+            Self::Preferences | Self::Unsupported | Self::Invalid { .. } | Self::Quota => {
+                Kind::Unavailable
+            }
             Self::Authentication => Kind::Denied,
             Self::Cancelled => Kind::Cancelled,
             Self::Storage
@@ -188,6 +195,7 @@ impl<R: CloudRemote> Storefront for Adapter<R> {
     }
 
     async fn connect(&mut self, control: &Arc<Control>) -> Result<R::Connection, Failure> {
+        self.step = Step::SignIn;
         control.check()?;
         let cm = self
             .remote
@@ -202,6 +210,7 @@ impl<R: CloudRemote> Storefront for Adapter<R> {
         vault: &mut Vault,
         adopt: bool,
     ) -> Result<Availability, Failure> {
+        self.step = Step::Rules;
         let metadata = cm.cloud_metadata().await?;
         // Steam answered: earlier failures no longer tell why it did not sync.
         let _ = std::fs::remove_file(record::Configuration::note(&self.config));
@@ -240,13 +249,22 @@ impl<R: CloudRemote> Storefront for Adapter<R> {
         }
         // Learn the server's exact remote identities before adopting local
         // files. Optional root separators must not create archive aliases.
+        self.step = Step::Listing;
         let listing = cm.listing().await?;
+        if listing.steam_id != self.credentials.steam_id || listing.app_id != self.config.app_id {
+            return Err(Failure::Authentication);
+        }
         let context = self.context_mut()?;
         context.listing = listing;
         context.save()?;
         self.preferences(cm, vault).await
     }
+    fn diagnose(&self, failure: Failure) -> Failure {
+        failure.at(self.step)
+    }
+
     async fn settle(&mut self, cm: &mut R::Connection, vault: &Vault) -> Result<bool, Failure> {
+        self.step = Step::Upload;
         let pending = vault.pending().ok_or(Failure::Storage)?;
         if !pending.may_have_committed {
             return Ok(true);
@@ -279,6 +297,7 @@ impl<R: CloudRemote> Storefront for Adapter<R> {
         _: &'a Control,
     ) -> Result<SteamRemote<'a, R::Connection>, Failure> {
         Ok(SteamRemote {
+            step: &mut self.step,
             cm,
             context: self.context.as_mut().ok_or(Failure::Storage)?,
             config: &self.config,

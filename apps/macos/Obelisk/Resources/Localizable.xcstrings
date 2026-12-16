@@ -30145,6 +30145,165 @@
         }
       }
     },
+    "ui.cloud.indicator.unconfirmed": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upload unbestätigt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upload unconfirmed"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subida sin confirmar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Envoi non confirmé"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invio non confermato"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アップロード未確認"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Envio não confirmado"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上传未确认"
+          }
+        }
+      }
+    },
+    "ui.cloud.indicator.local": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur lokal"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local only"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo en este equipo"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En local uniquement"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo in locale"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ローカルのみ"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Somente local"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅本地"
+          }
+        }
+      }
+    },
+    "ui.cloud.indicator.uploaded_at": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Letzter bestätigter Upload · %@"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last confirmed upload · %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Última subida confirmada · %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dernier envoi confirmé · %@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ultimo invio confermato · %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認済みの最終アップロード · %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Último envio confirmado · %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次确认上传 · %@"
+          }
+        }
+      }
+    },
     "ui.cloud.indicator.pending": {
       "extractionState": "manual",
       "localizations": {
@@ -30204,49 +30363,49 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Noch nicht gesendet · letzte Synchronisation %@"
+            "value": "Nur lokal · letzte Synchronisation %@"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not sent yet · last sync %@"
+            "value": "Local only · last sync %@"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aún sin enviar · última sincronización %@"
+            "value": "Solo en este equipo · última sincronización %@"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pas encore envoyé · dernier succès %@"
+            "value": "En local uniquement · dernière synchro %@"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Non ancora inviato · ultima sincronizzazione %@"
+            "value": "Solo in locale · ultima sincronizzazione %@"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "未送信 · 前回の同期 %@"
+            "value": "ローカルのみ · 前回の同期 %@"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ainda não enviado · última sincronização %@"
+            "value": "Somente local · última sincronização %@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "尚未上传 · 上次同步 %@"
+            "value": "仅本地 · 上次同步 %@"
           }
         }
       }
@@ -30882,6 +31041,318 @@
           "stringUnit": {
             "state": "translated",
             "value": "Steam 云"
+          }
+        }
+      }
+    },
+    "backend.steam.cloud.signIn": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anmeldung bei der Steam Cloud fehlgeschlagen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t sign in to Steam Cloud."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo iniciar sesión en Steam Cloud."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connexion à Steam Cloud impossible."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accesso a Steam Cloud non riuscito."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steamクラウドにサインインできませんでした。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível entrar na Nuvem Steam."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法登录 Steam 云。"
+          }
+        }
+      }
+    },
+    "backend.steam.cloud.rules": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Speicherregeln des Spiels in der Steam Cloud konnten nicht gelesen werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t read this game’s Steam Cloud save rules."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudieron leer las reglas de guardado de Steam Cloud de este juego."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible de lire les règles de sauvegarde Steam Cloud de ce jeu."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossibile leggere le regole di salvataggio di Steam Cloud per questo gioco."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このゲームのSteamクラウドのセーブ設定を読み取れませんでした。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler as regras de salvamento deste jogo na Nuvem Steam."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取此游戏的 Steam 云存档规则。"
+          }
+        }
+      }
+    },
+    "backend.steam.cloud.listing": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Liste der Speicherstände in der Steam Cloud konnte nicht abgerufen werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t retrieve the list of Steam Cloud saves."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo obtener la lista de partidas guardadas de Steam Cloud."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible de récupérer la liste des sauvegardes Steam Cloud."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossibile recuperare l’elenco dei salvataggi su Steam Cloud."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steamクラウドのセーブデータ一覧を取得できませんでした。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível obter a lista de arquivos salvos na Nuvem Steam."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法获取 Steam 云存档列表。"
+          }
+        }
+      }
+    },
+    "backend.steam.cloud.paths": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Speicherstand der Steam Cloud konnte keinem sicheren lokalen Ordner zugeordnet werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t safely match a Steam Cloud save to a local folder."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo asociar de forma segura una partida de Steam Cloud con una carpeta local."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible d’associer une sauvegarde Steam Cloud à un dossier local de façon sûre."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossibile associare in modo sicuro un salvataggio di Steam Cloud a una cartella locale."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steamクラウドのセーブデータをローカルフォルダに安全に関連付けられませんでした。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível associar um arquivo da Nuvem Steam a uma pasta local com segurança."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法将 Steam 云存档安全地映射到本地文件夹。"
+          }
+        }
+      }
+    },
+    "backend.steam.cloud.download": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Speicherstand konnte nicht aus der Steam Cloud heruntergeladen werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t download a save from Steam Cloud."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo descargar una partida de Steam Cloud."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible de télécharger une sauvegarde depuis Steam Cloud."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossibile scaricare un salvataggio da Steam Cloud."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steamクラウドからセーブデータをダウンロードできませんでした。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível baixar um arquivo salvo na Nuvem Steam."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法从 Steam 云下载存档。"
+          }
+        }
+      }
+    },
+    "backend.steam.cloud.upload": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Steam Cloud hat den Upload nicht bestätigt. Der lokale Speicherstand bleibt erhalten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steam Cloud hasn’t confirmed the upload. Your local save is safe."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steam Cloud no ha confirmado la subida. Tu partida local se conserva."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steam Cloud n’a pas confirmé l’envoi. Votre sauvegarde locale est conservée."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steam Cloud non ha confermato il caricamento. Il salvataggio locale è stato conservato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steamクラウドへのアップロードは未確認です。ローカルのセーブデータは保持されています。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A Nuvem Steam não confirmou o envio. Seu arquivo local foi preservado."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steam 云尚未确认上传。本地存档已保留。"
           }
         }
       }

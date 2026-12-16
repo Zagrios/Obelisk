@@ -1,5 +1,6 @@
 use super::{CloudError, CloudFile, CloudMetadata};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     fs,
     os::unix::fs::MetadataExt,
@@ -25,11 +26,23 @@ pub enum CloudPlatform {
 }
 
 impl CloudPlatform {
+    const WINDOWS: u32 = 1;
+
+    /// Only the local projection uses normalized Windows separators. A
+    /// download, upload or tombstone must retain Steam's exact remote key.
+    pub(super) fn local_name(mask: u32, name: &str) -> Cow<'_, str> {
+        if mask == Self::WINDOWS && name.contains('\\') {
+            Cow::Owned(name.replace('\\', "/"))
+        } else {
+            Cow::Borrowed(name)
+        }
+    }
+
     /// This platform's bit in a Cloud file's platform mask.
     pub fn mask(&self) -> u32 {
         match self {
             Self::Mac { .. } => 2,
-            Self::Windows { .. } => 1,
+            Self::Windows { .. } => Self::WINDOWS,
         }
     }
 
@@ -572,12 +585,13 @@ impl AutoCloudPaths {
         if platforms & self.mask == 0 {
             return Ok(None);
         }
-        if let Some(path) = self.path_for_name(name)? {
+        let name = CloudPlatform::local_name(self.mask, name);
+        if let Some(path) = self.path_for_name(&name)? {
             return Ok(Some(path));
         }
         // Older files may carry an all-platform mask even though the current
         // publisher rule explicitly confines their namespace to another OS.
-        if self.is_foreign(name)? {
+        if self.is_foreign(&name)? {
             return Ok(None);
         }
         Err(CloudError::Invalid("unmapped Auto-Cloud file"))
@@ -625,7 +639,7 @@ impl AutoCloudPaths {
             let path = if file.persist_state != 0 && file.platforms & self.mask != 0 {
                 // A recreated save keeps its deleted remote identity, including
                 // its platform mask and historical wildcard exceptions.
-                self.path_for_name(&file.name)?
+                self.path_for_name(&CloudPlatform::local_name(self.mask, &file.name))?
             } else {
                 self.existing_file(file)?
             };
@@ -641,7 +655,9 @@ impl AutoCloudPaths {
                 {
                     return Err(CloudError::Invalid("aliased Auto-Cloud identity"));
                 }
-            } else if let Some(path) = self.path_for_name(&file.name)? {
+            } else if let Some(path) =
+                self.path_for_name(&CloudPlatform::local_name(self.mask, &file.name))?
+            {
                 // Foreign-platform identities are outside the managed set.
                 // Ignore matching local files instead of reclassifying them.
                 excluded.insert(path);

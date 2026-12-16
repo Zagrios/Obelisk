@@ -49,6 +49,7 @@ impl SteamGame {
     pub(crate) fn adapter(&self) -> (Adapter<FakeSteamCloud>, Vault) {
         let (vault, context) = record::locked(&self.config, &ACCOUNT).unwrap();
         let adapter = Adapter {
+            step: Step::SignIn,
             config: self.config.clone(),
             credentials: credentials(),
             remote: self.cloud.handle(),
@@ -217,6 +218,30 @@ async fn synced(game: &SteamGame, bytes: &[u8]) {
 }
 
 #[tokio::test]
+async fn a_failed_cloud_connection_identifies_the_step_until_the_next_sync() {
+    let game = SteamGame::game();
+    synced(&game, b"old").await;
+    for _ in 0..3 {
+        game.cloud.fail_next_connection(Failure::Network);
+    }
+
+    let failure = game.open().maintain(&no_other_session).await.unwrap_err();
+
+    assert!(matches!(failure, Failure::NetworkAt(Step::SignIn)));
+    let status = || cloud_status::read(&game.config.root, &Harness::scope(&game)).unwrap();
+    let note = record::Configuration::note(&game.config);
+    assert_eq!(status().problem.unwrap().key, "backend.steam.cloud.signIn");
+    let text = fs::read_to_string(&note).unwrap();
+    assert!(text.contains("backend.steam.cloud.signIn"));
+    assert!(!text.contains(&ACCOUNT.to_string()));
+    assert!(!text.contains(SLOT));
+    game.open().maintain(&no_other_session).await.unwrap();
+    assert_eq!(status().problem, None);
+    assert_eq!(status().uploaded_at, None);
+    assert!(!note.exists());
+}
+
+#[tokio::test]
 async fn cloud_turned_off_in_steam_is_recorded_as_unavailable() {
     let game = SteamGame::game();
     fs::write(Harness::save(&game), b"progress").unwrap();
@@ -372,6 +397,64 @@ async fn a_windows_game_reads_its_sdk_saves_from_the_same_native_storage() {
             .len(),
         1
     );
+}
+
+/// HELLDIVERS 2 has only an SDK quota. A Windows directory separator
+/// belongs to the remote key, while the native host uses a Mac path.
+#[tokio::test]
+async fn windows_sdk_names_round_trip_through_the_native_index_without_creating_a_second_save() {
+    let mut game = SteamGame::game();
+    game.config.prefix = Some(game.config.root.with_file_name("prefix"));
+    game.cloud
+        .set_metadata(Some(rules(&[("quota", "100000"), ("maxnumfiles", "4")])));
+    let name = r"settings\slot.bin";
+    game.cloud.publish_for(name, b"elsewhere", 1);
+    {
+        let mut sync = game.open();
+        sync.maintain(&no_other_session).await.unwrap();
+        let storage = sync.store().native_storage().unwrap().unwrap();
+        let files =
+            crate::steam::host::native_cache_files(storage.cache_directory(), 42, 1).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].name, "settings/slot.bin");
+        assert_eq!(fs::read(&files[0].path).unwrap(), b"elsewhere");
+        fs::write(&files[0].path, b"here").unwrap();
+    }
+    game.open().maintain(&no_other_session).await.unwrap();
+    assert_eq!(game.cloud.uploads(), 1);
+    assert_eq!(game.cloud.file(name).unwrap(), b"here");
+    assert!(game.cloud.file("settings/slot.bin").is_none());
+}
+
+#[tokio::test]
+async fn windows_separators_never_turn_two_cloud_keys_into_one_local_save() {
+    for (metadata, first, second) in [
+        (
+            rules(&[("quota", "100000"), ("maxnumfiles", "4")]),
+            r"settings\slot.bin",
+            "settings/slot.bin",
+        ),
+        (
+            local_low_rules("semiwork/Repo", None),
+            r"%WinAppDataLocalLow%semiwork\Repo\slot.es3",
+            "%WinAppDataLocalLow%semiwork/Repo/slot.es3",
+        ),
+        (
+            rules(&[("quota", "100000"), ("maxnumfiles", "4")]),
+            r"Settings\slot.bin",
+            "settings/SLOT.bin",
+        ),
+    ] {
+        let mut game = SteamGame::game();
+        game.config.prefix = Some(game.config.root.with_file_name("prefix"));
+        game.cloud.set_metadata(Some(metadata));
+        game.cloud.publish_for(first, b"one", 1);
+        game.cloud.publish_for(second, b"two", 1);
+        let failure = game.open().maintain(&no_other_session).await.unwrap_err();
+        assert_eq!(failure.key(), "backend.steam.cloud.paths");
+        assert_eq!(game.cloud.downloads(), 0);
+        assert_eq!(game.cloud.uploads(), 0);
+    }
 }
 
 /// Saves in the Windows profile's roaming AppData, as ELDEN RING's.
@@ -933,9 +1016,7 @@ fn cleanup_keeps_the_last_durable_context_when_memory_has_advanced() {
     assert!(vault.read_content(&remote.files.0[SLOT]).is_ok());
 }
 
-/// An upload whose receipt was lost: the vault may have committed it, and
-/// its transaction stopped in `phase`.
-fn lost_receipt(game: &SteamGame, phase: steam_kit::cloud::UploadPhase) -> (PathBuf, Vec<u8>) {
+fn queued_upload(game: &SteamGame) -> (Adapter<FakeSteamCloud>, Vault) {
     let (mut adapter, mut vault) = game.adapter();
     let before = vault.baseline().unwrap().clone();
     vault.set_preferences(Preferences {
@@ -950,9 +1031,38 @@ fn lost_receipt(game: &SteamGame, phase: steam_kit::cloud::UploadPhase) -> (Path
         .unwrap();
     let local = vault.capture(&bindings).unwrap();
     let authorization = vault.authorize(ACCOUNT).unwrap();
-    let id = vault
+    vault
         .queue_upload(&local, &before, "steam-cm-autocloud", authorization)
         .unwrap();
+    let context = adapter.context.as_mut().unwrap();
+    context.set_work(Work {
+        pending: Some(sync::Pending::Upload { desired: local }),
+        installation_removed: false,
+    });
+    context.save().unwrap();
+    (adapter, vault)
+}
+
+#[tokio::test]
+async fn another_device_matching_our_unsent_queue_is_not_a_confirmed_upload() {
+    let game = SteamGame::game();
+    synced(&game, b"old").await;
+    fs::write(Harness::save(&game), b"new progress").unwrap();
+    drop(queued_upload(&game));
+    crate::tests::wait_for_lock_release(&game.config.root.join("owner.lock"));
+    game.cloud.publish(SLOT, b"new progress");
+
+    game.open().prepare(&no_other_session).await.unwrap();
+
+    assert_eq!(game.cloud.uploads(), 0);
+    let status = cloud_status::read(&game.config.root, &Harness::scope(&game)).unwrap();
+    assert_eq!(status.uploaded_at, None);
+}
+
+/// An upload whose receipt was lost: the vault may have committed it, and
+/// its transaction stopped in `phase`.
+fn lost_receipt(game: &SteamGame, phase: steam_kit::cloud::UploadPhase) -> (PathBuf, Vec<u8>) {
+    let (mut adapter, mut vault) = queued_upload(game);
     let transaction = UploadTransaction::create(
         &store::directory(&game.config, ACCOUNT).unwrap(),
         adapter.context().unwrap().listing.clone(),
@@ -975,13 +1085,13 @@ fn lost_receipt(game: &SteamGame, phase: steam_kit::cloud::UploadPhase) -> (Path
     let old_bytes = serde_json::to_vec(&state).unwrap();
     fs::write(&journal, &old_bytes).unwrap();
     let context = adapter.context.as_mut().unwrap();
-    context.set_work(Work {
-        pending: Some(sync::Pending::Upload { desired: local }),
-        installation_removed: false,
-    });
     context.transaction = Some(directory);
     context.save().unwrap();
-    vault.begin_upload(&id, authorization, &before).unwrap();
+    let pending = vault.pending().unwrap().clone();
+    let authorization = vault.authorize(ACCOUNT).unwrap();
+    vault
+        .begin_upload(&pending.id, authorization, &pending.against)
+        .unwrap();
     drop((adapter, vault));
     crate::tests::wait_for_lock_release(&game.config.root.join("owner.lock"));
     (journal, old_bytes)
@@ -1054,4 +1164,78 @@ fn receipt_recovery_keeps_hard_errors_and_allows_a_fresh_read_after_timeout() {
         assert!(recovery_is_settled(Err(error), false).is_err());
     }
     assert!(recovery_is_settled(Ok(()), true).unwrap());
+}
+
+/// Matching the LocalLow declarations of Crime Simulator and R.E.P.O.
+/// The latter also has an SDK quota and a nested second rule.
+fn local_low_rules(path: &str, icons: Option<&str>) -> CloudMetadata {
+    let value = |text: &str| CloudMetadata::Value(text.into());
+    let rule = |path: &str, pattern: &str, recursive: &str| {
+        CloudMetadata::Object(vec![
+            ("root".into(), value("WinAppDataLocalLow")),
+            ("path".into(), value(path)),
+            ("pattern".into(), value(pattern)),
+            ("recursive".into(), value(recursive)),
+        ])
+    };
+    let mut rules = vec![(
+        "0".into(),
+        rule(path, "*.es3", if icons.is_some() { "1" } else { "0" }),
+    )];
+    if let Some(icons) = icons {
+        rules.push(("1".into(), rule(icons, "*.png", "0")));
+    }
+    CloudMetadata::Object(vec![
+        ("quota".into(), value("100000000")),
+        ("maxnumfiles".into(), value("10000")),
+        ("savefiles".into(), CloudMetadata::Object(rules)),
+    ])
+}
+
+#[tokio::test]
+async fn local_low_keeps_the_windows_remote_spelling_for_the_return_upload() {
+    for (path, icons, name, local) in [
+        (
+            "CookieDev/Crime Simulator/",
+            None,
+            r"%WinAppDataLocalLow%CookieDev\Crime Simulator\slot.es3",
+            "CookieDev/Crime Simulator/slot.es3",
+        ),
+        (
+            "semiwork/Repo",
+            Some("semiwork/Repo/Cache/Icons/CosmeticsPresets"),
+            r"%WinAppDataLocalLow%\semiwork\Repo\Save\S1.es3",
+            "semiwork/Repo/Save/S1.es3",
+        ),
+    ] {
+        let mut game = SteamGame::game();
+        let prefix = game.config.root.with_file_name("prefix");
+        let save = crate::wine::profile(&prefix)
+            .join("AppData/LocalLow")
+            .join(local);
+        game.config.prefix = Some(prefix);
+        game.cloud.set_metadata(Some(local_low_rules(path, icons)));
+        game.cloud.publish_for(name, b"elsewhere", 1);
+        game.open().maintain(&no_other_session).await.unwrap();
+        assert_eq!(fs::read(&save).unwrap(), b"elsewhere");
+        fs::write(&save, b"here").unwrap();
+        game.open().maintain(&no_other_session).await.unwrap();
+        assert_eq!(game.cloud.file(name).unwrap(), b"here");
+        assert_eq!(game.cloud.uploads(), 1);
+    }
+}
+
+#[tokio::test]
+async fn an_unmappable_cloud_path_is_reported_without_disclosing_the_name_or_transferring_any_save()
+{
+    let game = SteamGame::game();
+    game.cloud
+        .publish("%GameInstall%../private.sav", b"elsewhere");
+    let failure = game.open().maintain(&no_other_session).await.unwrap_err();
+    assert_eq!(failure.key(), "backend.steam.cloud.paths");
+    assert_eq!(game.cloud.uploads(), 0);
+    assert_eq!(game.cloud.downloads(), 0);
+    let note = fs::read_to_string(record::Configuration::note(&game.config)).unwrap();
+    assert!(note.contains("backend.steam.cloud.paths"));
+    assert!(!note.contains("private.sav"));
 }

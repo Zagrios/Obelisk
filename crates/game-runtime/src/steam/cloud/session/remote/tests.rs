@@ -69,6 +69,7 @@ async fn list(game: &SteamGame, listing: CloudListing) -> Result<SteamListing, F
     let mut context = Context::new(&game.config, ACCOUNT, save_rule());
     let mut cm = ListingOnly(listing);
     let mut remote = SteamRemote {
+        step: &mut Step::Listing,
         cm: &mut cm,
         context: &mut context,
         config: &game.config,

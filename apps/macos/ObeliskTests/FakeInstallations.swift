@@ -212,6 +212,7 @@ extension WebAccountModel {
 
 extension CloudIndicator {
     static let neverSynced = CloudIndicator(state: .neverSynced, gameSession: false, syncedAt: nil,
+                                            uploadedAt: nil, failureKey: nil,
                                             pendingUpload: false, installationRemoved: false)
 }
 
