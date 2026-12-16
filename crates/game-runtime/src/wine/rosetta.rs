@@ -93,8 +93,8 @@ static FACTS: Facts = Facts {
             // The Game session adds these to the game's own.
             crate::input::SOCKET,
             crate::metal_hud::ENABLED,
-            crate::metal_hud::LOG_ENABLED,
-            crate::metal_hud::OPACITY,
+            "MTL_HUD_LOG_ENABLED",
+            "MTL_HUD_OPACITY",
             crate::metal_hud::DISABLE_MENU_BAR,
         ],
         dlls: &["mscoree", "mshtml", "winemenubuilder.exe"],

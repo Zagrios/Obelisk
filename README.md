@@ -59,7 +59,7 @@ Windows games play too. Obelisk sets everything up for you: no bottles to create
 - **One library.** Every store in one place, with search across all of them, your recently played games and what is installed on this Mac.
 - **No other launcher needed.** Steam, the Epic Games Launcher, GOG Galaxy and the Xbox app do not need to be installed. Obelisk downloads, updates and launches games itself.
 - **Windows games without setup.** Windows versions run through [Voile](https://github.com/Zagrios/voile), Obelisk's Windows runtime, which Obelisk installs and keeps up to date on its own.
-- **Know how a game runs before you play.** A game's page shows the frame rate other players measured on a Mac with your chip.
+- **Know how a game runs before you play.** A game's page shows the compatibility rating other players gave it out of five.
 - **Your saves follow you.** Steam and Epic Cloud saves sync before you play and after you quit.
 - **Your friends are here.** See who is online and what they play, chat with Steam friends, and invite them or join their games.
 - **Made for the Mac.** A native macOS app, made with SwiftUI.
@@ -103,7 +103,7 @@ Obelisk is signed and notarized by Apple, so it opens without a security warning
 - Each store has its own library with cover art, sorted by last played, name or playtime, and filtered to installed games, games compatible with macOS or games you have already played.
 - **Other** holds the games and applications you add yourself from outside any store, such as osu!: a Mac application, a Windows program, or a Windows installer (`.exe` or `.msi`) that Obelisk runs first in its own Windows environment, before keeping the program it installed. Each one shows its icon until you choose a cover and a banner for it, Obelisk counts its playtime, and Home shows them beside your stores' games.
 - A game's page shows your playtime, when you last played, its size, its achievements, its news on Steam and its details on Epic Games, GOG and Xbox.
-- It also shows the game's **Expected FPS** on your Mac: see [How games run](#how-games-run).
+- See the game's **Compatibility** rating under Play. Learn [how games run](#how-games-run).
 
 ### Downloads and updates
 
@@ -198,25 +198,19 @@ If a game runs worse in Obelisk than in another app on the same Mac, [tell us](#
 
 ## How games run
 
-When a game closes, Obelisk sends its frame rate, how it ended and your Mac's chip to [getobelisk.app](https://getobelisk.app) (see [Privacy](#privacy)). Put together, players' sessions show how each game runs on each Apple chip.
+A game's **Compatibility** score is the average of players' ratings from 1 to 5 for that store and build (Windows or Mac). Click **Compatibility** to read individual ratings and comments, newest first. Click a player's configuration to see their launch settings and software versions. [getobelisk.app](https://getobelisk.app/#performance) also shows averages for each Apple chip.
 
-- **In Obelisk**, a game's page shows **Expected FPS**: the median frame rate of the sessions players played on your Mac's chip. When nobody has played the game on your chip yet, it shows the numbers of the nearest weaker chip, and names that chip. Hover over it to see how many sessions it comes from. Click it to open the game on getobelisk.app.
-- **On [getobelisk.app](https://getobelisk.app)**, one table lists every game players ran, the most played first. It has a column per chip, from the M1 to the newest. Each cell shows the median frame rate, and its 1% low on hover: the rate the slowest 1% of frames stay under. The last columns show how often the game crashed and when it was last played.
-- A session counts toward the frame rate once it lasts a minute. Shorter ones are mostly loading screens and menus, so they only count toward crashes. A crash is a game that ends on an error by itself, never one you stopped from Obelisk.
-- Players use different settings and resolutions, so read these numbers as an order of magnitude.
+After your first run and whenever the launch settings change, Obelisk asks how well the game ran. Choose a star from 1 (won't start) to 5 (runs perfectly), add an optional comment of up to 400 characters and click **Send**. Selecting one star also offers **SOS** to review and send game logs in a separate bug report. Sending a rating never sends logs. You can dismiss the question and use **Rate** or **Edit rating** in the compatibility list later. Added programs are excluded.
+
+Turn off **Ask for compatibility ratings** in **Settings → Games** to skip these questions. You can still read and send ratings from a game's page.
 
 ## Privacy
 
 Obelisk has no account of its own and does not track what you do in it. It talks to Steam, Epic Games, GOG and Microsoft to sign you in and get your games, to getobelisk.app for [how games run](#how-games-run) and for the bug reports you send, and to GitHub to look for a new version of Obelisk.
 
-- **What Obelisk sends.** When a game closes, one report goes to getobelisk.app:
-  - the game: its store, its ID in that store and its name,
-  - how it ran: how long, how many frames it showed, the median frame rate, the 1% low and the hitches (frames shown more than 100 ms after the previous one),
-  - how it ended: its exit code or signal, and whether you stopped it from Obelisk,
-  - the Mac: its chip, GPU cores, model, memory and macOS version,
-  - the versions of Obelisk and [Voile](https://github.com/Zagrios/voile) it ran with.
-- **What it never sends.** Nothing in a report names you or ties two reports together: no account, no store ID of yours, no device ID. The site's database keeps each report and the time it arrived, not your IP address.
-- **Turning it off.** Turn off **Share game performance** in **Settings → Games**. It is on by default. With it off, Obelisk sends nothing when a game closes, and still shows Expected FPS.
+- **Compatibility ratings.** Closing a game sends nothing to getobelisk.app. Choosing **Send** publishes the rating, optional comment, game name, store and game ID, build platform, Mac chip, macOS, Obelisk and Voile versions, and the launch settings used by the game. Your custom arguments, environment variables, file paths and account details stay private. Keep personal details out of the comment.
+- **Editing a rating.** Obelisk keeps the last configuration and your submitted review locally. A random key specific to that game, store and build lets this copy of Obelisk replace your vote. The service stores a hash of the key.
+- **Reading ratings.** Obelisk automatically fetches one table for all games at most once an hour. If the request fails, you can retry it from the ratings list. The request does not name the games in your library. Opening the list for a rated game requests its reviews by store, game ID and build. Obelisk reuses the most recent list for five minutes.
 - **Bug reports.** Obelisk sends one only when you send it yourself, from **SOS** on a game's page or **I found a bug** in **Settings → Help**. It holds what you wrote, the contact you gave if any, your Mac's chip, model and macOS version, and the versions of Obelisk and Voile. With **Attach logs** on, it adds the files the sheet lists: the game's logs, Obelisk's log from the last hour and recent crash reports. Obelisk removes your user name from file paths and the device identifiers macOS writes in crash reports. getobelisk.app passes the report to a private channel of Obelisk's Discord server and keeps nothing.
 
 ## Known limitations
@@ -262,13 +256,13 @@ Closing Obelisk's window keeps the game running, and Obelisk stays in the menu b
 <details>
 <summary><b>Will a game run well on my Mac?</b></summary>
 <br>
-Look at its <b>Expected FPS</b> on its page in Obelisk, or find it in the table on <a href="https://getobelisk.app">getobelisk.app</a>. If nobody has played it yet, play it once: your session fills in the table for the next players.
+Check the <b>Compatibility</b> rating on its page in Obelisk, or look up ratings for your Mac’s chip on <a href="https://getobelisk.app/#performance">getobelisk.app</a>.
 </details>
 
 <details>
 <summary><b>Does Obelisk collect data about me?</b></summary>
 <br>
-Not about you. When a game closes, Obelisk sends how the game ran and which Mac it ran on, with nothing that identifies you, and you can turn that off. See <a href="#privacy">Privacy</a>.
+Compatibility ratings and bug reports are optional. Obelisk only submits them when you choose Send. See <a href="#privacy">Privacy</a>.
 </details>
 
 <details>

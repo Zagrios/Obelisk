@@ -173,7 +173,7 @@ struct AddedProgramPage: View {
         GameMetrics(isInstalled: true, size: nil,
                     lastPlayed: GameFormatting.lastPlayed(program.lastPlayedDate),
                     playtime: GameFormatting.playtime(program.playtimeDuration ?? .zero),
-                    cloud: nil, achievements: Self.achievements, estimate: nil)
+                    cloud: nil, achievements: Self.achievements, compatibility: nil)
     }
 
     /// What the player manages of the program: its Launch settings, its

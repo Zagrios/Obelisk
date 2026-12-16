@@ -63,20 +63,9 @@ final class AppModel {
         }
     }
     static let automaticUpdatesKey = "obelisk.games.updateAutomatically"
-    /// Whether Obelisk reports each game's frame rate and how it ended to
-    /// getobelisk.app, which shows how games run on each Mac.
-    var sharesGamePerformance: Bool {
-        didSet {
-            defaults.set(sharesGamePerformance, forKey: Self.sharePerformanceKey)
-            performance.isEnabled = sharesGamePerformance
-        }
-    }
-    static let sharePerformanceKey = "obelisk.games.sharePerformance"
-    @ObservationIgnored let performance: PerformanceReports
+    let ratings: CompatibilityRatings
     /// Where the Mac's heat is noted while a game runs.
     @ObservationIgnored private let thermal: ThermalLog
-    /// How each game runs on this Mac's chip, as other players measured it.
-    let estimates: PerformanceEstimates
     /// Obelisk's own new versions.
     let updates: AppUpdates
     /// The ways to support Obelisk, which it shows by itself once.
@@ -96,7 +85,7 @@ final class AppModel {
          makeEpic: (@MainActor (AccountSlot) -> EpicModel)? = nil,
          downloads: DownloadsModel? = nil,
          gamesFolder: GamesFolderModel? = nil,
-         performance: PerformanceReports? = nil, estimates: PerformanceEstimates? = nil, updates: AppUpdates? = nil,
+         ratings: CompatibilityRatings? = nil, updates: AppUpdates? = nil,
          support: SupportModel? = nil, thermal: ThermalLog = .shared,
          overlay: GameOverlayEnvironment = AppIdentity.isTestHost ? .inert : .live) {
         libraryDirectory = directory.path
@@ -104,8 +93,6 @@ final class AppModel {
         appearance = AppAppearance(rawValue: defaults.string(forKey: "appearance") ?? "system") ?? .system
         language = AppLanguage(defaults: defaults, domain: defaultsDomain)
         updatesGamesAutomatically = defaults.object(forKey: Self.automaticUpdatesKey) as? Bool ?? true
-        let sharesGamePerformance = defaults.object(forKey: Self.sharePerformanceKey) as? Bool ?? true
-        self.sharesGamePerformance = sharesGamePerformance
         // Every storefront's library shares one cache, as every cache of the
         // directory does, `LaunchHistory.live`'s included.
         let libraryCache = LibraryCache(directory: directory.path)
@@ -141,11 +128,8 @@ final class AppModel {
         inviteNotifier = overlay.notifier
         self.downloads = downloads ?? DownloadsModel(defaults: defaults)
         self.gamesFolder = gamesFolder ?? GamesFolderModel(library: directory)
-        let performance = performance ?? PerformanceReports(isEnabled: sharesGamePerformance)
-        performance.isEnabled = sharesGamePerformance
-        self.performance = performance
+        self.ratings = ratings ?? CompatibilityRatings(defaults: defaults)
         self.thermal = thermal
-        self.estimates = estimates ?? PerformanceEstimates()
         self.updates = updates ?? AppUpdates(defaults: defaults)
         self.support = support ?? SupportModel(defaults: defaults)
         self.downloads.progress = { [weak self] item in self?.downloadTransfer(item) }
@@ -154,26 +138,24 @@ final class AppModel {
         }
         for account in accounts { adopt(account) }
         inviteNotifier?.answer = { [weak self] in self?.answerInviteNotice($0, $1) }
-        reportPerformance()
+        offerRatings()
         observeGameRunning()
         followFriends()
     }
 
-    /// Each storefront's ended games go to the performance reports, with the
-    /// title its library knows them by.
-    private func reportPerformance() {
-        report(steam.gameSessions) { [steam] id in steam.accounts.lazy.compactMap { $0.gameName(appId: id) }.first }
-        report(epic.gameSessions) { [epic] id in epic.accounts.lazy.compactMap { $0.library.game(id)?.title }.first }
-        report(gog.gameSessions) { [gog] id in gog.accounts.lazy.compactMap { $0.library.game(id)?.title }.first }
-        report(xbox.gameSessions) { [xbox] id in xbox.accounts.lazy.compactMap { $0.library.game(id)?.title }.first }
+    /// Offer an optional rating for storefront games the library recognizes.
+    private func offerRatings() {
+        observeExit(steam.gameSessions) { [steam] id in steam.accounts.lazy.compactMap { $0.gameName(appId: id) }.first }
+        observeExit(epic.gameSessions) { [epic] id in epic.accounts.lazy.compactMap { $0.library.game(id)?.title }.first }
+        observeExit(gog.gameSessions) { [gog] id in gog.accounts.lazy.compactMap { $0.library.game(id)?.title }.first }
+        observeExit(xbox.gameSessions) { [xbox] id in xbox.accounts.lazy.compactMap { $0.library.game(id)?.title }.first }
     }
 
-    private func report<Store: GameStorefront>(_ sessions: GameSessions<Store>,
-                                               title: @escaping (Store.GameID) -> String?) {
-        let performance = performance
-        sessions.reportPlayed = { game, played in
+    private func observeExit<Store: GameStorefront>(_ sessions: GameSessions<Store>,
+                                                    title: @escaping (Store.GameID) -> String?) {
+        sessions.didPlay = { [ratings] game, played in
             guard let id = Store.storeGameID(game) else { return }
-            performance.report(played, of: id, titled: title(game), in: Store.storefront)
+            ratings.finished(played, id: id, title: title(game), store: Store.storefront)
         }
     }
 

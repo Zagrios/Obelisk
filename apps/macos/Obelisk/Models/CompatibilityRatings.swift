@@ -1,0 +1,384 @@
+import Foundation
+import Observation
+
+/// Native and Windows builds can have very different compatibility.
+struct RatedGame: Codable, Hashable {
+    let store: String
+    let id: String
+    let platform: String
+
+    init(store: SessionStorefront, id: String, platform: GamePlatform) {
+        self.store = store.siteName
+        self.id = id
+        self.platform = platform == .mac ? "macos" : "windows"
+    }
+
+    var key: String { "obelisk.rating.\(store).\(platform).\(id)" }
+}
+
+/// Only the resolved controls, never a command line or environment.
+struct RatingOptions: Codable, Equatable {
+    let engine: String
+    let graphics: String
+    let rayTracing: Bool
+    let compatibility: Bool
+    let renderPercent: UInt32
+    let metalfxSpatial: Bool
+    let lowLatency: Bool
+    let emulateModes: Bool
+    let scrollPercent: UInt16
+    let performanceHud: Bool
+    let gameMode: Bool
+    let frameCap: UInt32?
+
+    init?(_ choices: LaunchChoices) {
+        guard let engine = choices.engine, let graphics = choices.graphics,
+              let rayTracing = choices.rayTracing, let renderPercent = choices.renderPercent,
+              let scrollPercent = choices.scrollPercent, let gameMode = choices.gameMode else { return nil }
+        self.engine = engine == .linux ? "linux" : "rosetta"
+        self.graphics = graphics == .dxmt ? "dxmt" : "d3dmetal"
+        self.rayTracing = rayTracing
+        compatibility = choices.compatibility
+        self.renderPercent = renderPercent
+        metalfxSpatial = choices.metalfxSpatial
+        lowLatency = choices.lowLatency
+        emulateModes = choices.emulateModes
+        self.scrollPercent = scrollPercent
+        performanceHud = choices.performanceHud
+        self.gameMode = gameMode
+        frameCap = choices.frameCap
+    }
+}
+
+struct CompatibilityReview: Encodable, Equatable {
+    let game: RatedGame
+    let name: String
+    /// Random per game and platform, so editing or retrying replaces one vote.
+    let reviewId: UUID
+    let rating: Int
+    let comment: String?
+    let launchOptions: RatingOptions?
+    let chip: String
+    let macosVersion: String
+    let obeliskVersion: String
+    let voileVersion: String?
+}
+
+struct RatingConfiguration: Decodable, Equatable {
+    let chip: String
+    let launchOptions: RatingOptions?
+    let macosVersion: String
+    let obeliskVersion: String
+    let voileVersion: String?
+}
+
+struct PlayerRating: Decodable, Equatable {
+    let rating: Int
+    let comment: String?
+    let receivedAt: TimeInterval
+    let configuration: RatingConfiguration
+}
+
+struct RatingPage: Decodable {
+    let reviews: [PlayerRating]
+    let next: String?
+}
+
+struct CompatibilityScore: Decodable, Equatable {
+    let game: RatedGame
+    let slug: String
+    let rating: Double
+    let count: Int
+
+    var isValid: Bool { (1...5).contains(rating) && count > 0 }
+    var value: String { rating.formatted(.number.precision(.fractionLength(1)).locale(L10n.locale)) + "/5" }
+    var page: URL { URL(string: "https://getobelisk.app/games")!.appending(path: slug) }
+}
+
+enum CompatibilityAPI {
+    enum Failure: Error { case tooMany, refused }
+    private static let endpoint = URL(string: "https://getobelisk.app/api/compatibility")!
+    private static let session = URLSession(configuration: .ephemeral)
+
+    static func fetch() async throws -> [CompatibilityScore] {
+        struct Answer: Decodable { let games: [CompatibilityScore] }
+        let (data, response) = try await session.data(for: URLRequest(url: endpoint, timeoutInterval: 20))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.refused }
+        return try JSONDecoder().decode(Answer.self, from: data).games
+    }
+
+    static func reviewsRequest(_ game: RatedGame, before: String?) -> URLRequest {
+        var url = URLComponents(url: endpoint.appending(path: "reviews"), resolvingAgainstBaseURL: false)!
+        url.queryItems = [URLQueryItem(name: "store", value: game.store), URLQueryItem(name: "id", value: game.id),
+                          URLQueryItem(name: "platform", value: game.platform)]
+        if let before { url.queryItems?.append(URLQueryItem(name: "before", value: before)) }
+        // URLSearchParams treats a literal plus in a store ID as a space.
+        url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return URLRequest(url: url.url!, timeoutInterval: 20)
+    }
+
+    static func reviews(_ game: RatedGame, before: String?) async throws -> RatingPage {
+        let (data, response) = try await session.data(for: reviewsRequest(game, before: before))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.refused }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(RatingPage.self, from: data)
+    }
+
+    static func request(_ review: CompatibilityReview) throws -> URLRequest {
+        var request = URLRequest(url: endpoint, timeoutInterval: 20)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        request.httpBody = try encoder.encode(review)
+        return request
+    }
+
+    static func submit(_ review: CompatibilityReview) async throws -> CompatibilityScore {
+        let (data, response) = try await session.data(for: request(review))
+        let status = (response as? HTTPURLResponse)?.statusCode
+        if status == 429 { throw Failure.tooMany }
+        guard status == 200 else { throw Failure.refused }
+        return try JSONDecoder().decode(CompatibilityScore.self, from: data)
+    }
+}
+
+/// The last run is kept locally even if the player closes the sheet. They
+/// can rate it later from the game page without running the game again.
+struct RatedRun: Codable, Equatable {
+    let game: RatedGame
+    let name: String
+    let reviewId: UUID
+    let options: RatingOptions?
+    let voile: String?
+    let chip: String
+    let macosVersion: String
+    let obeliskVersion: String
+    var rating = 0
+    var comment: String?
+
+    var configuration: RatingConfiguration {
+        RatingConfiguration(chip: chip, launchOptions: options, macosVersion: macosVersion,
+                            obeliskVersion: obeliskVersion, voileVersion: voile)
+    }
+}
+
+@MainActor @Observable
+final class RatingList: Identifiable {
+    typealias Load = @Sendable (RatedGame, String?) async throws -> RatingPage
+
+    let game: RatedGame
+    let name: String
+    private let load: Load
+    private(set) var reviews: [PlayerRating] = []
+    private(set) var next: String?
+    private(set) var loading = false
+    private(set) var failed = false
+    private(set) var fetchedAt: Date?
+
+    init(game: RatedGame, name: String, load: @escaping Load) {
+        self.game = game
+        self.name = name
+        self.load = load
+    }
+
+    func fetchNext() async {
+        guard !loading, fetchedAt == nil || next != nil else { return }
+        loading = true
+        failed = false
+        defer { loading = false }
+        do {
+            let page = try await load(game, next)
+            try Task.checkCancellation()
+            reviews.append(contentsOf: page.reviews)
+            next = page.next
+            if fetchedAt == nil { fetchedAt = .now }
+        } catch {
+            failed = !Task.isCancelled
+        }
+    }
+}
+
+@MainActor @Observable
+final class RatingDraft: Identifiable {
+    static let commentLimit = 400
+    enum Phase: Equatable { case editing, sending, failed(tooMany: Bool) }
+
+    let run: RatedRun
+    var rating: Int
+    var comment: String
+    var phase = Phase.editing
+    var trimmed: String { comment.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var canSend: Bool {
+        (1...5).contains(rating) && comment.count <= Self.commentLimit && phase != .sending
+            && (rating != run.rating || trimmed != (run.comment ?? ""))
+    }
+
+    var reportSubject: BugReportSubject? {
+        guard rating == 1, let store = [SessionStorefront.steam, .epic, .gog, .xbox]
+            .first(where: { $0.siteName == run.game.store }) else { return nil }
+        return .game(store: store, id: run.game.id, name: run.name)
+    }
+
+    init(_ run: RatedRun) {
+        self.run = run
+        rating = run.rating
+        comment = run.comment ?? ""
+    }
+}
+
+@MainActor @Observable
+final class CompatibilityRatings {
+    enum TableState { case idle, loading, available, failed }
+
+    /// Preserve the player's former choice to disable performance sharing.
+    private static let promptsKey = "obelisk.games.askForRatings"
+    static let lifetime: TimeInterval = 3600
+    var promptsEnabled: Bool {
+        didSet { defaults.set(promptsEnabled, forKey: Self.promptsKey) }
+    }
+    var draft: RatingDraft?
+    var browsing: RatingList?
+    private(set) var scores: [RatedGame: CompatibilityScore] = [:]
+    private(set) var tableState = TableState.idle
+    private var runs: [RatedGame: RatedRun] = [:]
+    @ObservationIgnored private var queued: [RatedGame] = []
+    @ObservationIgnored private var requested: RatedGame?
+    @ObservationIgnored private var recentList: RatingList?
+    @ObservationIgnored private var lastAttempt: Date?
+    @ObservationIgnored private var confirmedAt: [RatedGame: Date] = [:]
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let mac: MacHardware
+    @ObservationIgnored private let load: @Sendable () async throws -> [CompatibilityScore]
+    @ObservationIgnored private let loadReviews: RatingList.Load
+    @ObservationIgnored private let submit: @Sendable (CompatibilityReview) async throws -> CompatibilityScore
+
+    init(defaults: UserDefaults, mac: MacHardware = .current,
+         load: @escaping @Sendable () async throws -> [CompatibilityScore] = CompatibilityAPI.fetch,
+         loadReviews: @escaping RatingList.Load = CompatibilityAPI.reviews,
+         submit: @escaping @Sendable (CompatibilityReview) async throws -> CompatibilityScore = CompatibilityAPI.submit) {
+        self.defaults = defaults
+        self.mac = mac
+        self.load = load
+        self.loadReviews = loadReviews
+        self.submit = submit
+        promptsEnabled = defaults.object(forKey: Self.promptsKey) as? Bool
+            ?? defaults.object(forKey: "obelisk.games.sharePerformance") as? Bool ?? true
+    }
+
+    /// One table for every game, at most once an hour. Opening a game page
+    /// never identifies that game to the server.
+    func refresh(now: Date = .now) {
+        guard tableState != .loading, lastAttempt.map({ now.timeIntervalSince($0) >= Self.lifetime }) ?? true else { return }
+        lastAttempt = now
+        tableState = .loading
+        Task {
+            guard let games = try? await load() else {
+                tableState = .failed
+                return
+            }
+            var table = Dictionary(games.filter(\.isValid).map { ($0.game, $0) }, uniquingKeysWith: { first, _ in first })
+            // The CDN can serve the previous summary for 60 seconds. Compare
+            // against request start so a vote confirmed in flight also wins.
+            confirmedAt = confirmedAt.filter { now.timeIntervalSince($0.value) < 60 }
+            for game in confirmedAt.keys { table[game] = scores[game] }
+            scores = table
+            tableState = .available
+        }
+    }
+
+    func retryRefresh() {
+        guard tableState == .failed else { return }
+        lastAttempt = nil
+        refresh()
+    }
+
+    func lastRun(_ game: RatedGame) -> RatedRun? {
+        runs[game] ?? defaults.data(forKey: game.key).flatMap { try? JSONDecoder().decode(RatedRun.self, from: $0) }
+    }
+
+    private func remember(_ run: RatedRun) {
+        runs[run.game] = run
+        defaults.set(try? JSONEncoder().encode(run), forKey: run.game.key)
+    }
+
+    /// Prompt locally on the first run and whenever the controls change.
+    func finished(_ played: GamePlayed, id: String, title: String?, store: SessionStorefront) {
+        guard store != .added, let title, !title.isEmpty else { return }
+        let options = RatingOptions(played.launchOptions)
+        guard options != nil || played.launchOptions.engine == nil else { return }
+        let game = RatedGame(store: store, id: id, platform: options == nil ? .mac : .windows)
+        let previous = lastRun(game)
+        let changed = previous == nil || previous?.options != options
+        let run = RatedRun(game: game, name: title, reviewId: previous?.reviewId ?? UUID(), options: options,
+                           voile: played.voile, chip: mac.chip, macosVersion: mac.macOSVersion,
+                           obeliskVersion: AppIdentity.version, rating: changed ? 0 : previous?.rating ?? 0,
+                           comment: changed ? nil : previous?.comment)
+        if previous != run { remember(run) }
+        guard changed, promptsEnabled else { return }
+        if draft == nil && browsing == nil { draft = RatingDraft(run) }
+        else if !queued.contains(game) { queued.append(game) }
+    }
+
+    /// Keep the last list for quick reopens without retaining the whole library.
+    func showReviews(_ game: RatedGame, name: String) {
+        guard draft == nil, browsing == nil else { return }
+        refresh()
+        if let recentList, recentList.game == game, let date = recentList.fetchedAt,
+           Date.now.timeIntervalSince(date) < 300 {
+            browsing = recentList
+        } else {
+            let list = RatingList(game: game, name: name, load: loadReviews)
+            recentList = list
+            browsing = list
+        }
+    }
+
+    func present(_ game: RatedGame) {
+        guard draft == nil, let run = lastRun(game) else { return }
+        if browsing != nil {
+            // Wait for the list sheet to finish dismissing before opening the editor.
+            requested = game
+            queued.removeAll { $0 == game }
+            browsing = nil
+            return
+        }
+        draft = RatingDraft(run)
+    }
+
+    func presentNext() {
+        if let game = requested {
+            requested = nil
+            present(game)
+            return
+        }
+        guard promptsEnabled, draft == nil, !queued.isEmpty else { return }
+        present(queued.removeFirst())
+    }
+
+    func send(_ draft: RatingDraft) async {
+        guard draft === self.draft, draft.canSend else { return }
+        draft.phase = .sending
+        var run = draft.run
+        run.rating = draft.rating
+        run.comment = draft.trimmed.isEmpty ? nil : draft.trimmed
+        let review = CompatibilityReview(game: run.game, name: run.name, reviewId: run.reviewId, rating: run.rating,
+                                         comment: run.comment, launchOptions: run.options, chip: run.chip,
+                                         macosVersion: run.macosVersion, obeliskVersion: run.obeliskVersion,
+                                         voileVersion: run.voile)
+        do {
+            let score = try await submit(review)
+            guard score.isValid, score.game == run.game else { throw CompatibilityAPI.Failure.refused }
+            scores[run.game] = score
+            if recentList?.game == run.game { recentList = nil }
+            confirmedAt[run.game] = .now
+            if lastRun(run.game) == draft.run { remember(run) }
+            self.draft = nil
+        } catch CompatibilityAPI.Failure.tooMany {
+            draft.phase = .failed(tooMany: true)
+        } catch {
+            draft.phase = .failed(tooMany: false)
+        }
+    }
+}

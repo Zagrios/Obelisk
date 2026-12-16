@@ -53,7 +53,13 @@ struct RootView: View {
         .sheet(isPresented: Bindable(model.support).isPresented) {
             SupportSheet(model: model.support) { model.support.isPresented = false }
         }
-        .environment(model.estimates)
+        .sheet(item: Bindable(model.ratings).browsing, onDismiss: model.ratings.presentNext) { list in
+            RatingListSheet(ratings: model.ratings, list: list)
+        }
+        .sheet(item: Bindable(model.ratings).draft, onDismiss: model.ratings.presentNext) { draft in
+            CompatibilitySheet(ratings: model.ratings, draft: draft)
+        }
+        .environment(model.ratings)
         .environment(model)
         // A store belongs to the library it opened from.
         .onChange(of: model.selection) { model.presentedStore = nil }

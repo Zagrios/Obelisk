@@ -499,7 +499,6 @@ final class AccountsFixture {
             downloads: DownloadsModel(backend: FakeDownloads(), defaults: defaults),
             gamesFolder: GamesFolderModel(library: root, backend: FakeGamesFolder(path: root.appending(path: "Games").path),
                                           workspace: NotificationCenter()),
-            performance: PerformanceReports(isEnabled: false, mac: StorefrontsFixture.mac) { _ in },
             support: SupportModel(defaults: defaults, stars: { nil }, members: { nil })
         )
         apps.append(app)
