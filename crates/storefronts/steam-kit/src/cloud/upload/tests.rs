@@ -160,6 +160,7 @@ impl Transport for Fake {
             }
             "Cloud.ClientBeginFileUpload#1" => {
                 let req = wire::BeginUploadRequest::decode(data.as_slice()).unwrap();
+                let size = req.file_size.expect("even an empty save declares its size");
                 if self.pending.contains_key(&req.name) {
                     return Err(CloudError::Cm(crate::cm::CmError::Rejected {
                         action: "fixture file busy",
@@ -169,7 +170,7 @@ impl Transport for Fake {
                 assert!(!req.can_encrypt);
                 assert_eq!(req.file_size, req.raw_size);
                 // Two parts, each block's path naming its file.
-                let split = req.file_size.min(3);
+                let split = size.min(3);
                 let block = |path: String, offset: u32, length: u32| wire::UploadBlock {
                     https: true,
                     host: "steamcloud-test.storage.googleapis.com".into(),
@@ -183,7 +184,7 @@ impl Transport for Fake {
                     encrypted: false,
                     blocks: vec![
                         block(format!("/{}/part1?secret=never-log", req.name), 0, split),
-                        block(format!("/{}/part2", req.name), split, req.file_size - split),
+                        block(format!("/{}/part2", req.name), split, size - split),
                     ],
                 };
                 self.pending.insert(req.name.clone(), req);
@@ -773,6 +774,34 @@ fn batch_fixture(uploads: usize, deletes: usize) -> (tempfile::TempDir, UploadTr
         .collect();
     let job = UploadTransaction::create(&parent, before, new, doomed).unwrap();
     (root, job, server)
+}
+
+#[tokio::test]
+async fn an_empty_file_and_its_neighbours_upload_together() {
+    let (root, _job, mut server) = fixture();
+    let files = [("Keybinds.txt", b"".as_slice()), ("save", b"progress")];
+    let uploads = files
+        .iter()
+        .map(|(name, bytes)| CloudUpload {
+            name: name.to_string(),
+            bytes: bytes.to_vec(),
+            timestamp: 4,
+            platforms: 7,
+        })
+        .collect();
+    server.batch = (vec!["Keybinds.txt".into(), "save".into()], vec![]);
+    let mut job = UploadTransaction::create(
+        &root.path().canonicalize().unwrap(),
+        server.remote.clone(),
+        uploads,
+        vec![],
+    )
+    .unwrap();
+    execute(&mut server, &mut job, &|| true).await.unwrap();
+    assert_eq!(job.phase(), &UploadPhase::Verified);
+    for (name, bytes) in files {
+        assert_eq!(server.bodies[name], bytes);
+    }
 }
 
 #[tokio::test]
