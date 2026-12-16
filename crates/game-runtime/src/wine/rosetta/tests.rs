@@ -58,7 +58,7 @@ fn each_prerequisite_runs_once_and_a_failed_one_again_on_the_next_launch() {
         ]
     );
     assert_eq!(
-        fs::read_to_string(config.prefix.join(PREREQUISITES)).unwrap(),
+        fs::read_to_string(config.prefix.join(prerequisites::RECORD)).unwrap(),
         "vcredist"
     );
 }
@@ -109,7 +109,7 @@ fn a_missing_program_leaves_its_prerequisite_pending() {
     };
     ready(&config, &root, &[prerequisite]);
     assert!(calls(&root).is_empty());
-    assert!(!config.prefix.join(PREREQUISITES).exists());
+    assert!(!config.prefix.join(prerequisites::RECORD).exists());
 }
 
 #[test]

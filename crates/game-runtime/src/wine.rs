@@ -20,6 +20,7 @@ use std::{
 };
 
 pub(crate) mod linux_engine;
+mod prerequisites;
 mod rosetta;
 
 /// The user every prefix of CrossOver's Wine names its profile after.
@@ -333,6 +334,7 @@ trait Adapter {
         &self,
         config: &Config,
         locations: &crate::Locations,
+        install: &Path,
         storefront: &dyn Furnisher,
     ) -> Result<(), Error>;
     /// How `program`, checked inside `game.install`, starts with
@@ -545,7 +547,9 @@ fn prepare<S: Storefront>(
     storefront: &S,
 ) -> Result<(), Error> {
     program(install, target, S::SEALED)?;
-    config.adapter().ready(config, locations, storefront)
+    config
+        .adapter()
+        .ready(config, locations, install, storefront)
 }
 
 /// What a Game session shares with its game's Wine while the game runs: a
@@ -688,6 +692,13 @@ impl Installation {
         self.minimum_voile
     }
 
+    pub(crate) fn requirement(&self) -> crate::voile::Requirement {
+        crate::voile::Requirement {
+            engine: self.settings.engine,
+            minimum: self.minimum_voile(),
+        }
+    }
+
     /// The Windows machine the installation runs in.
     pub fn prefix(&self) -> &Path {
         &self.prefix
@@ -730,8 +741,8 @@ impl Installation {
 
 /// Forgets the prerequisites `forget` picks among those the Rosetta prefix of
 /// the Windows installation `install` ran: they run again at the next
-/// launch. Only Rosetta's Wine runs prerequisites, and an installation that
-/// can have no prefix ran none.
+/// launch. Only the Rosetta prefix runs the path-dependent steps of a
+/// moved installation. The Linux engine always mounts it at the same path.
 pub(crate) fn forget_prerequisites(
     locations: &crate::Locations,
     install: Install<'_>,
@@ -740,7 +751,7 @@ pub(crate) fn forget_prerequisites(
     let Ok(rosetta) = prefix(&locations.wine_prefixes, install) else {
         return Ok(());
     };
-    rosetta::forget_prerequisites(&rosetta, forget)
+    prerequisites::forget(&rosetta, forget)
 }
 
 /// Deletes the prefixes of the uninstalled Windows installation `install`,

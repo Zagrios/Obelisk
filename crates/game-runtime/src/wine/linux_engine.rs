@@ -4,7 +4,10 @@
 //! anti-cheat then loads its Linux module. Only the games whose Launch settings
 //! name the engine run there, by their profile's choice or their player's;
 //! every other Windows game keeps Rosetta's Wine.
-use super::{Adapter, Additions, Config, Facts, Furnisher, Game, Graphics, Program, Programs};
+use super::{
+    Adapter, Additions, Config, Facts, Furnisher, Game, Graphics, Prerequisite, Program, Programs,
+    prerequisites,
+};
 use crate::{
     launch::Error,
     supervisor::{Target, architecture::Architecture},
@@ -17,6 +20,9 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
+
+mod libraries;
+pub(crate) use libraries::missing as missing_libraries;
 
 /// Starts the window server and Neptune's render server, then the game, and
 /// ends them with it (see the script).
@@ -58,14 +64,8 @@ const LIBRARIES: &str = "/opt/obelisk";
 const HOST_PID: &str = "steam-hostpid.so";
 /// The prefix's folder in the guest's home.
 const PREFIX: &str = "prefix";
-/// Neptune's Direct3D, which replaces Wine's in the prefix.
-const DIRECT3D: [&str; 3] = ["d3d11.dll", "dxgi.dll", "d3d12.dll"];
 /// Wine's own 64-bit DLLs, in the runtime.
 const WINE_DLLS: &str = "wine/lib/wine/x86_64-windows";
-/// The one of them that hands Neptune's Direct3D to the render server; a
-/// prefix's system32 holds a copy. A game without either ends once its
-/// Direct3D fails to load, with nothing said.
-const NEPTUNE: &str = "nptunix.dll";
 /// Creating a prefix through the engine takes about a minute.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// Records, in a runtime, the macOS build Rosetta translated its D3DMetal for.
@@ -149,7 +149,7 @@ impl Adapter for LinuxEngine {
     /// The prefix is created through the engine on first use, lsteamclient
     /// is led to Valve's Linux steamclient for a storefront whose games reach
     /// it, the storefront furnishes the prefix, and Neptune's Direct3D goes
-    /// into it before each launch. Storefront prerequisites do not run there.
+    /// into it before each launch. DirectX runs in the guest before the game.
     /// D3DMetal is translated before a game that renders with it starts.
     /// Fails with WineIncomplete, before the prefix is created too, when the
     /// runtime lost a library a launch takes from it: security software has
@@ -161,21 +161,15 @@ impl Adapter for LinuxEngine {
         &self,
         config: &Config,
         locations: &crate::Locations,
+        install: &Path,
         storefront: &dyn Furnisher,
     ) -> Result<(), Error> {
         if !installed(config) {
             return Err(Error::WineUnavailable);
         }
-        let direct3d = DIRECT3D.map(|library| config.runtime.join("windows").join(library));
-        let neptune = config.runtime.join(WINE_DLLS).join(NEPTUNE);
-        let missing: Vec<String> = direct3d
-            .iter()
-            .chain([&neptune])
-            .filter(|file| !file.is_file())
-            .map(|file| file.display().to_string())
-            .collect();
+        let missing = missing_libraries(&config.runtime);
         if !missing.is_empty() {
-            crate::diagnostics::log(&format!("Wine is missing {}", missing.join(", ")));
+            crate::diagnostics::log(&format!("Wine is missing or cannot load {missing:?}"));
             return Err(Error::WineIncomplete);
         }
         crate::files::private_directory(home(&config.prefix)?)?;
@@ -186,14 +180,14 @@ impl Adapter for LinuxEngine {
             link_steam_client(config)?;
         }
         storefront.furnish_prefix(config)?;
-        let system32 = config.prefix.join("drive_c/windows/system32");
-        for (library, name) in direct3d.iter().zip(DIRECT3D) {
-            fs::copy(library, system32.join(name))?;
-        }
-        let copy = system32.join(NEPTUNE);
-        if !copy.exists() {
-            fs::copy(&neptune, copy)?;
-        }
+        libraries::furnish(config)?;
+        prerequisites::install(
+            &config.prefix,
+            install,
+            &storefront.prerequisites_to_run()?,
+            silent_directx,
+            |program, log| run_directx(config, install, program, log),
+        )?;
         match config.log.parent() {
             Some(logs) => crate::files::private_directory(logs)?,
             None => return Err(Error::Storage),
@@ -460,30 +454,81 @@ fn guest_path(install: &Path, path: &Path) -> Option<String> {
     })
 }
 
-/// Creates the prefix through the engine, under its timeout wrapper, which
-/// ends every process of the engine it started.
-fn boot(config: &Config) -> Result<(), Error> {
+/// The headless guest can run Microsoft's silent DirectX setup. Other
+/// installers may need a window server, .NET or paths on the host.
+fn silent_directx(step: &Prerequisite) -> Option<&Path> {
+    let [(program, arguments)] = step.programs.as_slice() else {
+        return None;
+    };
+    let arguments = super::command_line(arguments);
+    let [argument] = arguments.as_slice() else {
+        return None;
+    };
+    (program.file_name()?.eq_ignore_ascii_case("dxsetup.exe")
+        && argument.eq_ignore_ascii_case("/silent"))
+    .then_some(program.as_path())
+}
+
+fn run_directx(
+    config: &Config,
+    install: &Path,
+    program: &Path,
+    log: &fs::File,
+) -> Result<bool, Error> {
+    let Some(program) = guest_path(install, program) else {
+        return Ok(false);
+    };
+    let Some((folder, _)) = program.rsplit_once('/') else {
+        return Ok(false);
+    };
+    // Keep the program path out of shell syntax. Wait for the installer's
+    // children before the timeout wrapper tears down the guest.
+    let status = guest(config, Some(install), folder, prerequisites::TIMEOUT)?
+        .args([
+            "/bin/sh", "-c",
+            r#"/opt/wine/bin/wine "$1" /silent; result=$?; /opt/wine/bin/wineserver -w && exit "$result""#,
+            "directx", &program,
+        ])
+        .stdout(log.try_clone()?)
+        .stderr(log.try_clone()?)
+        .status()?;
+    Ok(status.success())
+}
+
+/// A bounded Wine command. The timeout wrapper owns every guest process,
+/// including any descendants still running when the command exits.
+fn guest(
+    config: &Config,
+    install: Option<&Path>,
+    cwd: &str,
+    timeout: Duration,
+) -> Result<Command, Error> {
     let engine = config.runtime.join("engine");
     let mut command = Command::new(engine.join("run-with-timeout.sh"));
     command
-        .arg(BOOT_TIMEOUT.as_secs().to_string())
+        .arg(timeout.as_secs().to_string())
         .arg(engine.join("fexdarwin-run"))
-        .args(["--cwd", HOME]);
+        .args(["--cwd", cwd]);
     for (name, value) in guest_environment(config) {
         command.arg("--env").arg(format!("{name}={value}"));
     }
-    let status = command
+    command
+        .env_clear()
+        .env("FEXDARWIN_LKD", "1")
+        .env("FEXDARWIN_ROOT", config.runtime.join("root"))
+        .env("FEXDARWIN_ROOT_RO", "1")
+        .env("FEXDARWIN_BIND", binds(config, install)?)
+        .stdin(Stdio::null());
+    Ok(command)
+}
+
+fn boot(config: &Config) -> Result<(), Error> {
+    let status = guest(config, None, HOME, BOOT_TIMEOUT)?
         .args([
             "/bin/sh",
             "-c",
             "/opt/wine/bin/wine wineboot --init; /opt/wine/bin/wineserver -w",
         ])
-        .env_clear()
-        .env("FEXDARWIN_LKD", "1")
-        .env("FEXDARWIN_ROOT", config.runtime.join("root"))
-        .env("FEXDARWIN_ROOT_RO", "1")
-        .env("FEXDARWIN_BIND", binds(config, None)?)
-        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()?;

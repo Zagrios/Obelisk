@@ -48,6 +48,22 @@ fn lay(root: &Path, folder: &str, manifest: &str) {
     fs::create_dir_all(runtime.join("linux/wine/bin")).unwrap();
     fs::write(runtime.join("linux/engine/fexdarwin-run"), "engine").unwrap();
     fs::write(runtime.join("linux/wine/bin/wine"), "wine").unwrap();
+    for (folder, names) in [
+        ("linux/windows", ["d3d11.dll", "dxgi.dll", "d3d12.dll"]),
+        (
+            "linux/wine/lib/wine/x86_64-windows",
+            ["nptunix.dll", "advapi32.dll", "cryptbase.dll"],
+        ),
+    ] {
+        fs::create_dir_all(runtime.join(folder)).unwrap();
+        for name in names {
+            fs::write(
+                runtime.join(folder).join(name),
+                crate::pe::tests::Fixture::default().bytes(),
+            )
+            .unwrap();
+        }
+    }
     fs::write(runtime.join(MANIFEST), manifest).unwrap();
 }
 
@@ -209,8 +225,14 @@ fn the_release_wanted_is_the_newest_the_feed_offers_for_obelisk_s_contract() {
 /// Whether a launch in `root`, of a game that needs `minimum` or a newer
 /// release, asks about a newer one, and must take it: `None` when it does
 /// not ask.
-fn asks(root: &Path, minimum: Option<&str>) -> Option<bool> {
-    match standing(root, minimum) {
+fn asks(root: &Path, minimum: Option<&'static str>) -> Option<bool> {
+    match standing(
+        root,
+        Some(Requirement {
+            minimum,
+            ..Default::default()
+        }),
+    ) {
         Standing::Outdated(update) => Some(update.required),
         _ => None,
     }
@@ -238,12 +260,30 @@ fn a_launch_waits_for_a_missing_release_and_asks_about_a_newer_one() {
     assert_eq!(asks(root, Some("v1.0.0-2")), Some(false));
 
     lay(root, "v1.0.0-3", r#"{"version": "v1.0.0-3"}"#);
-    assert_eq!(standing(root, Some("v1.0.0-3")), Standing::Current);
+    assert_eq!(
+        standing(
+            root,
+            Some(Requirement {
+                minimum: Some("v1.0.0-3"),
+                ..Default::default()
+            })
+        ),
+        Standing::Current
+    );
 
     fs::create_dir_all(root.join("current/bin")).unwrap();
     fs::write(root.join("current/bin/wine"), "wine").unwrap();
     feed(root, &offered("v1.0.0-4", 1, None));
-    assert_eq!(standing(root, Some("v1.0.0-4")), Standing::Current);
+    assert_eq!(
+        standing(
+            root,
+            Some(Requirement {
+                minimum: Some("v1.0.0-4"),
+                ..Default::default()
+            })
+        ),
+        Standing::Current
+    );
 }
 
 #[test]
@@ -311,6 +351,55 @@ async fn a_release_keeps_the_ones_before_it_until_they_are_removed() {
             .await,
         Ok(root.join("v1.0.0-2"))
     );
+}
+
+#[tokio::test]
+async fn repairing_an_installed_release_replaces_only_the_lost_linux_libraries() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("Voile");
+    let (archive, release) = release_archive(directory.path(), "v1.0.0-2", "v1.0.0-2");
+    let install = Install::new();
+    let folder = install
+        .install(&root, &release, Some(&archive))
+        .await
+        .unwrap();
+    let linux = Some(Requirement {
+        engine: Engine::Linux,
+        minimum: None,
+    });
+    feed(&root, &offered(&release.version, 1, None));
+    assert_eq!(standing(&root, linux), Standing::Current);
+    let d3d = folder.join("linux/windows/d3d11.dll");
+    let crypt = folder.join("linux/wine/lib/wine/x86_64-windows/cryptbase.dll");
+    fs::remove_file(&d3d).unwrap();
+    fs::write(&crypt, "truncated").unwrap();
+    fs::write(folder.join("keep"), "in use").unwrap();
+    assert_eq!(standing(&root, linux), Standing::Missing);
+    assert_eq!(
+        standing(&root, Some(Requirement::default())),
+        Standing::Current
+    );
+    assert_eq!(
+        install
+            .install(&root, &release, Some(&folder.join("keep")))
+            .await,
+        Err(Failure::Damaged)
+    );
+    assert_eq!(fs::read(&crypt).unwrap(), b"truncated");
+    install
+        .install(&root, &release, Some(&archive))
+        .await
+        .unwrap();
+    assert_eq!(standing(&root, linux), Standing::Current);
+    assert_eq!(
+        fs::read(&d3d).unwrap(),
+        crate::pe::tests::Fixture::default().bytes()
+    );
+    assert_eq!(
+        fs::read(&crypt).unwrap(),
+        crate::pe::tests::Fixture::default().bytes()
+    );
+    assert_eq!(fs::read(folder.join("keep")).unwrap(), b"in use");
 }
 
 #[tokio::test]

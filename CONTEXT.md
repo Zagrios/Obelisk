@@ -91,7 +91,7 @@ The Windows machine one Windows installation runs in, shared by every account th
 _Avoid_: bottle, Wine folder
 
 **Engine**:
-What runs a Windows game's Wine: Rosetta's Wine, Voile's Wine for macOS under Rosetta, for most games, or the Linux engine, Voile's Wine for Linux that voile-lkd runs natively, for games whose anti-cheat supports Linux. Each engine keeps its own Wine prefix of an installation and its own runtime in Voile, offers its own Graphics backends, and starts, quits and stops a game its own way; Prerequisites run only in Rosetta's Wine. Launch settings pick it, and a game moved to the other engine starts in that engine's Wine prefix. Without a choice, a game whose installation holds Easy Anti-Cheat runs on the Linux engine, unless what Obelisk knows of the game says otherwise.
+What runs a Windows game's Wine: Rosetta's Wine, Voile's Wine for macOS under Rosetta, for most games, or the Linux engine, Voile's Wine for Linux that voile-lkd runs natively, for games whose anti-cheat supports Linux. Each engine keeps its own Wine prefix of an installation and its own runtime in Voile, offers its own Graphics backends, and starts, quits and stops a game its own way. Launch settings pick it, and a game moved to the other engine starts in that engine's Wine prefix. Without a choice, a game whose installation holds Easy Anti-Cheat runs on the Linux engine, unless what Obelisk knows of the game says otherwise.
 _Avoid_: backend (a Graphics backend renders), runner, bottle, Wine flavour
 
 **Launch settings**:
@@ -107,11 +107,11 @@ The share of the screen's backing pixels, per axis and in whole percent, that a 
 _Avoid_: resolution (the game's own, which it picks in its settings), scale, Retina mode
 
 **Prerequisite**:
-A program a storefront names to run once in a Wine prefix before its game first starts, such as a DirectX or Visual C++ installer. One that fails runs again on the next launch; the game starts anyway.
+A program a storefront names to run once in a Wine prefix before its game first starts, such as a DirectX or Visual C++ installer. Rosetta's Wine can run the storefront's full steps. The Linux engine runs only a single silent DirectX installer per supported step. Steam may name its script in the app information or flag it in a depot. Either way the script must belong to a selected depot. A failed step runs again on the next launch and the game can still start.
 _Avoid_: redistributable (Steam's name for the package, not the run), dependency
 
 **Runtime**:
-What Obelisk downloads beside a game's own files for it to run: Voile for a Windows build, Valve's Steam components for every Steam game. A Transfer gets the missing ones before the game's files, and a launch that still misses one gets it after its Admission, before its game is prepared. A launch that finds a newer Voile release asks the player there, with what it brings: they take it before the game starts, or skip it for that launch, unless the game needs it. A Voile release a newer one replaced goes only once no game of any storefront may still run from it.
+What Obelisk downloads beside a game's own files for it to run: Voile for a Windows build, Valve's Steam components for every Steam game. A Transfer gets the missing ones before the game's files, and a launch that still misses one gets it after its Admission, before its game is prepared. A launch that finds a newer Voile release asks the player there, with what it brings: they take it before the game starts, or skip it for that launch, unless the game needs it. A Linux launch checks the graphics libraries and Wine libraries it needs. Missing or truncated ones can be restored from the same verified Voile release. A Voile release a newer one replaced goes only once no game of any storefront may still run from it.
 _Avoid_: dependency, prerequisite (a Prerequisite runs inside a Wine prefix)
 
 **Beta releases**:

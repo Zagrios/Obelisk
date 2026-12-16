@@ -102,6 +102,64 @@ fn a_steam_installation_lists_the_steps_of_its_install_scripts() {
 }
 
 #[test]
+fn a_tropico_script_runs_once_only_when_the_installer_belongs_to_the_game() {
+    use std::os::unix::fs::symlink;
+    use wine::tests::calls;
+    let (_directory, root) = installation();
+    let locations = locations(&root);
+    let runtime = locations.voile.join("current");
+    record_calls(&runtime);
+    fs::create_dir_all(runtime.join("steam")).unwrap();
+    for name in CLIENTS {
+        fs::write(runtime.join("steam").join(name), name).unwrap();
+    }
+    let install = steam_game(&root);
+    let receipt = receipt(&install, 57690, "Tropico 4");
+    let windows = receipt.windows(&locations).unwrap().unwrap();
+    fs::create_dir_all(windows.prefix()).unwrap();
+    fs::write(windows.prefix().join("system.reg"), "").unwrap();
+    let ready = || {
+        windows
+            .ready(
+                &locations,
+                &target(&install.join("Game.exe"), &[]),
+                &Prefix { install: &install },
+            )
+            .unwrap();
+    };
+    fs::create_dir_all(install.join(".obelisk-content")).unwrap();
+    fs::write(
+        install.join(steam_kit::install_script::LIST),
+        "InstallScript.vdf",
+    )
+    .unwrap();
+    fs::write(
+        install.join("InstallScript.vdf"),
+        r#""InstallScript" { "Run Process" { "DirectX" {
+            "process 1" "%INSTALLDIR%\\DirectXRedist\\DXSETUP.exe"
+            "command 1" "/silent"
+        } } }"#,
+    )
+    .unwrap();
+    let outside = root.join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("DXSETUP.exe"), "program").unwrap();
+    let redist = install.join("DirectXRedist");
+    symlink(&outside, &redist).unwrap();
+    let logs = windows.prefix().parent().unwrap();
+    ready();
+    assert!(calls(logs).is_empty());
+    fs::remove_file(&redist).unwrap();
+    fs::rename(&outside, &redist).unwrap();
+    ready();
+    ready();
+    assert_eq!(
+        calls(logs),
+        [format!("{}/DXSETUP.exe /silent", redist.display())]
+    );
+}
+
+#[test]
 fn a_windows_launch_readies_the_installation_prefix_and_names_it_once() {
     let (_directory, root) = installation();
     let locations = locations(&root);
@@ -283,22 +341,4 @@ fn a_missing_steam_library_in_voile_is_reported_before_changing_the_prefix() {
         Err(Error::WineIncomplete)
     ));
     assert!(!config.prefix.exists());
-}
-
-#[test]
-fn libraries_compare_by_their_bytes_across_blocks() {
-    let directory = tempfile::tempdir().unwrap();
-    let write = |name: &str, bytes: &[u8]| {
-        let path = directory.path().join(name);
-        fs::write(&path, bytes).unwrap();
-        path
-    };
-    let library = vec![7_u8; BLOCK as usize * 2 + 5];
-    let mut changed = library.clone();
-    *changed.last_mut().unwrap() = 8;
-    let original = write("original", &library);
-
-    assert!(same_contents(&original, &write("copy", &library)).unwrap());
-    assert!(!same_contents(&original, &write("changed", &changed)).unwrap());
-    assert!(!same_contents(&original, &write("shorter", &library[1..])).unwrap());
 }

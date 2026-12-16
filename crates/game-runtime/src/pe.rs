@@ -133,6 +133,18 @@ impl Program {
         })
     }
 
+    /// A truncated library can still have intact headers. Check every
+    /// file-backed section without having to read its contents.
+    pub(crate) fn has_complete_sections(&self) -> bool {
+        let Ok(metadata) = self.file.metadata() else {
+            return false;
+        };
+        self.sections.iter().any(|s| s.stored != 0)
+            && self.sections.iter().all(|s| {
+                s.stored == 0 || u64::from(s.offset) + u64::from(s.stored) <= metadata.len()
+            })
+    }
+
     /// The processor its code is for.
     pub(crate) fn machine(&self) -> Machine {
         match self.machine {

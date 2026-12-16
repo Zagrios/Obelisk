@@ -83,10 +83,12 @@ pub(crate) fn runtime_name(runtime: Runtime) -> String {
 }
 
 impl RuntimeSource for FakeRuntimes {
-    fn standing(&self, runtime: Runtime, voile: Option<&str>) -> Standing {
+    fn standing(&self, runtime: Runtime, voile: Option<crate::voile::Requirement>) -> Standing {
         let state = self.0.lock().unwrap();
         match (state.outdated.contains(&runtime), voile) {
-            (true, voile) => Standing::Outdated(fake_offer(voile.is_some())),
+            (true, voile) => {
+                Standing::Outdated(fake_offer(voile.is_some_and(|game| game.minimum.is_some())))
+            }
             _ if state.present.contains(&runtime) => Standing::Current,
             _ => Standing::Missing,
         }
@@ -478,7 +480,10 @@ async fn a_launch_whose_game_needs_a_newer_voile_offers_it_as_required() {
     runtimes
         .get_for_launch::<Epic>(
             Platform::Windows,
-            Some("v26.3.0-16"),
+            Some(crate::voile::Requirement {
+                minimum: Some("v26.3.0-16"),
+                ..Default::default()
+            }),
             &CancelToken::new(),
             |_| {},
             &ask,
