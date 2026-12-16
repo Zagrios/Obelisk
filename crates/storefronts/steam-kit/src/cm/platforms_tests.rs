@@ -582,3 +582,57 @@ async fn library_asks_steam_for_every_owned_game_field() {
         serde_json::json!([2, 5])
     );
 }
+
+#[tokio::test]
+async fn a_silent_owned_games_request_can_be_answered_by_either_read_without_reconnecting() {
+    for late_first in [false, true] {
+        let (connection, mut server) = test_server::connection(76_561_198_000_000_000, true).await;
+        let steam = async {
+            let first = server.request(SERVICE_REQUEST).await;
+            tokio::time::pause();
+            tokio::time::advance(IO_TIMEOUT + Duration::from_millis(10)).await;
+            tokio::time::resume();
+            let second = server.request(SERVICE_REQUEST).await;
+            assert_eq!(
+                first.header.target_name.as_deref(),
+                Some("Player.GetOwnedGames#1")
+            );
+            assert_eq!(first.header.target_name, second.header.target_name);
+            assert_eq!(first.body, second.body);
+            assert_ne!(first.header.job_source, second.header.job_source);
+            let accepted = if late_first { &first } else { &second };
+            server
+                .reply(
+                    accepted,
+                    SERVICE_RESPONSE,
+                    &proto::OwnedGamesResponse::default(),
+                )
+                .await;
+        };
+        let (games, ()) = tokio::join!(connection.owned_games(), steam);
+        assert!(games.unwrap().is_empty());
+        assert!(server.quiet().await);
+    }
+}
+
+#[tokio::test]
+async fn a_rejected_library_request_is_never_replayed() {
+    let (connection, mut server) = test_server::connection(76_561_198_000_000_000, true).await;
+    let steam = async {
+        let first = server.request(SERVICE_REQUEST).await;
+        server
+            .send(
+                SERVICE_RESPONSE,
+                proto::Header {
+                    job_target: first.header.job_source,
+                    result: Some(15),
+                    ..Default::default()
+                },
+                &[],
+            )
+            .await;
+    };
+    let (games, ()) = tokio::join!(connection.owned_games(), steam);
+    assert!(matches!(games, Err(CmError::Rejected { result: 15, .. })));
+    assert!(server.quiet().await);
+}

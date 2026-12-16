@@ -39,7 +39,7 @@ The most the player lets Obelisk download per second, set in Settings. Every sto
 _Avoid_: bandwidth cap, throttle
 
 **Account session**:
-One storefront account's signed-in connection to its storefront, from sign-in or restoration until sign-out. The account's library, Transfers, launches, friends and chat go through it. Steam's connects again by itself when its CM connection drops: six attempts over about a minute, after growing waits, then only the player's retry or the Mac's wake tries again, and never once Steam asked the account to sign in again. A Transfer whose turn comes meanwhile waits for the new connection, and the download queue waits with it. Each CM connection of a session is numbered, 0 for the first: its transport, in the code.
+One storefront account's signed-in connection to its storefront, from sign-in or restoration until sign-out. The account's library, Transfers, launches, friends and chat go through it. Steam tries to reconnect six times over about a minute, with growing waits. The player can retry after that, and waking the Mac or getting its network back also triggers a retry. Once Steam asks the account to sign in again, automatic retries stop. A Transfer whose turn comes meanwhile waits for the new connection, and the download queue waits with it. Each CM connection of a session is numbered, 0 for the first: its transport, in the code.
 _Avoid_: login, CM connection (one connection of an account session)
 
 **Web account session**:

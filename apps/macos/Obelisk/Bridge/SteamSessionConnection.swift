@@ -40,12 +40,23 @@ extension FriendPresence {
 }
 
 /// NotificationCenter retains observer blocks, so removal follows the model's lifetime.
-final class SystemWakeObservation: @unchecked Sendable {
-    private let token: NSObjectProtocol
-    init(action: @escaping @Sendable () -> Void) {
-        token = NSWorkspace.shared.notificationCenter.addObserver(
+final class ConnectionObservation: @unchecked Sendable {
+    private let wake: NSObjectProtocol
+    private let network: NSObjectProtocol?
+
+    init(onNetworkReturn: (@Sendable () -> Void)? = nil, onWake: @escaping @Sendable () -> Void) {
+        wake = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
-        ) { _ in action() }
+        ) { _ in onWake() }
+        network = onNetworkReturn.map { action in
+            NotificationCenter.default.addObserver(forName: NetworkPath.restored, object: nil, queue: .main) { _ in
+                action()
+            }
+        }
     }
-    deinit { NSWorkspace.shared.notificationCenter.removeObserver(token) }
+
+    deinit {
+        NSWorkspace.shared.notificationCenter.removeObserver(wake)
+        if let network { NotificationCenter.default.removeObserver(network) }
+    }
 }

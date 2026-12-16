@@ -86,10 +86,10 @@ final class EpicFriends: AccountPresence {
     @ObservationIgnored private var status = OnlineStatus.online
     /// Cancelled when the observation is revoked or replaced, which rejects its later snapshots.
     @ObservationIgnored private var task: Task<Void, Never>?
-    @ObservationIgnored private var wakeObserver: SystemWakeObservation?
+    @ObservationIgnored private var wakeObserver: ConnectionObservation?
 
     init() {
-        wakeObserver = SystemWakeObservation { [weak self] in
+        wakeObserver = ConnectionObservation { [weak self] in
             Task { @MainActor [weak self] in self?.retry() }
         }
     }
