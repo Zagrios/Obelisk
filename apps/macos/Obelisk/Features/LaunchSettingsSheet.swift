@@ -225,6 +225,10 @@ struct LaunchSettingsSheet: View {
                                 ObeliskCardDivider()
                                 rayTracingRow(settings)
                             }
+                            if model.graphicsOffer?.options.contains(.dlssOnMetalFx) == true {
+                                ObeliskCardDivider()
+                                dlssOnMetalfxRow(settings)
+                            }
                             if model.graphicsOffer?.options.contains(.metalFxSpatial) == true {
                                 ObeliskCardDivider()
                                 metalfxSpatialRow(settings)
@@ -385,6 +389,14 @@ struct LaunchSettingsSheet: View {
                   detail: L10n.string("ui.launch_settings.ray_tracing_detail"),
                   symbol: "sparkles", colors: TileColors.gold,
                   identifier: "launch-settings-ray-tracing", isOn: settings.rayTracing) { $0.rayTracing = $1 }
+    }
+
+    private func dlssOnMetalfxRow(_ settings: LaunchSettings) -> some View {
+        toggleRow(title: L10n.string("ui.launch_settings.dlss_on_metalfx"),
+                  detail: L10n.string(settings.dlssOnMetalfxStopped && !settings.dlssOnMetalfx
+                      ? "ui.launch_settings.dlss_on_metalfx_stopped" : "ui.launch_settings.dlss_on_metalfx_detail"),
+                  symbol: "wand.and.stars", colors: TileColors.blue,
+                  identifier: "launch-settings-dlss-on-metalfx", isOn: settings.dlssOnMetalfx) { $0.dlssOnMetalfx = $1 }
     }
 
     private func metalfxSpatialRow(_ settings: LaunchSettings) -> some View {

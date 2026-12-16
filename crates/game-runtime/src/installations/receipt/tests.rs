@@ -313,16 +313,24 @@ fn a_transfer_lands_on_its_games_installation_of_its_platform_or_any_while_the_s
 }
 
 /// Uninstalls `windows` and `mac`, two builds of one game, whose folders are
-/// gone: the Windows build's prefix goes with it.
+/// gone: the Windows build's prefix goes with it, and so does what its last
+/// run went wrong on, which a reinstall in the same folder would show again.
 fn removes_its_prefix<S: Storefront>(windows: Receipt<S>, mac: Receipt<S>) {
     let (_directory, root) = crate::wine::tests::installation();
     let locations = crate::wine::tests::locations(&root);
     let folder = Path::new(&windows.directory).file_name().unwrap();
     let prefix = locations.wine_prefixes.join(folder);
     std::fs::create_dir_all(prefix.join("drive_c")).unwrap();
+    let finding = crate::diagnostics::finding(
+        &windows.wine_log(&locations.home),
+        Path::new(&windows.directory),
+    );
+    std::fs::create_dir_all(finding.parent().unwrap()).unwrap();
+    std::fs::write(&finding, "{}").unwrap();
 
     assert_eq!(windows.remove_prefix(&locations), Some(Ok(())));
     assert!(!prefix.exists());
+    assert!(!finding.exists());
     assert_eq!(mac.remove_prefix(&locations), None);
 }
 
@@ -356,4 +364,65 @@ fn a_windows_receipt_hands_its_profile_s_minimum_voile_to_its_launch() {
 
     assert_eq!(minimum_voile(steam_app(252950)), Some("v26.3.0-18"));
     assert_eq!(minimum_voile(portal(Platform::Windows)), None);
+}
+
+#[tokio::test]
+async fn reading_the_launch_settings_tells_of_dlss_on_metalfx_s_early_stop_and_a_launch_keeps_it() {
+    let (_directory, root) = crate::wine::tests::installation();
+    let locations = crate::wine::tests::locations(&root);
+    let runtime = locations.voile.join("current");
+    for file in ["bin/wine", "lib/d3dmetal/x86_64-windows/nvngx.dll"] {
+        std::fs::create_dir_all(runtime.join(file).parent().unwrap()).unwrap();
+        std::fs::write(runtime.join(file), "").unwrap();
+    }
+    let install = root.join("game");
+    let dlss = install.join("Engine/Plugins/Runtime/Nvidia/DLSS/Binaries/ThirdParty/Win64");
+    std::fs::create_dir_all(&dlss).unwrap();
+    std::fs::write(dlss.join("nvngx_dlss.dll"), b"").unwrap();
+    let receipt = Receipt {
+        directory: install.to_string_lossy().into_owned(),
+        ..steam_app(1)
+    };
+    let on = crate::launch_settings::Choices {
+        dlss_on_metalfx: Some(true),
+        ..Default::default()
+    };
+    receipt
+        .choose_launch_settings(&locations.library, on)
+        .unwrap();
+    let file = locations.library.join("LaunchSettings/game.json");
+    let chosen = std::fs::read(&file).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    let log = receipt.wine_log(&locations.home);
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    // Another version's early failure is not this one's.
+    let other = crate::diagnostics::dlss_on_metalfx_stopped(&log, &root.join("game (beta)"));
+    std::fs::write(&other, []).unwrap();
+    assert!(
+        !receipt
+            .launch_settings(&locations.library, &locations.home)
+            .dlss_on_metalfx_stopped
+    );
+    let stopped = crate::diagnostics::dlss_on_metalfx_stopped(&log, &install);
+    std::fs::write(&stopped, []).unwrap();
+
+    let view = receipt.launch_settings(&locations.library, &locations.home);
+    assert!(view.dlss_on_metalfx_stopped);
+    assert!(!view.settings.options.dlss_on_metalfx);
+    let _ = receipt.windows(&locations);
+    assert_eq!(std::fs::read(&file).unwrap(), chosen);
+
+    let _ = receipt.windows_for_launch(&locations, "lost").await;
+    assert!(!file.exists());
+    assert!(
+        receipt
+            .launch_settings(&locations.library, &locations.home)
+            .dlss_on_metalfx_stopped
+    );
+
+    // Uninstalling takes it with the launch settings: a reinstall in the same
+    // folder starts afresh.
+    assert_eq!(receipt.remove_prefix(&locations), Some(Ok(())));
+    assert!(!stopped.exists());
+    assert!(other.exists());
 }

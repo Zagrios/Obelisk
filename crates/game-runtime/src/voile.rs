@@ -101,6 +101,11 @@ impl From<std::io::Error> for Failure {
     }
 }
 
+/// Where Obelisk's `library` keeps the Voile runtimes.
+pub(crate) fn root(library: &Path) -> PathBuf {
+    library.join("Voile")
+}
+
 /// The runtime in `root` Windows games run in: the development runtime, else
 /// the newest release installed there that Obelisk runs.
 pub fn runtime(root: &Path) -> Option<PathBuf> {

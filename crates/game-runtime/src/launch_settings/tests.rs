@@ -117,6 +117,7 @@ fn every_kind_of_choices() -> [Choices; 5] {
             graphics: Some(Graphics::D3DMetal),
             ray_tracing: Some(true),
             compatibility: false,
+            dlss_on_metalfx: Some(false),
             render_percent: Some(100),
             performance_hud: false,
             game_mode: Some(true),
@@ -515,9 +516,11 @@ fn each_engine_has_its_translator_and_each_backend_its_options() {
         for graphics in [Graphics::D3DMetal, Graphics::Dxmt] {
             let options = offer(engine).graphics(graphics).unwrap().options;
             let expected: &[GraphicsOption] = match (engine, graphics) {
-                (Engine::Rosetta, Graphics::D3DMetal) => {
-                    &[GraphicsOption::RayTracing, GraphicsOption::FrameCap]
-                }
+                (Engine::Rosetta, Graphics::D3DMetal) => &[
+                    GraphicsOption::RayTracing,
+                    GraphicsOption::DlssOnMetalFx,
+                    GraphicsOption::FrameCap,
+                ],
                 (Engine::Rosetta, Graphics::Dxmt) => &[
                     GraphicsOption::MetalFxSpatial,
                     GraphicsOption::LowLatency,
@@ -1146,6 +1149,7 @@ fn every_choice() -> Choices {
         graphics: Some(Graphics::Dxmt),
         ray_tracing: Some(false),
         compatibility: true,
+        dlss_on_metalfx: Some(true),
         render_percent: Some(50),
         performance_hud: true,
         game_mode: Some(false),
@@ -1235,5 +1239,182 @@ fn a_chosen_engine_needs_no_profile() {
     assert_eq!(
         engine(&library, OTHER, Install::new(&install)),
         Engine::Rosetta
+    );
+}
+
+/// Obelisk's library, with a runtime that has D3DMetal's NGX.
+fn with_ngx() -> tempfile::TempDir {
+    let library = tempfile::tempdir().unwrap();
+    let runtime = crate::voile::root(library.path()).join("current");
+    for file in ["bin/wine", "lib/d3dmetal/x86_64-windows/nvngx.dll"] {
+        fs::create_dir_all(runtime.join(file).parent().unwrap()).unwrap();
+        fs::write(runtime.join(file), "").unwrap();
+    }
+    library
+}
+
+/// An installation that ships DLSS where Unreal's plugin keeps it.
+fn with_dlss() -> tempfile::TempDir {
+    let install = tempfile::tempdir().unwrap();
+    let folder = install
+        .path()
+        .join("Engine/Plugins/Runtime/Nvidia/DLSS/Binaries/ThirdParty/Win64");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("NVNGX_DLSS.dll"), b"").unwrap();
+    install
+}
+
+#[test]
+fn dlss_on_metalfx_is_offered_and_kept_only_for_a_game_that_ships_dlss_on_rosetta_s_d3dmetal() {
+    let library = with_ngx();
+    let install = with_dlss();
+    let on = Choices {
+        dlss_on_metalfx: Some(true),
+        ..Choices::default()
+    };
+
+    let view = choose(
+        library.path(),
+        OTHER,
+        Install::new(install.path()),
+        None,
+        None,
+        on.clone(),
+    )
+    .unwrap();
+    assert!(view.dlss);
+    assert!(view.settings.options.dlss_on_metalfx);
+    assert_eq!(view.choices.dlss_on_metalfx, Some(true));
+
+    // DXMT has none, nor does a game without DLSS, and neither has its
+    // installation searched.
+    let dxmt = Choices {
+        graphics: Some(Graphics::Dxmt),
+        ..on.clone()
+    };
+    let view = choose(
+        library.path(),
+        OTHER,
+        Install::new(install.path()),
+        None,
+        None,
+        dxmt,
+    )
+    .unwrap();
+    assert!(!view.dlss);
+    assert!(!view.settings.options.dlss_on_metalfx);
+    assert_eq!(view.choices.dlss_on_metalfx, None);
+    let plain = tempfile::tempdir().unwrap();
+    let view = choose(
+        library.path(),
+        OTHER,
+        Install::new(plain.path()),
+        None,
+        None,
+        on.clone(),
+    )
+    .unwrap();
+    assert!(!view.dlss);
+    assert!(!view.settings.options.dlss_on_metalfx);
+    assert_eq!(view.choices.dlss_on_metalfx, None);
+
+    // Nor does compatibility mode, which drops it as it drops the backend's
+    // other options.
+    let compatibility = Choices {
+        compatibility: true,
+        ..on.clone()
+    };
+    let view = choose(
+        library.path(),
+        OTHER,
+        Install::new(install.path()),
+        None,
+        None,
+        compatibility,
+    )
+    .unwrap();
+    assert!(!view.dlss);
+    assert!(!view.settings.options.dlss_on_metalfx);
+    assert_eq!(view.choices.dlss_on_metalfx, None);
+
+    // Nor a runtime without D3DMetal's NGX.
+    let without = tempfile::tempdir().unwrap();
+    let view = choose(
+        without.path(),
+        OTHER,
+        Install::new(install.path()),
+        None,
+        None,
+        on,
+    )
+    .unwrap();
+    assert!(!view.dlss);
+    assert!(!view.settings.options.dlss_on_metalfx);
+    assert_eq!(view.choices.dlss_on_metalfx, None);
+}
+
+#[test]
+fn an_early_failure_turns_dlss_on_metalfx_off_until_the_player_turns_it_on_again() {
+    let library = with_ngx();
+    let install = with_dlss();
+    let stopped = library.path().join("wine-42.game.dlss-on-metalfx-stopped");
+    let on = Choices {
+        dlss_on_metalfx: Some(true),
+        arguments: Some("-dx12".into()),
+        ..Choices::default()
+    };
+    choose(
+        library.path(),
+        OTHER,
+        Install::new(install.path()),
+        None,
+        None,
+        on.clone(),
+    )
+    .unwrap();
+    let read = || {
+        of_after_stop(
+            library.path(),
+            OTHER,
+            Install::new(install.path()),
+            None,
+            None,
+            &stopped,
+        )
+    };
+    let view = read();
+    assert!(!view.dlss_on_metalfx_stopped);
+    assert!(view.settings.options.dlss_on_metalfx);
+
+    // Reading tells, and only the launch keeps it.
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    fs::write(&stopped, []).unwrap();
+    let view = read();
+    assert!(view.dlss_on_metalfx_stopped);
+    assert!(!view.settings.options.dlss_on_metalfx);
+    assert_eq!(view.choices.dlss_on_metalfx, None);
+    assert_eq!(view.choices.arguments.as_deref(), Some("-dx12"));
+    assert_eq!(load(library.path(), Install::new(install.path())), on);
+    stop_dlss_on_metalfx(library.path(), Install::new(install.path()), &stopped);
+    let kept = load(library.path(), Install::new(install.path()));
+    assert_eq!(kept.dlss_on_metalfx, None);
+    assert_eq!(kept.arguments.as_deref(), Some("-dx12"));
+    assert!(read().dlss_on_metalfx_stopped);
+
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    choose(
+        library.path(),
+        OTHER,
+        Install::new(install.path()),
+        None,
+        None,
+        on,
+    )
+    .unwrap();
+    assert!(!read().dlss_on_metalfx_stopped);
+    stop_dlss_on_metalfx(library.path(), Install::new(install.path()), &stopped);
+    assert_eq!(
+        load(library.path(), Install::new(install.path())).dlss_on_metalfx,
+        Some(true)
     );
 }

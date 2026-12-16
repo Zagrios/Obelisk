@@ -159,16 +159,28 @@ extension View {
 }
 
 /// A game page's launch row: its launch and management buttons, then its
-/// metrics, then Obelisk's note on the game, when it has one.
+/// metrics, then what its last run went wrong on and Obelisk's note on the
+/// game, when it has them.
 struct GameLaunchRow<Buttons: View>: View {
     let metrics: GameMetrics
     var note: String?
+    var finding: GameRunFinding?
+    /// The Mac slowed down while the game last ran.
+    var wasStrained = false
     @ViewBuilder let buttons: Buttons
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) { buttons }
             GameMetricsRow(metrics: metrics)
+            if let finding {
+                finding.id(finding.installation)
+            }
+            if wasStrained {
+                GameNote(text: L10n.string("ui.game.thermal"),
+                         caption: L10n.string(finding == nil ? "ui.game.finding" : "ui.game.note"),
+                         symbol: "thermometer.high", identifier: "game-thermal-note")
+            }
             if let note {
                 GameNote(text: note)
             }
@@ -176,16 +188,125 @@ struct GameLaunchRow<Buttons: View>: View {
     }
 }
 
+/// What a Windows game's last run went wrong on, as its log says, in one
+/// line, with the one change that may fix it from the next launch.
+struct GameRunFinding: View {
+    let finding: RunFinding
+    /// The installation that ran; another one's finding starts afresh.
+    let installation: String
+    /// Applies the fix; true once it is kept, false when there was none left
+    /// to apply.
+    let fix: () async throws -> Bool
+    @State private var applying = false
+    @State private var applied: Bool?
+    /// Why the fix could not be kept, for another try.
+    @State private var error: String?
+    @State private var confirmsEngine = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 9) {
+            GameMetricSymbol(name: "exclamationmark.triangle", isWarning: true)
+            VStack(alignment: .leading, spacing: 6) {
+                GameMetricCaption(text: L10n.string("ui.game.finding"))
+                Text(finding.cause.message)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let applied {
+                    if applied {
+                        Text(L10n.string("ui.launch_settings.next_launch"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                } else if let change = finding.fix {
+                    if let error {
+                        Text(error)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Button(change.title) {
+                        if case .engine = change { confirmsEngine = true } else { apply() }
+                    }
+                    .obeliskButtonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(applying)
+                    .accessibilityIdentifier("game-run-fix")
+                }
+            }
+        }
+        .frame(maxWidth: 560, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("game-run-finding")
+        .alert(finding.fix?.confirmation ?? "", isPresented: $confirmsEngine) {
+            Button(L10n.string("ui.common.cancel"), role: .cancel) {}
+            Button(finding.fix?.title ?? "") { apply() }
+        } message: {
+            Text(L10n.string("ui.game.finding.engine_message"))
+        }
+    }
+
+    private func apply() {
+        applying = true
+        Task {
+            do {
+                applied = try await fix()
+                error = nil
+            } catch {
+                self.error = error.localizedDescription
+            }
+            applying = false
+        }
+    }
+}
+
+extension RunCause {
+    /// Why the run went wrong, in one line.
+    var message: String {
+        switch self {
+        case .missingDll(let dll): L10n.string("ui.game.finding.missing_dll", dll)
+        case .illegalInstruction: L10n.string("ui.game.finding.illegal_instruction")
+        case .deviceRemoved: L10n.string("ui.game.finding.device_removed")
+        case .outOfMemory: L10n.string("ui.game.finding.out_of_memory")
+        case .direct3D12: L10n.string("ui.game.finding.direct3d12")
+        }
+    }
+}
+
+extension RunFix {
+    /// The fix's button.
+    var title: String {
+        switch self {
+        case .prerequisites: L10n.string("ui.game.finding.fix.prerequisites")
+        case .graphics(let graphics):
+            L10n.string("ui.game.finding.fix.switch", LaunchSettingsSheet.name(of: graphics))
+        case .engine(let engine):
+            L10n.string("ui.game.finding.fix.switch", LaunchSettingsSheet.name(of: engine))
+        case .renderPercent(let percent):
+            L10n.string("ui.game.finding.fix.render_percent", RenderPercent.name(of: percent))
+        }
+    }
+
+    /// The question asked before the fix moves the game to another engine.
+    var confirmation: String? {
+        guard case .engine(let engine) = self else { return nil }
+        return L10n.string("ui.game.finding.engine_title", LaunchSettingsSheet.name(of: engine))
+    }
+}
+
 /// What Obelisk tells players about a game, such as what works of it and
 /// what does not yet: a metric's caption over a few lines.
 struct GameNote: View {
     let text: String
+    var caption = L10n.string("ui.game.note")
+    var symbol = "info.circle"
+    var identifier = "game-note"
 
     var body: some View {
         HStack(alignment: .top, spacing: 9) {
-            GameMetricSymbol(name: "info.circle")
+            GameMetricSymbol(name: symbol)
             VStack(alignment: .leading, spacing: 4) {
-                GameMetricCaption(text: L10n.string("ui.game.note"))
+                GameMetricCaption(text: caption)
                 Text(text)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
@@ -194,7 +315,7 @@ struct GameNote: View {
         }
         .frame(maxWidth: 560, alignment: .leading)
         .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("game-note")
+        .accessibilityIdentifier(identifier)
     }
 }
 
