@@ -68,8 +68,12 @@ impl<R: CloudRemote> Adapter<R> {
     pub fn native_storage(
         &self,
     ) -> Result<Option<crate::steam::host::NativeStorage>, crate::steam::Error> {
+        // The launch check already handled unsupported rules. After
+        // "Launch anyway", do not give the host an undefined SDK store.
+        // Errors building a real store's index still stop the launch.
         self.context
             .as_ref()
+            .filter(|context| context.has_sdk_storage())
             .map(|context| context.prepare_sdk())
             .transpose()
             .map(Option::flatten)

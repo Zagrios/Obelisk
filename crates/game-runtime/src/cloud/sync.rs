@@ -227,7 +227,13 @@ impl<S: Storefront> CloudSync<S> {
     /// guard remains; the caller holds the storefront's owner lock.
     pub(crate) async fn prepare(&mut self, alive: &SessionAlive<'_>) -> Outcome<S> {
         self.operation(async |sync| {
-            sync.recover_dead_owner(alive)?;
+            // The previous game's exit capture can still be pending after
+            // "Launch anyway". Only a launch can ask again. Leave the capture
+            // pending and keep blocking on storage or ownership failures.
+            match sync.recover_dead_owner(alive) {
+                Err(failure) if failure.kind() == Kind::Unavailable => {}
+                recovered => recovered?,
+            }
             sync.run(Purpose::Launch).await
         })
         .await

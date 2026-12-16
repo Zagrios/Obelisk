@@ -418,6 +418,38 @@ fn all_platforms_install_rules() -> CloudMetadata {
 }
 
 #[tokio::test]
+async fn a_fresh_windows_prefix_downloads_and_updates_the_original_cloud_name() {
+    let mut game = SteamGame::game();
+    game.config.prefix = Some(game.config.root.with_file_name("prefix"));
+    // Tropico 4 declares both Auto-Cloud folders and an SDK quota.
+    let mut metadata = roaming_rule();
+    if let CloudMetadata::Object(fields) = &mut metadata {
+        fields.push(("quota".into(), CloudMetadata::Value("100000000".into())));
+        fields.push(("maxnumfiles".into(), CloudMetadata::Value("400".into())));
+    }
+    game.cloud.set_metadata(Some(metadata));
+    let local = Harness::save(&game);
+    let roaming = local.parent().unwrap().parent().unwrap();
+    fs::create_dir_all(roaming).unwrap();
+    if !roaming.with_file_name("roaming").is_dir() {
+        return;
+    }
+    let historical = "%WinAppDataRoaming%game/slot.sav";
+    game.cloud.publish_for(historical, b"saved", 1);
+    let mut sync = game.open();
+    prepared_without_a_question(&mut sync).await;
+    assert!(sync.store().native_storage().unwrap().is_some());
+    assert_eq!(fs::read(&local).unwrap(), b"saved");
+    assert_eq!(game.cloud.uploads(), 0);
+    sync.started().unwrap();
+    fs::write(&local, b"more progress").unwrap();
+    sync.finished(true).await;
+    assert_eq!(game.control.status().phase, Phase::Synced);
+    assert_eq!(game.cloud.file(historical).unwrap(), b"more progress");
+    assert!(game.cloud.file(ROAMING).is_none());
+}
+
+#[tokio::test]
 async fn rules_for_all_platforms_sync_files_the_server_spells_in_another_case() {
     let mut game = SteamGame::game();
     let prefix = game.config.root.join("fixture-prefix");
@@ -680,6 +712,39 @@ async fn launching_anyway_past_rules_obelisk_cannot_follow_starts_the_game() {
     assert_eq!(status.error.as_deref(), Some(Failure::Unsupported.key()));
 }
 
+/// The first run leaves an exit capture those rules can never satisfy; the
+/// next launch still asks, and does not stop on it.
+#[tokio::test]
+async fn launching_anyway_past_rules_obelisk_cannot_follow_works_on_every_launch() {
+    let game = SteamGame::game();
+    game.cloud.set_metadata(Some(rules(&[
+        ("quota", "1000000"),
+        ("QUOTA", "2000000"),
+        ("maxnumfiles", "1000"),
+    ])));
+
+    for launch in 0..3 {
+        let answering = answer(&game.control, Choice::LaunchAnyway);
+        let mut sync = game.open();
+
+        sync.prepare(&no_other_session)
+            .await
+            .unwrap_or_else(|_| panic!("launch {launch} asks and goes on"));
+
+        answering.join().unwrap();
+        assert_eq!(game.control.status().phase, Phase::Pending);
+        // The supervisor asks for SDK storage between admission and spawn.
+        assert!(sync.store().native_storage().unwrap().is_none());
+        sync.started().unwrap();
+        // Cover both a normal exit and a supervisor lost during play.
+        if launch != 1 {
+            sync.finished(true).await;
+        }
+        assert_eq!(cloud_tests::pending(&game), Some(sync::Pending::Capture));
+    }
+    assert_eq!(game.cloud.uploads(), 0);
+}
+
 /// Steam's top-level Cloud rules for a game, each value as text.
 fn rules(fields: &[(&str, &str)]) -> CloudMetadata {
     CloudMetadata::Object(
@@ -790,6 +855,26 @@ async fn saves_obelisk_holds_keep_their_record_once_steam_turns_the_games_cloud_
     let vault = cloud_tests::vault(&game);
     let archived = vault.local().unwrap();
     assert_eq!(vault.read_content(&archived.0[SLOT]).unwrap(), b"progress");
+}
+
+#[tokio::test]
+async fn auto_cloud_syncs_without_sdk_storage_when_steam_gives_it_zero_quota() {
+    let game = SteamGame::game();
+    let mut metadata = save_rule();
+    if let CloudMetadata::Object(fields) = &mut metadata {
+        fields.push(("quota".into(), CloudMetadata::Value("0".into())));
+        fields.push(("maxnumfiles".into(), CloudMetadata::Value("0".into())));
+    }
+    game.cloud.set_metadata(Some(metadata));
+    game.cloud.publish(SLOT, b"saved");
+    let mut sync = game.open();
+    prepared_without_a_question(&mut sync).await;
+    assert!(sync.store().native_storage().unwrap().is_none());
+    assert_eq!(fs::read(Harness::save(&game)).unwrap(), b"saved");
+    sync.started().unwrap();
+    fs::write(Harness::save(&game), b"new save").unwrap();
+    sync.finished(true).await;
+    assert_eq!(game.cloud.file(SLOT).unwrap(), b"new save");
 }
 
 #[tokio::test]

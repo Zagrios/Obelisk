@@ -129,10 +129,10 @@ impl Context {
             &self.config.platform(),
             &self.config.install,
         )?;
-        if self.metadata.field("quota").is_some() {
-            Ok(Paths::Mixed(auto, self.sdk_paths()?))
-        } else {
+        if super::paths::auto_only(&self.metadata) {
             Ok(Paths::Auto(auto))
+        } else {
+            Ok(Paths::Mixed(auto, self.sdk_paths()?))
         }
     }
     pub fn refresh_bindings(&mut self, local: Option<&Manifest>) -> Result<(), Failure> {

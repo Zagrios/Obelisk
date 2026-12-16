@@ -154,11 +154,11 @@ struct Rule {
 }
 
 impl Rule {
-    /// What `name` adds to this rule's directory when it spells that directory
-    /// in another case, as a server's older files can. The two spellings are
-    /// one directory only if the filesystem shows it; anything else is an
-    /// error, never a guess.
+    /// Older remote names may differ in case from a Windows rule. Existing
+    /// spellings must identify one directory. For a fresh prefix, verify
+    /// that the volume folds case before using the rule's spelling.
     fn case_alias_suffix(&self, name: &str) -> Result<Option<String>, CloudError> {
+        const UNPROVEN: CloudError = CloudError::Invalid("unproven Auto-Cloud directory alias");
         let Some(base) = &self.alias_base else {
             return Ok(None);
         };
@@ -167,16 +167,27 @@ impl Rule {
         else {
             return Ok(None);
         };
-        let alias_path = base.join(spelled);
-        if !plain_path(&alias_path)? || !plain_path(&self.destination)? {
-            return Err(CloudError::Invalid("unproven Auto-Cloud directory alias"));
+        let alias = base.join(spelled);
+        plain_path(&alias)?;
+        plain_path(&self.destination)?;
+        // Both paths start at the same root and differ only in ASCII case.
+        // Compare the deepest existing pair, even when a child is missing.
+        for (alias, rule) in alias.ancestors().zip(self.destination.ancestors()) {
+            match (directory(alias)?, directory(rule)?) {
+                (None, None) => continue,
+                (Some(a), Some(b)) if a == b => {
+                    if alias != rule || folds_case(rule, b)? {
+                        return Ok(Some(suffix));
+                    }
+                    return Err(UNPROVEN);
+                }
+                (Some(_), Some(_)) => {
+                    return Err(CloudError::Invalid("ambiguous Auto-Cloud directory alias"));
+                }
+                _ => return Err(UNPROVEN),
+            }
         }
-        let alias = fs::metadata(&alias_path).map_err(|_| CloudError::Storage)?;
-        let rule = fs::metadata(&self.destination).map_err(|_| CloudError::Storage)?;
-        if !rule.is_dir() || (alias.dev(), alias.ino()) != (rule.dev(), rule.ino()) {
-            return Err(CloudError::Invalid("ambiguous Auto-Cloud directory alias"));
-        }
-        Ok(Some(suffix))
+        Err(UNPROVEN)
     }
 
     /// The file at `path`, under this rule, as the storefront names it.
@@ -761,6 +772,29 @@ fn take(
     Ok(())
 }
 
+/// Check the nearest existing folder without creating anything in it.
+/// A new directory accepted on a case-sensitive volume would be refused
+/// by the very next sync, once only the rule's spelling existed.
+fn folds_case(path: &Path, identity: (u64, u64)) -> Result<bool, CloudError> {
+    let Some(name) = path.file_name() else {
+        return Ok(false);
+    };
+    let mut other = name.to_ascii_lowercase();
+    if other == name {
+        other.make_ascii_uppercase();
+    }
+    Ok(other != name && directory(&path.with_file_name(other))? == Some(identity))
+}
+
+fn directory(path: &Path) -> Result<Option<(u64, u64)>, CloudError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => Ok(Some((metadata.dev(), metadata.ino()))),
+        Ok(_) => Err(CloudError::Invalid("ambiguous Auto-Cloud directory alias")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(CloudError::Storage),
+    }
+}
+
 pub(super) fn plain_path(path: &Path) -> Result<bool, CloudError> {
     let mut exists = true;
     for parent in path.ancestors() {
@@ -850,16 +884,102 @@ mod tests {
                 .is_err()
         );
     }
+    // Tropico 4's rules (app 57690) and the names its files have on the
+    // server, which spell the rules' directory in lowercase.
+    fn tropico(profile: &Path) -> AutoCloudPaths {
+        let rule = |path, pattern, recursive| {
+            object(vec![
+                ("root", value("WinAppDataRoaming")),
+                ("path", value(path)),
+                ("pattern", value(pattern)),
+                ("platforms", object(vec![("1", value("Windows"))])),
+                ("recursive", value(recursive)),
+            ])
+        };
+        let metadata = object(vec![(
+            "savefiles",
+            object(vec![
+                ("1", rule("Tropico 4", "users.lua", "0")),
+                ("2", rule("Tropico 4/users", "*", "1")),
+            ]),
+        )]);
+        let platform = CloudPlatform::Windows {
+            profile: profile.to_owned(),
+        };
+        AutoCloudPaths::new(&metadata, 0x011000010000002a, &platform, profile).unwrap()
+    }
+    const TROPICO_NAMES: [(&str, &str); 2] = [
+        (
+            "%WinAppDataRoaming%tropico 4/users.lua",
+            "Tropico 4/users.lua",
+        ),
+        (
+            "%WinAppDataRoaming%tropico 4/users/user1/save.lua",
+            "Tropico 4/users/user1/save.lua",
+        ),
+    ];
+    fn tropico_destinations(profile: &Path) -> Result<Vec<PathBuf>, CloudError> {
+        let resolver = tropico(profile);
+        TROPICO_NAMES
+            .iter()
+            .map(|(name, _)| Ok(resolver.existing_file(&file(name))?.unwrap()))
+            .collect()
+    }
     #[test]
-    fn a_case_alias_of_a_directory_that_is_not_there_is_refused() {
+    fn a_case_alias_in_a_new_prefix_uses_the_rules_spelling_only_on_insensitive_volumes() {
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().canonicalize().unwrap();
-        let resolver = windows_install_rules(&[("Id1", "config.cfg", "all")], &root);
+        let profile = tmp.path().canonicalize().unwrap();
+        let roaming = profile.join("AppData/Roaming");
+        let expected = TROPICO_NAMES.map(|(_, path)| roaming.join(path));
+        // A new prefix: the game has made nothing under the root.
+        fs::create_dir_all(&roaming).unwrap();
+        if !profile.join("AppData/roaming").is_dir() {
+            assert!(tropico_destinations(&profile).is_err());
+            return;
+        }
+        assert_eq!(tropico_destinations(&profile).unwrap(), expected);
+        // The game's launcher has run: its directory is there, `users` is not.
+        fs::create_dir(roaming.join("Tropico 4")).unwrap();
+        assert_eq!(tropico_destinations(&profile).unwrap(), expected);
+        // The game has saved: both are there.
+        fs::create_dir(roaming.join("Tropico 4/users")).unwrap();
+        assert_eq!(tropico_destinations(&profile).unwrap(), expected);
+    }
+    #[test]
+    fn a_case_alias_there_in_one_spelling_only_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().canonicalize().unwrap();
+        let roaming = profile.join("AppData/Roaming");
+        fs::create_dir_all(roaming.join("tropico 4")).unwrap();
+        // Only a case-sensitive volume keeps the two spellings apart.
+        if roaming.join("Tropico 4").is_dir() {
+            return;
+        }
+        assert!(tropico_destinations(&profile).is_err());
+        fs::create_dir(roaming.join("Tropico 4")).unwrap();
+        assert!(tropico_destinations(&profile).is_err());
+    }
+    #[test]
+    fn a_case_alias_cannot_follow_a_symlink_above_a_missing_child() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().canonicalize().unwrap();
+        let roaming = profile.join("AppData/Roaming");
+        fs::create_dir_all(&roaming).unwrap();
+        std::os::unix::fs::symlink(&profile, roaming.join("Tropico 4")).unwrap();
         assert!(
-            resolver
-                .existing_file(&file("%GameInstall%id1/config.cfg"))
+            tropico(&profile)
+                .existing_file(&file(TROPICO_NAMES[1].0))
                 .is_err()
         );
+    }
+    #[test]
+    fn a_case_alias_of_a_directory_that_is_a_file_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().canonicalize().unwrap();
+        let roaming = profile.join("AppData/Roaming");
+        fs::create_dir_all(&roaming).unwrap();
+        fs::write(roaming.join("Tropico 4"), b"fixture").unwrap();
+        assert!(tropico_destinations(&profile).is_err());
     }
     #[test]
     fn a_case_alias_is_only_read_for_a_windows_rule_no_override_moved() {
