@@ -10,7 +10,7 @@ pub use crate::supervisor::{FailureReason, Phase};
 pub use launch::serve;
 use obelisk_core::Platform;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -143,6 +143,44 @@ impl crate::installations::Storefront for Gog {
     }
     fn transfer_name(product_id: &String) -> String {
         product_id.clone()
+    }
+    fn recover(directory: &Path) -> Option<crate::installations::Receipt<Self>> {
+        use obelisk_core::version::{PastBuild, Version};
+        let installed =
+            obelisk_core::installation::read_receipt::<gog_kit::client::Installation>(directory)
+                .ok()??;
+        if !gog_kit::client::valid_product_id(&installed.product_id)
+            || installed.build_id.is_empty()
+        {
+            return None;
+        }
+        // GOG records the build, but not the branch. Only a current or
+        // explicitly pinned folder is unambiguous. Never guess a branch.
+        let current = gog_kit::client::installation_directory_name(
+            &installed.product_id,
+            installed.platform,
+            &Version::current(),
+        );
+        let version = if directory.file_name()? == current.as_str() {
+            Version::current()
+        } else {
+            Version {
+                branch: None,
+                build: Some(PastBuild {
+                    id: installed.build_id,
+                    name: installed.version_name,
+                }),
+            }
+        };
+        crate::installations::Receipt::recovered(
+            directory,
+            Product {
+                product_id: installed.product_id,
+            },
+            installed.platform,
+            installed.total_bytes,
+            version,
+        )
     }
     /// GOG serves the newest build of each branch and the past ones.
     fn serves(_: &obelisk_core::Version) -> bool {

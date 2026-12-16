@@ -19,7 +19,7 @@ pub struct Receipt<S: Storefront> {
     #[serde(serialize_with = "spelled::<S, _>")]
     pub platform: Platform,
     pub total_bytes: u64,
-    /// A Transfer started over this installation and has not succeeded since.
+    /// An interrupted Transfer or a recovered receipt requires verification.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_verification: bool,
     /// The version it holds; a receipt without one holds the current version.
@@ -64,6 +64,26 @@ fn spelled<S: Storefront, Z: serde::Serializer>(
 }
 
 impl<S: Storefront> Receipt<S> {
+    /// Only the containing directory is authoritative after a disk move.
+    /// A rediscovered installation must pass verification before it runs.
+    pub(crate) fn recovered(
+        directory: &Path,
+        product: S::Product,
+        platform: Platform,
+        total_bytes: u64,
+        version: Version,
+    ) -> Option<Self> {
+        Some(Self {
+            name: S::transfer_name(&S::product_game(&product)),
+            product,
+            directory: directory.to_str()?.to_owned(),
+            platform,
+            total_bytes,
+            needs_verification: true,
+            version,
+        })
+    }
+
     pub fn game(&self) -> S::Game {
         S::product_game(&self.product)
     }

@@ -839,3 +839,28 @@ impl Library for Fixture {
         self.fake.calls().iter().any(|call| call == "saved")
     }
 }
+
+#[test]
+fn recovery_keeps_the_epic_catalog_identity_of_the_finished_build() {
+    use crate::installations::Storefront as _;
+    let fixture = Fixture::new();
+    fixture.complete_windows_build(b"test");
+    let old = fixture
+        .locations
+        .library
+        .join("Games/Epic/epic-hash-Windows");
+    let name = epic_kit::client::installation_directory_name(
+        "sandbox",
+        "catalog",
+        "game",
+        Platform::Windows,
+    );
+    let directory = old.with_file_name(&name);
+    std::fs::rename(old, &directory).unwrap();
+    let receipt = Epic::recover(&directory).unwrap();
+    assert_eq!(receipt.product.catalog_item_id, "catalog");
+    assert_eq!(receipt.product.namespace, "sandbox");
+    assert_eq!(receipt.product.app_name, "game");
+    assert_eq!(fixture.content.directory_name(&receipt), name);
+    assert!(receipt.needs_verification);
+}

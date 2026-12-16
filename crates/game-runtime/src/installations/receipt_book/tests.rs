@@ -969,3 +969,33 @@ fn load_reads_an_earlier_file_and_no_file_as_no_receipts() {
     save(&again, &receipts).unwrap();
     assert_eq!(kept(&again), receipts);
 }
+
+#[test]
+fn discovery_never_replaces_an_offline_receipt_or_a_stopped_transfer() {
+    let home = Home::new();
+    let offline = home.away(620, Platform::Mac);
+    let partial = half(home.here(440, Platform::Mac));
+    pretty(&home.file(), from_ref(&offline));
+    pretty(&home.incomplete_file(), from_ref(&partial));
+    let mut book = home.open();
+    book.recover(vec![
+        home.here(620, Platform::Mac),
+        home.here(440, Platform::Mac),
+    ]);
+    assert!(book.shown().is_empty());
+    assert_eq!(book.incomplete(), [partial]);
+    assert_eq!(kept(&home.file()), [offline]);
+}
+
+#[test]
+fn losing_the_discovered_folder_on_refresh_does_not_replace_an_unreadable_index() {
+    let home = Home::new();
+    std::fs::write(home.file(), b"not json").unwrap();
+    let mut book = home.open();
+    let receipt = home.here(620, Platform::Mac);
+    book.recover(vec![receipt.clone()]);
+    std::fs::remove_dir(&receipt.directory).unwrap();
+    book.refresh_installed();
+    assert!(book.shown().is_empty());
+    assert_eq!(std::fs::read(home.file()).unwrap(), b"not json");
+}

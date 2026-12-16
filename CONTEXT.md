@@ -27,7 +27,7 @@ Where Obelisk installs games: its own folder in its library until the player cho
 _Avoid_: library folder (Obelisk's own data), install location
 
 **Receipt book**:
-The Installation receipts one storefront account keeps, in a file of its own. Those of installations whose disk is connected show; those whose disk is not stay in the file, hidden, until it comes back. Beside them, in a second file, it keeps the records of new installations whose Transfer has not succeeded; these are not Installation receipts. A change to it, such as a finished Transfer, a move or an uninstall, applies to the receipts as they are when it happens, never as they were when the action began. It also holds the installations the account's Neighbours hold, of the games its library lists.
+The Installation receipts one storefront account keeps, in a file of its own. Those of installations whose disk is connected show; those whose disk is not stay in the file, hidden, until it comes back. Beside them, in a second file, it keeps the records of new installations whose Transfer has not succeeded; these are not Installation receipts. A change to it, such as a finished Transfer, a move or an uninstall, applies to the receipts as they are when it happens, never as they were when the action began. It also holds the installations the account's Neighbours hold, of the games its library lists. When the library or Games folder changes or a disk returns, Obelisk can recover a missing receipt from a completed Transfer in that folder. The account must list the game and a recovered installation needs verification before play.
 _Avoid_: installation list
 
 **Neighbours**:
