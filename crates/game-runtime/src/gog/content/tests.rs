@@ -370,15 +370,15 @@ impl Setup for Fixture {
             (Launch::WineIncomplete, "backend.runtime.wineIncomplete"),
             (Launch::InvalidApplication, "backend.gog.unsupported"),
             (Launch::NotExecutable, "backend.gog.unsupported"),
-            (Launch::Storage, "backend.gog.session"),
+            (Launch::Storage, "backend.runtime.storageFailed"),
             (Launch::StartFailed, "backend.gog.session"),
-            (Launch::Unavailable, "backend.gog.session"),
+            (Launch::Unavailable, "backend.runtime.fileUnavailable"),
         ]
     };
     const SUPERVISOR_KEYS: [(supervisor::Error, &'static str); 8] = {
         use supervisor::Error as Core;
         [
-            (Core::Storage, "backend.gog.storage"),
+            (Core::Storage, "backend.runtime.storageFailed"),
             (Core::NewerSession, "backend.gog.busy"),
             (Core::Busy, "backend.gog.busy"),
             (Core::Cancelled, "backend.gog.cancelled"),

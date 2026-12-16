@@ -591,12 +591,21 @@ async fn an_uninstall_is_refused_when_obelisk_holds_saves_of_a_game_without_clou
     assert_eq!(fs::read(Harness::save(&game)).unwrap(), b"progress");
 }
 
+#[tokio::test]
+async fn cloud_still_asks_to_reconnect_when_the_account_changed() {
+    let mut game = EpicGame::game();
+    game.cloud = FakeCloud::new("fedcba9876543210fedcba9876543210", Some(rules()));
+    let failure = game.open().maintain(&no_other_session).await.unwrap_err();
+    assert_eq!(failure.to_string(), "backend.epic.cloud.session");
+    assert_eq!(game.cloud.uploads(), 0);
+}
+
 #[test]
-fn a_lost_archive_capture_is_a_failure_of_the_epic_session() {
+fn a_lost_archive_capture_reports_a_cloud_failure() {
     use crate::cloud::saves::Storefront as _;
     assert_eq!(
         Content::<FakeCloud>::capture_lost(),
-        "backend.epic.cloud.session"
+        "backend.epic.cloud.failed"
     );
 }
 

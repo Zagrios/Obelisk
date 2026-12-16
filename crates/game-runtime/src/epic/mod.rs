@@ -20,8 +20,10 @@ use std::{
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("backend.epic.cloud.session")]
+    #[error("backend.epic.session")]
     Session,
+    #[error("backend.epic.cloud.session")]
+    AccountMismatch,
     #[error("backend.epic.cloud.busy")]
     Busy,
     #[error("backend.epic.cloud.cancelled")]

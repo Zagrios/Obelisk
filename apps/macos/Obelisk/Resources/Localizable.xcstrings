@@ -33206,6 +33206,59 @@
         }
       }
     },
+    "backend.epic.session": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Epic-Spielsitzung konnte nicht gestartet werden. Versuchen Sie es erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Epic game session could not be started. Try again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo iniciar la sesión de juego de Epic. Vuelve a intentarlo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible de démarrer la session de jeu Epic. Réessayez."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossibile avviare la sessione di gioco Epic. Riprova."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Epic のゲームセッションを開始できませんでした。もう一度お試しください。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível iniciar a sessão de jogo da Epic. Tente novamente."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法启动 Epic 游戏会话。请重试。"
+          }
+        }
+      }
+    },
     "backend.epic.cloud.session": {
       "extractionState": "manual",
       "localizations": {
@@ -34796,6 +34849,59 @@
         }
       }
     },
+    "backend.runtime.fileUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk konnte die Programmdatei nicht lesen. Prüfen Sie, ob der Installationsordner zugänglich ist."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk could not read the executable. Check that the installation folder is accessible."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk no ha podido leer el ejecutable. Comprueba que se pueda acceder a la carpeta de instalación."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk n’a pas pu lire l’exécutable. Vérifiez que le dossier d’installation est accessible."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk non ha potuto leggere l’eseguibile. Verifica che la cartella di installazione sia accessibile."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk が実行ファイルを読み込めませんでした。インストールフォルダにアクセスできるか確認してください。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Obelisk não conseguiu ler o executável. Verifique se a pasta de instalação está acessível."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk 无法读取可执行文件。请检查能否访问安装文件夹。"
+          }
+        }
+      }
+    },
     "backend.runtime.invalidApplication": {
       "extractionState": "manual",
       "localizations": {
@@ -34951,6 +35057,59 @@
           "stringUnit": {
             "state": "translated",
             "value": "启动此游戏需要 Rosetta。请尝试重新安装。"
+          }
+        }
+      }
+    },
+    "backend.runtime.storageFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk konnte die lokalen Dateien für den Start nicht vorbereiten. Prüfen Sie den freien Speicherplatz und die Zugriffsrechte."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk could not prepare the local files needed to start the game. Check available disk space and file permissions."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk no ha podido preparar los archivos locales para iniciar el juego. Comprueba el espacio disponible y los permisos de los archivos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk n’a pas pu préparer les fichiers locaux nécessaires au lancement. Vérifiez l’espace disque disponible et les droits d’accès."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk non ha potuto preparare i file locali necessari per l’avvio. Controlla lo spazio disponibile e i permessi di accesso."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "起動に必要なローカルファイルを準備できませんでした。ディスクの空き容量とファイルのアクセス権を確認してください。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Obelisk não conseguiu preparar os arquivos locais para a inicialização. Verifique o espaço disponível em disco e as permissões dos arquivos."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk 无法准备启动所需的本地文件。请检查磁盘可用空间和文件权限。"
           }
         }
       }
