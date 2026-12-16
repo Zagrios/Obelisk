@@ -345,10 +345,13 @@ async fn pushed_profile(updates: watch::Receiver<ProfileState>) -> Result<Accoun
     }
 }
 
+/// A clone tracks which push supplied a cached set of package rights.
+pub(crate) type LicenseList = watch::Receiver<Option<Bytes>>;
+
 pub struct SteamConnection {
     outgoing: mpsc::Sender<Command>,
     /// The last license list Steam pushed, as received.
-    licenses: watch::Receiver<Option<Bytes>>,
+    licenses: LicenseList,
     profile: watch::Receiver<ProfileState>,
     friends: friends::FriendsEventSource,
     social: Social,
@@ -663,6 +666,10 @@ impl SteamConnection {
     /// listed in the rights, except its free license, which costs only its
     /// own games.
     pub async fn content_licenses(&self) -> Result<ContentLicenses, CmError> {
+        self.license_snapshot().await.map(|(_, rights)| rights)
+    }
+
+    pub(crate) async fn license_snapshot(&self) -> Result<(LicenseList, ContentLicenses), CmError> {
         self.ensure_logged_on()?;
         // Steam pushes the license list after logon, and again when it changes.
         let mut pushed = self.licenses.clone();
@@ -733,7 +740,7 @@ impl SteamConnection {
                 }
             }
         }
-        Ok(rights)
+        Ok((pushed, rights))
     }
 
     pub async fn app_info(&self, app_id: u32) -> Result<AppInfo, CmError> {

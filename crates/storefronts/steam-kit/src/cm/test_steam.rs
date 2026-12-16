@@ -386,7 +386,15 @@ impl Steam {
             world,
             requests: Vec::new(),
         };
-        let licenses = steam
+        steam.push_licenses(&connection).await;
+        (Client::with_test_cdn(connection, cdn), steam)
+    }
+
+    /// Wait for the new list to reach the connection before the next content query.
+    pub(crate) async fn push_licenses(&mut self, connection: &SteamConnection) {
+        let mut pushed = connection.licenses.clone();
+        pushed.mark_unchanged();
+        let licenses = self
             .world
             .packages
             .iter()
@@ -399,15 +407,14 @@ impl Steam {
             result: Some(1),
             licenses,
         };
-        steam
-            .server
+        self.server
             .send(
                 LICENSE_LIST,
                 proto::Header::default(),
                 &list.encode_to_vec(),
             )
             .await;
-        (Client::with_test_cdn(connection, cdn), steam)
+        timeout(PATIENCE, pushed.changed()).await.unwrap().unwrap();
     }
 
     /// Runs `work`, which asks Steam, while Steam answers.

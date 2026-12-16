@@ -121,6 +121,13 @@ pub struct ContentLicenses {
 }
 
 impl ContentLicenses {
+    /// Some packages grant only the DLC app for its primary depot. An app
+    /// with the same ID as an untagged or secondary depot grants it nothing.
+    pub(crate) fn grants_depot(&self, depot: &DepotInfo) -> bool {
+        self.depots.contains(&depot.depot_id)
+            || (depot.dlc_app_id == Some(depot.depot_id) && self.apps.contains(&depot.depot_id))
+    }
+
     /// Fails when Steam left a package out: depot and DLC rights read
     /// without it would leave depots out of a download.
     pub(crate) fn complete(&self) -> Result<(), CmError> {

@@ -94,9 +94,7 @@ impl<'a> Selection<'a> {
                 let redistributable = is_redistributable(depot);
                 supports_platform(&depot.os_list, platform)
                     && !(redistributable && SKIPPED_REDISTRIBUTABLES.contains(&depot.depot_id))
-                    && (app.free_to_download
-                        || owned.depots.contains(&depot.depot_id)
-                        || redistributable)
+                    && (app.free_to_download || owned.grants_depot(depot) || redistributable)
                     && depot.dlc_app_id.is_none_or(|dlc| owned.apps.contains(&dlc))
                     && (depot.manifest_on(branch).is_some() || depot.shared_from_app.is_some())
             })

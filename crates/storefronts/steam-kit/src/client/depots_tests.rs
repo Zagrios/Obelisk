@@ -331,6 +331,40 @@ mod update_check {
     use super::*;
 
     #[tokio::test]
+    async fn a_dlc_bought_or_refunded_in_this_session_changes_the_next_update_check() {
+        let (client, mut steam) = account().await;
+        let folder = installed(
+            GAME,
+            Platform::Windows,
+            ENGLISH,
+            &[(101, 1001), (103, 1003)],
+        );
+        let needs_update = async |steam: &mut Steam| {
+            update_available(
+                &client,
+                steam,
+                GAME,
+                Platform::Windows,
+                ENGLISH,
+                folder.path(),
+            )
+            .await
+            .unwrap()
+        };
+        assert!(!needs_update(&mut steam).await);
+        steam
+            .world
+            .packages
+            .push(PackageSpec::new(90, &[DLC], &[106]));
+        steam.push_licenses(&client.cm).await;
+        assert!(needs_update(&mut steam).await);
+        steam.world.packages.pop();
+        steam.push_licenses(&client.cm).await;
+        assert!(!needs_update(&mut steam).await);
+        assert_eq!(steam.package_queries(), 3);
+    }
+
+    #[tokio::test]
     async fn an_installation_without_a_receipt_of_this_build_needs_its_transfer_and_asks_steam_nothing()
      {
         let (client, mut steam) = account().await;
@@ -1126,6 +1160,43 @@ mod mac_pick {
 
 mod download {
     use super::*;
+
+    #[tokio::test]
+    async fn a_dlc_can_list_its_primary_depot_only_in_its_own_app_info() {
+        let depots = [Held::data(101, 1001, GAME), Held::data(DLC, 1002, GAME)];
+        let cdn = holding(&depots);
+        let mut world = World::new(
+            vec![
+                windows_game(GAME, "Game")
+                    .depot(windows_depot(101).manifest(1001).size(100))
+                    .depots_in_dlc(&[DLC]),
+                AppSpec::new(DLC, "Expansion")
+                    .dlc_of(GAME)
+                    .depot(windows_depot(DLC).dlc(DLC).manifest(1002).size(50))
+                    .depot(windows_depot(201).dlc(DLC).manifest(1003).size(25)),
+            ],
+            vec![PackageSpec::new(1, &[GAME, DLC, 201], &[101])],
+        );
+        world.cdn_host = cdn.host().into();
+        let (client, mut steam) = Steam::account_reaching(world, reaching(&[&cdn])).await;
+        let details = steam.during(client.details(GAME, ENGLISH)).await.unwrap();
+        assert_eq!(details.windows_bytes, 150);
+        let parent = tempfile::tempdir().unwrap();
+        let receipt = download(&client, &mut steam, GAME, Platform::Windows, parent.path())
+            .await
+            .unwrap();
+        assert_eq!(recorded(&receipt), [(101, 1001), (DLC, 1002)]);
+        let path = Path::new(&receipt.directory);
+        assert_installed(path, &[&depots[0], &depots[1]]);
+        let update = update_available(&client, &mut steam, GAME, Platform::Windows, ENGLISH, path);
+        assert!(!update.await.unwrap());
+        let installed = steam
+            .during(client.installed_app(GAME, Platform::Windows, path))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(installed.depots[1].dlc_app_id, Some(DLC));
+    }
 
     #[tokio::test]
     async fn an_owned_dlc_can_publish_its_depots_only_in_its_own_app_info() {

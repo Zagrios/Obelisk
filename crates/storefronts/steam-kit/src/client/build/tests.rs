@@ -134,6 +134,26 @@ fn depot_rights_do_not_grant_dlc_app_ownership() {
 }
 
 #[test]
+fn an_owned_dlc_selects_its_primary_depot_without_a_separate_depot_grant() {
+    // Shadow of the Erdtree's package lists the expansion in appids only.
+    let app = app(vec![
+        depot(2, "windows", None, None),
+        depot(99, "", None, Some(99)),
+        depot(100, "", None, Some(99)),
+        depot(101, "", None, None),
+    ]);
+    let selected = |rights: &ContentLicenses| {
+        selected_depots(&app, rights, Platform::Windows, "english")
+            .iter()
+            .map(|d| d.depot_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(&licenses([1], [2])), [2]);
+    // Owning other apps with IDs 100 and 101 grants neither extra depot.
+    assert_eq!(selected(&licenses([1, 99, 100, 101], [2])), [2, 99]);
+}
+
+#[test]
 fn free_to_download_depots_do_not_require_package_membership() {
     let mut app = app(vec![depot(2, "macos", None, None)]);
     assert!(selected_depots(&app, &licenses([1], []), Platform::Mac, "english").is_empty());

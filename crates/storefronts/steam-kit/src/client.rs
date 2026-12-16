@@ -225,8 +225,8 @@ pub struct Client {
     typing: Mutex<HashMap<u64, Instant>>,
     connection_abort: tokio::task::AbortHandle,
     cloud_authorized: std::sync::atomic::AtomicBool,
-    /// App and depot IDs expanded through PICS licenses, filled on first content query.
-    catalog: AsyncMutex<Option<Arc<ContentLicenses>>>,
+    /// PICS rights and the license list used to expand them.
+    catalog: AsyncMutex<Option<(crate::cm::LicenseList, Arc<ContentLicenses>)>>,
     app_infos: Mutex<HashMap<u32, (Instant, Arc<AppInfo>)>>,
     /// Each Mac build's verdict, and the depot manifests the last native one
     /// read, by depot and manifest, which its installation starts from.
@@ -613,7 +613,7 @@ impl Client {
             };
             for depot in &dlc.depots {
                 if depot.dlc_app_id == Some(id)
-                    && owned.depots.contains(&depot.depot_id)
+                    && owned.grants_depot(depot)
                     && listed.insert(depot.depot_id)
                 {
                     Arc::make_mut(&mut app).depots.push(depot.clone());
@@ -686,12 +686,17 @@ impl Client {
     /// so rights missing a package ask Steam again.
     async fn readable_licenses(&self) -> Result<Arc<ContentLicenses>, ClientError> {
         let mut catalog = self.catalog.lock().await;
-        if let Some(owned) = catalog.as_ref() {
+        // Steam pushes a fresh list after a purchase or refund, even while
+        // a game page is open. Never reuse the previous list's depot rights.
+        if let Some((list, owned)) = catalog.as_ref()
+            && matches!(list.has_changed(), Ok(false))
+        {
             return Ok(Arc::clone(owned));
         }
-        let owned = Arc::new(self.cm.content_licenses().await?);
+        let (list, owned) = self.cm.license_snapshot().await?;
+        let owned = Arc::new(owned);
         if owned.complete().is_ok() {
-            *catalog = Some(Arc::clone(&owned));
+            *catalog = Some((list, Arc::clone(&owned)));
         } else {
             eprintln!(
                 "steam-kit: licenses leave out the packages Steam withholds: {:?} {:?}",
