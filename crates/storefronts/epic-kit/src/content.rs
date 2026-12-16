@@ -249,7 +249,12 @@ impl ContentClient {
                 _ => break,
             }
         }
-        Err(failure)
+        // A bad response after retrying the mirrors is distinct from a
+        // failed check of a file assembled locally or restored from cache.
+        Err(match failure {
+            EpicError::Integrity => EpicError::ChunkIntegrity,
+            other => other,
+        })
     }
 
     async fn fetch(&self, url: &Url, cancel: &CancelToken, reporter: &Reporter) -> ChunkResult {

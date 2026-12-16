@@ -31,6 +31,8 @@ pub enum EpicError {
     UnsafePath(String),
     #[error("backend.epic.integrity")]
     Integrity,
+    #[error("backend.epic.chunkIntegrity")]
+    ChunkIntegrity,
     #[error("backend.epic.cloud_conflict")]
     CloudConflict,
     #[error("backend.epic.content_http")]

@@ -1432,6 +1432,59 @@
         }
       }
     },
+    "backend.epic.chunkIntegrity": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein von Epic heruntergeladener Datenblock konnte auch nach mehreren Versuchen nicht verifiziert werden. Versuchen Sie es später erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A block downloaded from Epic failed verification after multiple attempts. Try again later."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo verificar un bloque descargado de Epic tras varios intentos. Vuelve a intentarlo más tarde."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un bloc téléchargé depuis Epic a échoué à la vérification après plusieurs tentatives. Réessayez plus tard."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non è stato possibile verificare un blocco scaricato da Epic dopo vari tentativi. Riprova più tardi."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Epic からダウンロードしたデータブロックの検証に複数回失敗しました。しばらくしてからもう一度お試しください。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível verificar um bloco baixado da Epic após várias tentativas. Tente novamente mais tarde."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多次尝试后，仍无法验证从 Epic 下载的数据块。请稍后重试。"
+          }
+        }
+      }
+    },
     "backend.epic.integrity": {
       "extractionState": "manual",
       "localizations": {

@@ -373,7 +373,10 @@ async fn corrupt_download_never_replaces_existing_file() {
             |_| {},
         )
         .await;
-    assert!(matches!(result, Err(EpicError::Integrity)), "{result:?}");
+    assert!(
+        matches!(result, Err(EpicError::ChunkIntegrity)),
+        "{result:?}"
+    );
     assert_eq!(fs::read(target).unwrap(), b"original");
 }
 
