@@ -231,3 +231,72 @@ async fn prefetch_window_is_bounded_and_closed_requests_preserve_the_ordered_err
     );
     assert!(install::lock_engine(root).unwrap().is_some());
 }
+
+#[tokio::test]
+async fn a_cached_chunk_damaged_after_prefetch_is_repaired_without_restarting_the_transfer() {
+    for damage in ["corrupted", "truncated", "missing"] {
+        repair_damaged_window(damage).await;
+    }
+}
+
+async fn repair_damaged_window(damage: &'static str) {
+    // The first and last files share a cached window. Between planning the
+    // first file and reading that window, another write damages its contents.
+    let (mut manifest, responses, mut outputs) = files_fixture(4);
+    let shared = manifest.files[3].parts[0].clone();
+    manifest.files[0].parts.push(shared.clone());
+    let tail = outputs[3].clone();
+    outputs[0].extend_from_slice(&tail);
+    manifest.files[0].hash = Sha1::digest(&outputs[0]).into();
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path();
+    let cache = root
+        .join(PARTIAL_DIRECTORY)
+        .join("epic")
+        .join(manifest_key(&manifest))
+        .join("chunks");
+    fs::create_dir_all(&cache).unwrap();
+    let cached = cache.join(chunk_key(&manifest.chunks[&shared.guid]));
+    fs::write(&cached, &outputs[3]).unwrap();
+    // A second, healthy cached window and a later request already in flight.
+    let good = &manifest.chunks[&manifest.files[1].parts[0].guid];
+    fs::write(cache.join(chunk_key(good)), &outputs[1]).unwrap();
+    let server = Server::new(responses, false);
+    let counts = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&counts);
+    let first = manifest.files[0].parts[0].size as u64;
+    let summary = client(&[&server])
+        .download(
+            Arc::new(manifest.clone()),
+            std::slice::from_ref(&server.base),
+            root,
+            &CancelToken::new(),
+            move |progress| {
+                let mut seen = recorded.lock().unwrap();
+                if progress.completed_bytes == first && !seen.contains(&first) {
+                    match damage {
+                        "missing" => fs::remove_file(&cached).unwrap(),
+                        "truncated" => fs::write(&cached, [0]).unwrap(),
+                        _ => fs::write(&cached, vec![0; shared.size as usize]).unwrap(),
+                    }
+                }
+                seen.push(progress.completed_bytes);
+            },
+        )
+        .await
+        .unwrap();
+    let counts = counts.lock().unwrap();
+    assert!(counts.windows(2).all(|pair| pair[0] <= pair[1]));
+    assert_eq!(counts.last(), Some(&summary.total_bytes));
+    assert_eq!(summary.completed_files, 4);
+    assert_eq!(
+        summary.reused_bytes,
+        (outputs[1].len() + outputs[3].len()) as u64
+    );
+    let paths = server.paths();
+    assert_eq!(paths.len(), 3);
+    assert!(!paths.contains(&format!("/{}", good.relative_path(18))));
+    for (file, bytes) in manifest.files.iter().zip(outputs) {
+        assert_eq!(fs::read(root.join(&file.filename)).unwrap(), bytes);
+    }
+}

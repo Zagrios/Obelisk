@@ -301,6 +301,8 @@ enum ChunkState {
 
 struct PlannedFile {
     index: usize,
+    /// Progress already published, including any interrupted assembly.
+    reported: u64,
     reused: HashSet<ChunkGuid>,
     // A previous file owns these queued chunks: they must have arrived when
     // this file is reached. Their cached copy is checked if it is read.
@@ -407,7 +409,7 @@ impl DiskInstall {
                 return Err(EpicError::Protocol);
             }
             reused_bytes +=
-                self.assemble(file, &plan, &partial_root, &chunk_root, &mut publisher)?;
+                self.assemble(file, plan, &partial_root, &chunk_root, &mut publisher)?;
             // A published file can be verified directly next time. Keep only
             // chunks that are still required by unfinished files.
             for part in &file.parts {
@@ -460,6 +462,7 @@ impl DiskInstall {
             }
             let mut plan = PlannedFile {
                 index,
+                reported: 0,
                 reused: HashSet::new(),
                 delivered_earlier: HashSet::new(),
             };
@@ -525,18 +528,90 @@ impl DiskInstall {
         Ok(())
     }
 
+    /// Recheck the disk copies only after assembly failed. Keep the original
+    /// failure if every chunk matches: downloading them again cannot help.
+    fn repair_cache(
+        &mut self,
+        file: &ManifestFile,
+        plan: &mut PlannedFile,
+        chunk_root: &Path,
+    ) -> Result<bool, EpicError> {
+        let mut seen = HashSet::new();
+        let mut damaged = false;
+        for part in &file.parts {
+            self.cancel.check()?;
+            if !seen.insert(part.guid)
+                || self.prefetch.recent.get(&part.guid).is_some()
+                || !matches!(
+                    self.prefetch.chunks.get(&part.guid),
+                    Some(ChunkState::Cached | ChunkState::Stored { .. })
+                )
+            {
+                continue;
+            }
+            let chunk = self
+                .manifest
+                .chunks
+                .get(&part.guid)
+                .ok_or(EpicError::Protocol)?;
+            let path = checked_file_path(chunk_root, Path::new(&chunk_key(chunk)))?;
+            if !verify_file(
+                &path,
+                u64::from(chunk.window_size),
+                &chunk.sha1,
+                &self.cancel,
+            )? {
+                damaged = true;
+                plan.reused.remove(&part.guid);
+                if !self.chunks.request(chunk.clone()) {
+                    // The ordered failure is already queued.
+                    break;
+                }
+                self.prefetch.pending.push_back(part.guid);
+            }
+        }
+        if !damaged {
+            return Ok(false);
+        }
+        // Repairs arrive behind the chunks already requested for later
+        // files. Keep those responses on disk in delivery order so the
+        // original plans can use them without requesting them twice.
+        while let Some(guid) = self.prefetch.pending.pop_front() {
+            self.cancel.check()?;
+            let bytes = self.chunks.receive()?;
+            self.cancel.check()?;
+            let chunk = self.manifest.chunks.get(&guid).ok_or(EpicError::Protocol)?;
+            let path = checked_file_path(chunk_root, Path::new(&chunk_key(chunk)))?;
+            fs::write(path, bytes)?;
+            self.prefetch
+                .chunks
+                .insert(guid, ChunkState::Stored { verified: false });
+        }
+        Ok(true)
+    }
+
     /// Assembles and publishes one file. A file left unfinished, by a
     /// cancellation or a failure, writes the chunks it held in memory only to
     /// the chunk cache, so the next attempt resumes from them.
     fn assemble(
         &mut self,
         file: &ManifestFile,
-        plan: &PlannedFile,
+        mut plan: PlannedFile,
         partial_root: &Path,
         chunk_root: &Path,
         publisher: &mut Publisher,
     ) -> Result<u64, EpicError> {
-        let assembled = self.assemble_file(file, plan, partial_root, chunk_root, publisher);
+        let assembled = self
+            .assemble_file(file, &mut plan, partial_root, chunk_root, publisher)
+            .or_else(|error| {
+                if matches!(error, EpicError::Integrity)
+                    && self.repair_cache(file, &mut plan, chunk_root)?
+                {
+                    self.assemble_file(file, &mut plan, partial_root, chunk_root, publisher)
+                } else {
+                    Err(error)
+                }
+            });
         if assembled.is_err() {
             for part in &file.parts {
                 // Best effort: the failure that ended the file is the one
@@ -566,7 +641,7 @@ impl DiskInstall {
     fn assemble_file(
         &mut self,
         file: &ManifestFile,
-        plan: &PlannedFile,
+        plan: &mut PlannedFile,
         partial_root: &Path,
         chunk_root: &Path,
         publisher: &mut Publisher,
@@ -580,7 +655,7 @@ impl DiskInstall {
                 return Err(EpicError::Protocol);
             }
         }
-        let mut delivered = HashSet::new();
+        let mut written = 0;
         let partial_name = format!("{}.part", hex(&Sha1::digest(file.filename.as_bytes())));
         let partial_path = checked_file_path(partial_root, Path::new(&partial_name))?;
         let mut partial = OpenOptions::new()
@@ -617,7 +692,10 @@ impl DiskInstall {
         for part in &file.parts {
             self.cancel.check()?;
             let chunk = manifest.chunks.get(&part.guid).ok_or(EpicError::Protocol)?;
-            if !plan.reused.contains(&part.guid) && delivered.insert(part.guid) {
+            if matches!(
+                self.prefetch.chunks.get(&part.guid),
+                Some(ChunkState::Pending)
+            ) {
                 if self.prefetch.pending.front() != Some(&part.guid) {
                     return Err(EpicError::Protocol);
                 }
@@ -661,13 +739,15 @@ impl DiskInstall {
                             .chunks
                             .insert(part.guid, ChunkState::Stored { verified: true });
                     }
-                    let mut source = File::open(path)?;
+                    let mut source = File::open(path).map_err(cache_read_error)?;
                     source.seek(SeekFrom::Start(u64::from(part.offset)))?;
                     let mut remaining = part.size as usize;
                     while remaining > 0 {
                         self.cancel.check()?;
                         let count = remaining.min(buffer.len());
-                        source.read_exact(&mut buffer[..count])?;
+                        source
+                            .read_exact(&mut buffer[..count])
+                            .map_err(cache_read_error)?;
                         partial.write_all(&buffer[..count])?;
                         hash.update(&buffer[..count]);
                         remaining -= count;
@@ -677,8 +757,13 @@ impl DiskInstall {
             if plan.reused.contains(&part.guid) {
                 reused_bytes += u64::from(part.size);
             }
-            self.reporter
-                .update(|status| status.completed_bytes += u64::from(part.size));
+            // Replaying the same parts after a repair adds no progress.
+            written += u64::from(part.size);
+            if written > plan.reported {
+                self.reporter
+                    .update(|status| status.completed_bytes += written - plan.reported);
+                plan.reported = written;
+            }
         }
         self.cancel.check()?;
         let digest = hash.finalize();
@@ -693,6 +778,15 @@ impl DiskInstall {
             },
         })?;
         Ok(reused_bytes)
+    }
+}
+
+/// A cached window that disappeared or shrank since planning needs the
+/// same check as one that changed contents. Other disk errors are final.
+fn cache_read_error(error: std::io::Error) -> EpicError {
+    match error.kind() {
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::UnexpectedEof => EpicError::Integrity,
+        _ => EpicError::Io(error),
     }
 }
 
