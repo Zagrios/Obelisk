@@ -36,6 +36,17 @@ pub fn plan(
     let config = configuration_on(app, platform, branch).ok_or(LaunchError(
         "backend.steam.launch.noCompatibleConfiguration".into(),
     ))?;
+    // EA publishes a handoff to EA app in place of a local program.
+    // Never pass a store link to a shell or the system URL handler.
+    if config
+        .executable
+        .split_once("://")
+        .is_some_and(|(scheme, _)| {
+            scheme.eq_ignore_ascii_case("steam2ea") || scheme.eq_ignore_ascii_case("link2ea")
+        })
+    {
+        return Err(LaunchError("backend.steam.launch.eaAppRequired".into()));
+    }
     let target = root
         .resolve(
             platform,
@@ -174,6 +185,30 @@ mod tests {
         let path = root.join(relative);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, b"fixture, never executed").unwrap();
+    }
+
+    #[test]
+    fn ea_launcher_links_explain_the_requirement_without_opening_a_url() {
+        let root = tempfile::tempdir().unwrap();
+        for link in [
+            "steam2ea://launchgame/1237970?platform=steam&theme=tf2",
+            "link2ea://launchgame/3405690?platform=steam&theme=fc26",
+        ] {
+            let app = app(vec![config(link, "windows", "")]);
+            assert_eq!(
+                plan(&app, Platform::Windows, None, root.path())
+                    .unwrap_err()
+                    .to_string(),
+                "backend.steam.launch.eaAppRequired"
+            );
+        }
+        let other = app(vec![config("https://example.org", "windows", "")]);
+        assert_eq!(
+            plan(&other, Platform::Windows, None, root.path())
+                .unwrap_err()
+                .to_string(),
+            "backend.steam.launch.invalidPath"
+        );
     }
 
     #[test]

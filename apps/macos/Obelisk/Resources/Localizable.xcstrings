@@ -11608,6 +11608,59 @@
         }
       }
     },
+    "backend.steam.launch.eaAppRequired": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steam startet dieses Spiel über die EA app. Obelisk unterstützt diesen Startweg noch nicht."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steam launches this game through the EA app. Obelisk doesn’t support this launch method yet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steam inicia este juego a través de EA app. Obelisk aún no admite este método de inicio."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steam lance ce jeu via EA app. Obelisk ne prend pas encore en charge ce mode de lancement."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steam avvia questo gioco tramite EA app. Obelisk non supporta ancora questa modalità di avvio."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steam は EA app 経由でこのゲームを起動します。Obelisk はこの起動方法にまだ対応していません。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Steam inicia este jogo pelo EA app. O Obelisk ainda não oferece suporte a esse método de inicialização."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steam 通过 EA app 启动此游戏。Obelisk 暂不支持这种启动方式。"
+          }
+        }
+      }
+    },
     "backend.steam.launch.invalidPath": {
       "extractionState": "manual",
       "localizations": {
