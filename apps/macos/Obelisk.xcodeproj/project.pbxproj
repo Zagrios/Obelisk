@@ -18,6 +18,7 @@
 		0BF358F727A5AB72FE492C37 /* XboxKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = B72284AA1B4CA71F77B3CBFB /* XboxKeychain.swift */; };
 		133BBF2B0B2DE9BCC5ABE22B /* SteamArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47939AD0E720E95F3632E442 /* SteamArtwork.swift */; };
 		19A33D41514A29A9ED178097 /* EpicCloudTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2EC897F76968FDA3509B281 /* EpicCloudTests.swift */; };
+		1CDCEB892955B080CDAAAE7C /* GamepadNavigator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 511B9D24FBC99E858E0E718D /* GamepadNavigator.swift */; };
 		1D45C4E44BBFF9DAB4510352 /* GameActionButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35308BA1F6A2821AB98F06BC /* GameActionButton.swift */; };
 		2289C62CE2AB57780888B2C3 /* SteamAchievementsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7229FB302CBB2B422DED279 /* SteamAchievementsTests.swift */; };
 		2777146C9AFA065E8DB52F2C /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1614CF7FBF3DDD00B5219A01 /* RootView.swift */; };
@@ -258,6 +259,7 @@
 		4BFED8E9D46E4887DDA7EC6C /* Obelisk.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Obelisk.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4CD2425C9136DAA2110FC41C /* OtherView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OtherView.swift; sourceTree = "<group>"; };
 		4EF7FBF80230D766B29E0046 /* GameOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameOverlayView.swift; sourceTree = "<group>"; };
+		511B9D24FBC99E858E0E718D /* GamepadNavigator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GamepadNavigator.swift; sourceTree = "<group>"; };
 		513D153BB2AFAAD3B75C6107 /* StorefrontScrollView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorefrontScrollView.swift; sourceTree = "<group>"; };
 		51DD68C9B33BB10A1D2F2FDB /* StorefrontCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorefrontCards.swift; sourceTree = "<group>"; };
 		5448960DE75EF416844F946E /* WebAccountModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebAccountModel.swift; sourceTree = "<group>"; };
@@ -465,6 +467,7 @@
 				B46590F05420EDE9DB1CCE94 /* GameOverlayHotKey.swift */,
 				C9F93405BDF3BA503EAD4854 /* GameOverlayPanel.swift */,
 				E009587C3E3ED73645B48BDA /* GameOverlayToast.swift */,
+				511B9D24FBC99E858E0E718D /* GamepadNavigator.swift */,
 				6B7436ED3349489C9B7701E9 /* L10n.swift */,
 				35656B6C12EE9FED8555CF88 /* NetworkPath.swift */,
 				CD235A942C8DFCAA1ED0EBE4 /* ObeliskApp.swift */,
@@ -830,7 +833,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					50AF73EAC8BBD45BCA244207 = {
 						ProvisioningStyle = Manual;
@@ -1065,6 +1068,7 @@
 				3F9F56DF1A6FA13F5D13CB19 /* GamePageControls.swift in Sources */,
 				DACF2AFE055501604D8AED1F /* GameSessions.swift in Sources */,
 				EE5A809635C7CEE418AE0561 /* GameVersions.swift in Sources */,
+				1CDCEB892955B080CDAAAE7C /* GamepadNavigator.swift in Sources */,
 				8B1DB28148D7BE8E2F12672A /* GamesFolderModel.swift in Sources */,
 				4E2E7D82C9FC99F9E1F083D9 /* GamesFolderSheet.swift in Sources */,
 				F5D4526C666B56BD6254331E /* GitHubIssues.swift in Sources */,

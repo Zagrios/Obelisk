@@ -11,11 +11,17 @@ struct LibraryHero<Artwork: View, Logo: View>: View {
     let action: GameAction
     /// Opens the game's page.
     let open: () -> Void
+    var focusID: AnyHashable? = nil
     @ViewBuilder let artwork: Artwork
     /// What shows the game's name over its artwork, if the artwork does not.
     @ViewBuilder let logo: Logo
+    @Environment(GamepadNavigator.self) private var gamepad: GamepadNavigator?
 
     typealias Detail = LibraryHeroDetail
+
+    private var isControllerFocused: Bool {
+        focusID.map { gamepad?.isFocused($0) == true } ?? false
+    }
 
     var body: some View {
         // How far the artwork reaches up under the library's bar.
@@ -49,6 +55,14 @@ struct LibraryHero<Artwork: View, Logo: View>: View {
                     HStack(spacing: 12) {
                         GameActionButton(action: action, gameName: title)
                         LibraryHeroOpenButton(open: open)
+                    }
+                    .padding(isControllerFocused ? 6 : 0)
+                    .background {
+                        if isControllerFocused {
+                            Capsule()
+                                .strokeBorder(ObeliskStyle.accent, lineWidth: 2)
+                                .shadow(color: ObeliskStyle.accent.opacity(0.7), radius: 10)
+                        }
                     }
                     .padding(.top, 4)
                 }

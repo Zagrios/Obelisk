@@ -81,7 +81,12 @@ struct StorefrontLibraryPage<Model: LibraryStorefront, HeroArtwork: View, HeroLo
     /// A game's cover.
     @ViewBuilder let artwork: (Model.Game) -> Artwork
     @State private var position: ScrollPosition
+    @State private var gridWidth: CGFloat = 0
+    @State private var asking: GameAction?
+    @State private var actionTitle = ""
     @Environment(\.storefrontBar) private var bar
+    @Environment(AppModel.self) private var appModel: AppModel?
+    @Environment(GamepadNavigator.self) private var gamepad: GamepadNavigator?
 
     private static var columns: [GridItem] {
         [GridItem(.adaptive(minimum: 160, maximum: 220), spacing: 16, alignment: .top)]
@@ -118,32 +123,82 @@ struct StorefrontLibraryPage<Model: LibraryStorefront, HeroArtwork: View, HeroLo
         let heroGame = model.library.hero
         let actions = GameActions(model.installations, in: .library)
         let backdropOffset = heroGame == nil ? 0 : ObeliskStyle.libraryHeroHeight
-        return StorefrontScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                if let heroGame {
-                    hero(heroGame, action: actions(model.librarySelection(heroGame)))
+        let filtered = model.library.shown
+        return ScrollViewReader { proxy in
+            StorefrontScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let heroGame {
+                        hero(heroGame, action: actions(model.librarySelection(heroGame)))
+                    }
+                    VStack(alignment: .leading, spacing: 22) {
+                        StorefrontWarningBanner(message: $model.storageWarning)
+                        library(actions)
+                    }
+                    .padding(.horizontal, ObeliskStyle.contentPadding)
+                    .padding(.top, heroGame == nil ? 12 : 30)
+                    .padding(.bottom, 36)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                VStack(alignment: .leading, spacing: 22) {
-                    StorefrontWarningBanner(message: $model.storageWarning)
-                    library(actions)
-                }
-                .padding(.horizontal, ObeliskStyle.contentPadding)
-                .padding(.top, heroGame == nil ? 12 : 30)
-                .padding(.bottom, 36)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y + $0.contentInsets.top }) { _, offset in
+                scrollMemory.offset = offset
+            }
+            // Whether games or the library's header are under the bar, rather
+            // than the hero's artwork or nothing at all.
+            .onScrollGeometryChange(for: Bool.self, of: { $0.contentOffset.y + $0.contentInsets.top > backdropOffset }) { _, under in
+                bar?.showsBackdrop = under
+                bar?.showsGameTitle = false
+            }
+            .ignoresSafeArea(.container, edges: .top)
+            .forceQuitConfirmation(actionTitle, for: asking ?? .none, asking: $asking)
+            .onGamepadCommand(hints: .library) { command in
+                handleGamepad(command, games: filtered, actions: actions, proxy: proxy)
             }
         }
-        .scrollPosition($position)
-        .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y + $0.contentInsets.top }) { _, offset in
-            scrollMemory.offset = offset
+    }
+
+    private func handleGamepad(_ command: GamepadCommand, games: [Model.Game],
+                               actions: GameActions<Model.Store>, proxy: ScrollViewProxy) -> Bool {
+        switch command {
+        case .move(let direction):
+            guard !games.isEmpty else { return false }
+            let current = games.firstIndex { AnyHashable($0.id) == gamepad?.focusedID }
+            let cols = GamepadGridMath.columns(containerWidth: gridWidth)
+            guard let next = GamepadGridMath.nextIndex(current: current, count: games.count,
+                                                       columns: cols, direction: direction) else {
+                return false
+            }
+            let targetID = AnyHashable(games[next].id)
+            gamepad?.focusedID = targetID
+            withAnimation(.easeOut(duration: 0.16)) {
+                proxy.scrollTo(targetID, anchor: .center)
+            }
+            return true
+        case .confirm:
+            guard !games.isEmpty else { return false }
+            let target = games.first { AnyHashable($0.id) == gamepad?.focusedID } ?? games[0]
+            gamepad?.focusedID = AnyHashable(target.id)
+            open(target, .cover)
+            return true
+        case .secondary:
+            guard !games.isEmpty else { return false }
+            let target = games.first { AnyHashable($0.id) == gamepad?.focusedID } ?? games[0]
+            gamepad?.focusedID = AnyHashable(target.id)
+            let action = actions(model.librarySelection(target))
+            guard action.isAvailable else { return true }
+            actionTitle = target.title
+            action.run(asking: $asking)
+            return true
+        case .cancel:
+            if !model.library.searchText.isEmpty {
+                model.library.searchText = ""
+                return true
+            }
+            return false
+        default:
+            return false
         }
-        // Whether games or the library's header are under the bar, rather
-        // than the hero's artwork or nothing at all.
-        .onScrollGeometryChange(for: Bool.self, of: { $0.contentOffset.y + $0.contentInsets.top > backdropOffset }) { _, under in
-            bar?.showsBackdrop = under
-            bar?.showsGameTitle = false
-        }
-        .ignoresSafeArea(.container, edges: .top)
     }
 
     private func hero(_ game: Model.Game, action: GameAction) -> some View {
@@ -259,8 +314,10 @@ struct StorefrontLibraryPage<Model: LibraryStorefront, HeroArtwork: View, HeroLo
                 ) {
                     artwork(game)
                 }
+                .id(AnyHashable(game.id))
             }
         }
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { gridWidth = $0 }
     }
 }
 

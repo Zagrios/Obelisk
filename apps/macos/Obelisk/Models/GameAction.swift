@@ -83,6 +83,9 @@ struct GameAction {
     /// A Force Quit loses what the game did not save: its player confirms it.
     var needsConfirmation: Bool { kind == .running(.forceQuit) }
 
+    /// Inert placeholder action for modifiers when no action is currently active.
+    static let none = GameAction(kind: .launch, title: "", isAvailable: false, launches: false)
+
     init(kind: Kind, title: String, isAvailable: Bool, launches: Bool, isCancellable: Bool = false,
          place: GameActionPlace = .page, build: GamePlatform? = nil,
          transfer: @escaping @MainActor () -> GameTransfer? = { nil },

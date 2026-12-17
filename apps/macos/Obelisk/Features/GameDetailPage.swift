@@ -20,6 +20,8 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
     /// The Versions sheet of the build the page shows, while open.
     @State private var versions: GameVersionsModel?
     @State private var isCompact = false
+    @State private var asking: GameAction?
+    @Environment(AppModel.self) private var appModel: AppModel?
     @Environment(\.gameTransition) private var transition
     @Environment(\.storefrontBar) private var bar
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -100,6 +102,46 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         }
         .sheet(item: $launchSettings) { LaunchSettingsSheet(model: $0, gameName: name) }
         .sheet(item: $versions) { GameVersionsSheet(model: $0, gameName: name) }
+        .forceQuitConfirmation(name, for: asking ?? .none, asking: $asking)
+        .onGamepadCommand(
+            priority: 10,
+            hints: .gameDetail(hasLaunchSettings: selectedWindowsReceipt != nil)
+        ) { command in
+            switch command {
+            case .confirm:
+                if let action = installations.selectedAction, action.isAvailable {
+                    action.run(asking: $asking)
+                }
+                return true
+            case .secondary:
+                if let receipt = selectedWindowsReceipt {
+                    launchSettings = LaunchSettingsModel(
+                        load: { [installations] in try await installations.launchSettings(receipt) },
+                        save: { [installations] in
+                            try await installations.setLaunchSettings(receipt, choices: $0)
+                        }
+                    )
+                    return true
+                }
+                return false
+            case .cancel:
+                withAnimation(ObeliskStyle.pageAnimation(reduceMotion: reduceMotion)) {
+                    if appModel?.homeGame != nil {
+                        appModel?.closeHomeGame()
+                    } else {
+                        model.closeGame()
+                    }
+                }
+                return true
+            default:
+                return false
+            }
+        }
+    }
+
+    private var selectedWindowsReceipt: InstallationReceipt<Model.Store.GameID>? {
+        guard let receipt = installations.selectedReceipt, receipt.platform == .windows else { return nil }
+        return receipt
     }
 
     /// Opens the Versions sheet of the build the page shows: what its

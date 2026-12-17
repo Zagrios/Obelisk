@@ -20,11 +20,20 @@ struct LibraryCoverCard<Artwork: View>: View {
     /// The Force Quit its player is asked to confirm. The card asks, not its
     /// bar, which goes as the alert takes the pointer.
     @State private var asking: GameAction?
+    @Environment(GamepadNavigator.self) private var gamepad: GamepadNavigator?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static var cornerRadius: CGFloat { ObeliskStyle.coverCornerRadius }
     private static var barInset: CGFloat { 8 }
+
+    private var isControllerFocused: Bool {
+        gamepad?.isFocused(matchID) == true
+    }
+
+    private var highlighted: Bool {
+        hovered || isControllerFocused
+    }
 
     /// Of two installed builds, the card names the one its button launches,
     /// and goes on naming it while it launches, runs and closes; not while
@@ -38,23 +47,25 @@ struct LibraryCoverCard<Artwork: View>: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+        let active = highlighted
+        let focused = isControllerFocused
         return Button(action: open) {
             Color.clear
                 .aspectRatio(ObeliskStyle.coverAspectRatio, contentMode: .fit)
-                .overlay { artwork.environment(\.showsCoverLabels, hovered) }
+                .overlay { artwork.environment(\.showsCoverLabels, active) }
                 .contentShape(shape)
         }
         .obeliskButtonStyle(.plain)
         .help(help ?? title)
         .accessibilityLabel(accessibilityLabel)
-        // The bar only shows under the pointer; its action stays reachable.
+        // The bar only shows under the pointer or controller focus; its action stays reachable.
         .accessibilityActions {
             if action.isAvailable, let name = label(action, title: title) {
                 Button(name) { action.run(asking: $asking) }
             }
         }
         .overlay(alignment: .topLeading) {
-            if hovered {
+            if active {
                 HStack(spacing: 6) {
                     if let store { LibraryCardBadge(section: store) }
                     if namesBuild, let build = action.build { LibraryCardBuild(build: build) }
@@ -64,7 +75,7 @@ struct LibraryCoverCard<Artwork: View>: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if hovered {
+            if active {
                 LibraryCardBar(
                     title: title,
                     action: action,
@@ -81,17 +92,25 @@ struct LibraryCoverCard<Artwork: View>: View {
         }
         .clipShape(shape)
         .overlay {
-            shape.strokeBorder(.white.opacity(hovered ? 0.3 : colorScheme == .dark ? 0.08 : 0.2), lineWidth: 1)
-                .allowsHitTesting(false)
+            if focused {
+                shape.strokeBorder(ObeliskStyle.accent, lineWidth: 2.5)
+                    .shadow(color: ObeliskStyle.accent.opacity(0.65), radius: 10)
+                    .allowsHitTesting(false)
+            } else {
+                shape.strokeBorder(.white.opacity(active ? 0.3 : colorScheme == .dark ? 0.08 : 0.2), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
         }
         .modifier(GameCoverMatch(game: matchID, isPage: false))
         .shadow(
-            color: .black.opacity(colorScheme == .dark ? (hovered ? 0.5 : 0.3) : (hovered ? 0.25 : 0.12)),
-            radius: hovered ? 18 : 7,
-            y: hovered ? 12 : 4
+            color: focused
+                ? ObeliskStyle.accent.opacity(0.35)
+                : .black.opacity(colorScheme == .dark ? (active ? 0.5 : 0.3) : (active ? 0.25 : 0.12)),
+            radius: active ? 18 : 7,
+            y: active ? 12 : 4
         )
-        .scaleEffect(hovered && !reduceMotion ? 1.03 : 1)
-        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.72), value: hovered)
+        .scaleEffect(active && !reduceMotion ? 1.03 : 1)
+        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.72), value: active)
         .onHover { hovered = $0 }
         .forceQuitConfirmation(title, for: action, asking: $asking)
     }
