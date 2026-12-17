@@ -377,6 +377,52 @@ final class CompatibilityRatingsTests: XCTestCase {
         XCTAssertNil(updated?.comment)
     }
 
+    func testFilteredArgumentsAreIncludedInEverySubmissionAndChangesPromptAgain() async throws {
+        let fixture = StorefrontsFixture()
+        defer { fixture.finish() }
+        let ratings = fixture.app.ratings
+        var played = Self.windows
+        played.profileArguments = ["-dxlevel", "95"]
+        played.customArguments = ["-customFix", "-quality", "ultra", "-mod", "My Mod"]
+        ratings.finished(played, id: "620", title: "Portal 2", store: .steam)
+        let draft = try XCTUnwrap(ratings.draft)
+        XCTAssertEqual(draft.run.configuration.launchOptions?.customArguments, played.customArguments)
+        draft.rating = 4
+        await ratings.send(draft)
+
+        ratings.present(draft.run.game)
+        let edit = try XCTUnwrap(ratings.draft)
+        XCTAssertFalse(edit.canSend)
+        edit.comment = "Works well"
+        XCTAssertTrue(edit.canSend)
+        await ratings.send(edit)
+        let reports = await fixture.sent.reports
+        XCTAssertEqual(reports.count, 2)
+        XCTAssertEqual(reports.first?.reviewId, reports.last?.reviewId)
+        for review in reports {
+            let request = try CompatibilityAPI.request(review)
+            let data = try XCTUnwrap(request.httpBody)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let options = try XCTUnwrap(json["launch_options"] as? [String: Any])
+            XCTAssertEqual(options["profile_arguments"] as? [String], played.profileArguments)
+            XCTAssertEqual(options["custom_arguments"] as? [String], played.customArguments)
+            XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("secret"))
+        }
+
+        let restored = CompatibilityRatings(defaults: fixture.defaults)
+        restored.finished(played, id: "620", title: "Portal 2", store: .steam)
+        XCTAssertNil(restored.draft)
+        restored.present(draft.run.game)
+        let reopened = try XCTUnwrap(restored.draft)
+        XCTAssertEqual(reopened.run.options?.customArguments, played.customArguments)
+        XCTAssertFalse(reopened.canSend)
+        restored.draft = nil
+        played.customArguments = ["-novid"]
+        restored.finished(played, id: "620", title: "Portal 2", store: .steam)
+        XCTAssertEqual(restored.draft?.rating, 0)
+        XCTAssertEqual(restored.draft?.run.options?.customArguments, ["-novid"])
+    }
+
     func testSkippingPersistsAcrossRestartsAndNewOptionsPromptAgain() throws {
         let fixture = StorefrontsFixture()
         defer { fixture.finish() }

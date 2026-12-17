@@ -1289,3 +1289,68 @@ fn mach9_is_opt_in_and_xbox_keeps_an_engine_with_its_runtime() {
     assert_eq!(xbox.settings.engine, Engine::Rosetta);
     assert_eq!(xbox.choices.engine, None);
 }
+
+#[test]
+fn ratings_only_preview_filtered_profile_and_player_switches() {
+    let settings = Settings {
+        arguments: crate::wine::command_line(
+            r#"-customFix -token -hidden -password=secret -connect 10.1.2.3 -mod "/Users/name/file" -ResX=1920 -windowed -novid"#,
+        ),
+        profile_arguments: crate::wine::command_line("-dxlevel 95 -language=FRA --in-process-gpu"),
+        ..Settings::default()
+    };
+    let target = publisher("Game.exe", &["-dx12", "-AUTH_PASSWORD=private"]);
+    let launched = settings.started(Path::new("/game"), &target);
+    assert!(launched.arguments.starts_with(&target.arguments));
+    assert_eq!(
+        settings.rating_profile_arguments(),
+        ["-dxlevel", "95", "--in-process-gpu"]
+    );
+    assert_eq!(
+        settings.rating_custom_arguments(),
+        ["-customFix", "-ResX=1920", "-windowed", "-novid"]
+    );
+}
+
+#[test]
+fn ratings_accept_game_specific_arguments_without_a_list_of_known_switches() {
+    let args = crate::wine::command_line(
+        r#"-NoKeyboard -customFix=enabled -quality ultra -mod "My Mod" +fps_max 120 -bias -0.75 -language=FRA"#,
+    );
+    assert_eq!(rating_arguments(&args), args);
+    let long = args.iter().cycle().take(200).cloned().collect::<Vec<_>>();
+    assert_eq!(rating_arguments(&long), long);
+}
+
+#[test]
+fn ratings_remove_private_options_with_their_values_and_keep_other_switches() {
+    for value in [
+        "-AUTH_PASSWORD=private",
+        "-api-key 123",
+        "-apiKey=abc",
+        "-keyfile test.pem",
+        "+connect localhost",
+        "-pwd hunter2",
+        "-server=127.0.0.1",
+        "-name=player",
+        r"-mod C:\Users\player",
+        "-file=/tmp/log",
+        "-url https://example.com",
+        "-dest 192.168.1.1:8080",
+        "-dest 2001:db8::1",
+        "-player hello@example.com",
+        "-token secret",
+        "-token -hidden",
+        "-login first last",
+        "-steam_id 76561199999999999",
+        "-data 13b70f2c-1080-4753-9ba9-a8edef3c90bf7",
+        "-data 1234567890abcdef1234567890abcdef",
+    ] {
+        let line = format!("-dx11 {value} -novid");
+        assert_eq!(
+            rating_arguments(&crate::wine::command_line(&line)),
+            ["-dx11", "-novid"],
+            "{value}"
+        );
+    }
+}

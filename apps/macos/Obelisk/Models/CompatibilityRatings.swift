@@ -16,7 +16,7 @@ struct RatedGame: Codable, Hashable {
     var key: String { "obelisk.rating.\(store).\(platform).\(id)" }
 }
 
-/// Only the resolved controls, never a command line or environment.
+/// Only resolved controls and filtered switches, never the full command line or environment.
 struct RatingOptions: Codable, Equatable {
     let engine: String
     let graphics: String
@@ -30,6 +30,8 @@ struct RatingOptions: Codable, Equatable {
     let performanceHud: Bool
     let gameMode: Bool
     let frameCap: UInt32?
+    let profileArguments: [String]?
+    let customArguments: [String]?
 
     /// Keep reviews from newer clients readable even when their engine is unknown.
     var launchEngine: LaunchEngine? {
@@ -41,7 +43,7 @@ struct RatingOptions: Codable, Equatable {
         }
     }
 
-    init?(_ choices: LaunchChoices) {
+    init?(_ choices: LaunchChoices, profileArguments: [String] = [], customArguments: [String] = []) {
         guard let engine = choices.engine, let graphics = choices.graphics,
               let rayTracing = choices.rayTracing, let renderPercent = choices.renderPercent,
               let scrollPercent = choices.scrollPercent, let gameMode = choices.gameMode else { return nil }
@@ -61,6 +63,8 @@ struct RatingOptions: Codable, Equatable {
         performanceHud = choices.performanceHud
         self.gameMode = gameMode
         frameCap = choices.frameCap
+        self.profileArguments = profileArguments.isEmpty ? nil : profileArguments
+        self.customArguments = customArguments.isEmpty ? nil : customArguments
     }
 }
 
@@ -326,7 +330,8 @@ final class CompatibilityRatings {
     /// Save the session before prompting so dismissing the sheet counts as having been asked.
     func finished(_ played: GamePlayed, id: String, title: String?, store: SessionStorefront) {
         guard store != .added, let title, !title.isEmpty else { return }
-        let options = RatingOptions(played.launchOptions)
+        let options = RatingOptions(played.launchOptions, profileArguments: played.profileArguments,
+                                    customArguments: played.customArguments)
         guard options != nil || played.launchOptions.engine == nil else { return }
         let game = RatedGame(store: store, id: id, platform: options == nil ? .mac : .windows)
         let previous = lastRun(game)

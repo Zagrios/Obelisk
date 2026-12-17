@@ -135,6 +135,12 @@ pub struct Played {
     /// choices. Older supervisors did not record options at all.
     pub launch_options: Option<crate::launch_settings::Choices>,
     pub voile: Option<String>,
+    /// Filtered arguments from the game profile.
+    #[serde(default)]
+    pub profile_arguments: Vec<String>,
+    /// Filtered arguments added by the player.
+    #[serde(default)]
+    pub custom_arguments: Vec<String>,
 }
 
 /// A Game session as its supervisor journals it. Ownership (the supervisor,

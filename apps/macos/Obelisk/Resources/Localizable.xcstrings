@@ -23244,49 +23244,155 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beim Senden werden deine Bewertung, dein Kommentar, Chip, Softwareversionen und Starteinstellungen auf getobelisk.app veröffentlicht. Eigene Argumente bleiben privat."
+            "value": "Beim Senden werden deine Bewertung, dein Kommentar, Chip, Softwareversionen und Starteinstellungen auf getobelisk.app veröffentlicht."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sending makes your rating, comment, chip, software versions and launch settings public through getobelisk.app. Custom arguments stay private."
+            "value": "Sending makes your rating, comment, chip, software versions and launch settings public through getobelisk.app."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Al enviar, se publican en getobelisk.app tu valoración, comentario, chip, versiones de software y ajustes de inicio. Los argumentos personalizados siguen siendo privados."
+            "value": "Al enviar, se publican en getobelisk.app tu valoración, comentario, chip, versiones de software y ajustes de inicio."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "En envoyant cet avis, vous rendez publics votre note, votre commentaire, le modèle de puce, les versions logicielles et les réglages de lancement sur getobelisk.app. Les arguments personnalisés restent privés."
+            "value": "En envoyant cet avis, vous rendez publics votre note, votre commentaire, le modèle de puce, les versions logicielles et les réglages de lancement sur getobelisk.app."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Con l’invio, voto, commento, chip, versioni software e impostazioni di avvio diventano pubblici su getobelisk.app. Gli argomenti personalizzati restano privati."
+            "value": "Con l’invio, voto, commento, chip, versioni software e impostazioni di avvio diventano pubblici su getobelisk.app."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "送信すると、評価、コメント、チップ、ソフトウェアのバージョン、起動設定がgetobelisk.appで公開されます。カスタム引数は公開されません。"
+            "value": "送信すると、評価、コメント、チップ、ソフトウェアのバージョン、起動設定がgetobelisk.appで公開されます。"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ao enviar, sua avaliação, comentário, chip, versões de software e configurações de inicialização ficam públicos no getobelisk.app. Os argumentos personalizados continuam privados."
+            "value": "Ao enviar, sua avaliação, comentário, chip, versões de software e configurações de inicialização ficam públicos no getobelisk.app."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "发送后，评分、评论、芯片、软件版本和启动设置将在 getobelisk.app 上公开。自定义参数仍为私密信息。"
+            "value": "发送后，评分、评论、芯片、软件版本和启动设置将在 getobelisk.app 上公开。"
+          }
+        }
+      }
+    },
+    "ui.rating.profile_arguments": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk-Profil"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk profile"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Perfil de Obelisk"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Profil Obelisk"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Profilo Obelisk"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk プロファイル"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Perfil do Obelisk"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk 配置"
+          }
+        }
+      }
+    },
+    "ui.rating.custom_arguments": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eigene Startargumente"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom launch arguments"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parámetros de inicio personalizados"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arguments personnalisés"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Argomenti di avvio personalizzati"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カスタム起動引数"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Argumentos de inicialização personalizados"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义启动参数"
           }
         }
       }

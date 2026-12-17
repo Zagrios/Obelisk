@@ -112,9 +112,50 @@ impl Default for Settings {
     }
 }
 
+/// Filter the profile and player settings separately. Storefront arguments
+/// belong to the launch target and must never reach this function.
+fn rating_arguments(arguments: &[String]) -> Vec<String> {
+    // Keep in sync with readArguments on the website. Match anywhere in a
+    // token so that -flag=value and quoted options are covered too.
+    static PRIVATE_ARGUMENT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?i)auth|pass|token|secret|login|user|account|session|cookie|",
+            r"connect|server|address|email|ticket|epic|steam[-_]?id|credential|proxy|host|",
+            r"key(?:file|chain|id|value|$|[-_=:\s])|",
+            r"bearer|private|nickname|(?:^|[-+\s])(?:ip(?:addr)?|name|pwd)(?:$|[=:\s])|",
+            r"[@/\\\p{Cc}]|(?:[0-9]{1,3}\.){3}[0-9]{1,3}|::|(?:[0-9a-f]{1,4}:){2}|",
+            r"[0-9]{12,}|[0-9a-f]{8}-[0-9a-f]{4}-|[a-z0-9_]{32,}",
+        ))
+        .expect("valid rating argument blacklist")
+    });
+
+    let mut result = Vec::new();
+    let mut skip_value = false;
+    // Remove the entire option with its values, including multi-word values.
+    for group in arguments.chunk_by(|_, next| !next.starts_with(['-', '+'])) {
+        let private = group.iter().any(|arg| PRIVATE_ARGUMENT.is_match(arg));
+        if !private && !skip_value {
+            result.extend_from_slice(group);
+        }
+        // A standalone credential flag can have a value starting with '-'.
+        skip_value = private && group.len() == 1 && !group[0].contains(['=', ':', ' ']);
+    }
+    result
+}
+
 impl Settings {
-    /// The effective controls for a compatibility rating. Never copy free-form
-    /// arguments, paths or environment variables into the session record.
+    pub(crate) fn rating_profile_arguments(&self) -> Vec<String> {
+        let mut arguments = rating_arguments(&self.profile_arguments);
+        // Rocket League's automatic language switch comes from the Mac's locale.
+        arguments.retain(|arg| !arg.starts_with("-language="));
+        arguments
+    }
+
+    pub(crate) fn rating_custom_arguments(&self) -> Vec<String> {
+        rating_arguments(&self.arguments)
+    }
+
+    /// Keep the raw command line out of the session. Filtered arguments travel separately.
     pub(crate) fn rating_options(&self) -> Choices {
         Choices {
             arguments: None,

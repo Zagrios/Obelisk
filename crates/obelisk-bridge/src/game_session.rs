@@ -614,6 +614,10 @@ pub struct GameSessionState {
 pub struct GamePlayed {
     pub launch_options: crate::launch_settings::LaunchChoices,
     pub voile: Option<String>,
+    #[uniffi(default = [])]
+    pub profile_arguments: Vec<String>,
+    #[uniffi(default = [])]
+    pub custom_arguments: Vec<String>,
 }
 
 /// A Rosetta requirement the player can answer.
@@ -666,6 +670,8 @@ fn session_state<P: Bridged>(session: sessions::Session<P>) -> GameSessionState 
             Some(GamePlayed {
                 launch_options: played.launch_options?.into(),
                 voile: played.voile,
+                profile_arguments: played.profile_arguments,
+                custom_arguments: played.custom_arguments,
             })
         }),
     }

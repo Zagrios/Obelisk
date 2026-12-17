@@ -454,7 +454,8 @@ final class DeveloperModals {
         })
         let options = LaunchChoices(engine: .linux, graphics: .dxmt, rayTracing: false, renderPercent: 75,
                                     lowLatency: true, scrollPercent: 100, gameMode: true, frameCap: 60)
-        let played = GamePlayed(launchOptions: native ? LaunchChoices() : options, voile: native ? nil : "v26.3.0-13")
+        let played = GamePlayed(launchOptions: native ? LaunchChoices() : options, voile: native ? nil : "v26.3.0-13",
+                                customArguments: native ? [] : ["-windowed", "-ResX=1920", "-ResY=1080"])
         ratings.finished(played, id: Self.gameID, title: Self.gameName, store: .steam)
         guard let draft = ratings.draft else { return }
         present { close in

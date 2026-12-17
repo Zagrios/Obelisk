@@ -85,6 +85,12 @@ struct CompatibilitySheet: View {
                 }
             }
             VStack(alignment: .leading, spacing: 6) {
+                if let arguments = draft.run.options?.customArguments {
+                    Text(L10n.string("ui.rating.custom_arguments"))
+                        .font(.caption).foregroundStyle(.secondary)
+                    RatingArguments(values: arguments)
+                        .padding(.bottom, 4)
+                }
                 RatingConfigurationButton(details: draft.run.configuration)
                 Text(L10n.string("ui.rating.privacy"))
                     .font(.caption)
@@ -136,6 +142,22 @@ private func ratingDescription(_ rating: Int) -> String {
     }
 }
 
+private struct RatingArguments: View {
+    let values: [String]
+
+    var body: some View {
+        let arguments = values.map { value in
+            value.isEmpty || value.contains(" ") ? "\"" + value + "\"" : value
+        }
+        ScrollView(.horizontal) {
+            Text(verbatim: arguments.joined(separator: " "))
+                .font(.caption.monospaced())
+                .textSelection(.enabled)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+}
+
 private struct RatingConfigurationButton: View {
     let details: RatingConfiguration
     @State private var showsOptions = false
@@ -180,6 +202,12 @@ private struct RatingConfigurationButton: View {
                 option("ui.launch_settings.emulate_modes", options.emulateModes)
                 option("ui.launch_settings.performance_hud", options.performanceHud)
                 option("ui.launch_settings.game_mode", options.gameMode)
+                if let profile = options.profileArguments {
+                    arguments("ui.rating.profile_arguments", profile)
+                }
+                if let custom = options.customArguments {
+                    arguments("ui.rating.custom_arguments", custom)
+                }
             }
             Divider()
             let versions = ["macOS " + details.macosVersion, AppIdentity.name + " " + details.obeliskVersion,
@@ -188,6 +216,12 @@ private struct RatingConfigurationButton: View {
         }
         .padding(16)
         .frame(width: 350)
+    }
+
+    @ViewBuilder private func arguments(_ title: String, _ values: [String]) -> some View {
+        Divider()
+        Text(L10n.string(title)).font(.caption).foregroundStyle(.secondary)
+        RatingArguments(values: values)
     }
 
     private func option(_ title: String, _ enabled: Bool) -> some View {

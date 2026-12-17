@@ -865,6 +865,14 @@ async fn run<L: Launch>(
                 .map(|config| config.settings.rating_options())
                 .unwrap_or_default(),
         ),
+        profile_arguments: wine
+            .as_ref()
+            .map(|config| config.settings.rating_profile_arguments())
+            .unwrap_or_default(),
+        custom_arguments: wine
+            .as_ref()
+            .map(|config| config.settings.rating_custom_arguments())
+            .unwrap_or_default(),
         voile: wine
             .as_ref()
             .and_then(|config| crate::voile::release_of(&config.runtime)),

@@ -7468,12 +7468,16 @@ public func FfiConverterTypeGamePastBuild_lower(_ value: GamePastBuild) -> RustB
 public struct GamePlayed: Equatable, Hashable {
     public var launchOptions: LaunchChoices
     public var voile: String?
+    public var profileArguments: [String]
+    public var customArguments: [String]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(launchOptions: LaunchChoices, voile: String?) {
+    public init(launchOptions: LaunchChoices, voile: String?, profileArguments: [String] = [], customArguments: [String] = []) {
         self.launchOptions = launchOptions
         self.voile = voile
+        self.profileArguments = profileArguments
+        self.customArguments = customArguments
     }
 
     
@@ -7493,13 +7497,17 @@ public struct FfiConverterTypeGamePlayed: FfiConverterRustBuffer {
         return
             try GamePlayed(
                 launchOptions: FfiConverterTypeLaunchChoices.read(from: &buf), 
-                voile: FfiConverterOptionString.read(from: &buf)
+                voile: FfiConverterOptionString.read(from: &buf), 
+                profileArguments: FfiConverterSequenceString.read(from: &buf), 
+                customArguments: FfiConverterSequenceString.read(from: &buf)
         )
     }
 
     public static func write(_ value: GamePlayed, into buf: inout [UInt8]) {
         FfiConverterTypeLaunchChoices.write(value.launchOptions, into: &buf)
         FfiConverterOptionString.write(value.voile, into: &buf)
+        FfiConverterSequenceString.write(value.profileArguments, into: &buf)
+        FfiConverterSequenceString.write(value.customArguments, into: &buf)
     }
 }
 
