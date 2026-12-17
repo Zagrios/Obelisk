@@ -31,11 +31,25 @@ struct RatingOptions: Codable, Equatable {
     let gameMode: Bool
     let frameCap: UInt32?
 
+    /// Keep reviews from newer clients readable even when their engine is unknown.
+    var launchEngine: LaunchEngine? {
+        switch engine {
+        case "rosetta": .rosetta
+        case "linux": .linux
+        case "arm64": .arm64
+        default: nil
+        }
+    }
+
     init?(_ choices: LaunchChoices) {
         guard let engine = choices.engine, let graphics = choices.graphics,
               let rayTracing = choices.rayTracing, let renderPercent = choices.renderPercent,
               let scrollPercent = choices.scrollPercent, let gameMode = choices.gameMode else { return nil }
-        self.engine = engine == .linux ? "linux" : "rosetta"
+        self.engine = switch engine {
+        case .rosetta: "rosetta"
+        case .linux: "linux"
+        case .arm64: "arm64"
+        }
         self.graphics = graphics == .dxmt ? "dxmt" : "d3dmetal"
         self.rayTracing = rayTracing
         compatibility = choices.compatibility

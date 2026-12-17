@@ -38,6 +38,15 @@ A release of a new contract reaches only the Obelisk builds of that contract. Ol
 - `linux/graphics/x86_64/{bin/virgl_test_server, libexec/virgl_render_server, lib/libd3dmetal-native.dylib}`
 - `lib/wine/x86_64-windows/xgameruntime.dll` and `linux/wine/lib/wine/x86_64-windows/xgameruntime.dll`, the Xbox runtime of each engine's Wine: an Xbox game's launch refuses a release without it
 
+### Wine macOS ARM
+
+An optional `arm64/` directory in the same release adds Mach9 to contract 1. Obelisk offers it on macOS 27 or newer when the selected Voile build contains it, except for Xbox games. Older releases still run their existing engines. A saved ARM choice keeps its own prefix if that engine becomes unavailable.
+
+- `arm64/bin/wine` and `arm64/bin/wineserver` start through the original links into the signed `wine.app`. Its files stay unchanged.
+- Mach9 uses Wine Mono from `share/wine/mono` at the root of the same Voile release. Obelisk sets the prefix’s Mono `RuntimePath` and installs the matching Windows support MSI. Moving to a new release with the same Mono version only changes the path.
+- `arm64/steam` links to `../steam`. Obelisk places the Windows Steam bridge from `arm64/bridge/{aarch64-windows,i386-windows}/{lsteamclient.dll,steam.exe}` in system32 and syswow64. Mach9 finds `aarch64-unix/lsteamclient.so` through `WINEDLLPATH` pointing to `arm64/bridge`.
+- `USER=crossover` gives the ARM prefix the same Windows account name that Cloud uses in the other engines.
+
 ### What Obelisk's Wine reads
 
 On the macOS engine, the variables Obelisk sets and the Wine features they need:
@@ -75,7 +84,7 @@ On either engine, for an Xbox game alone, each a path as the unix side of that e
 ### The Steam bridge
 
 - Voile's ntdll sends the exports of `steamclient(64).dll` to lsteamclient.
-- lsteamclient loads the Intel slice of Obelisk's `steamclient.dylib` from `STEAM_COMPAT_CLIENT_INSTALL_PATH`.
+- On macOS, lsteamclient loads the matching slice of Obelisk's `steamclient.dylib` (Intel on Rosetta, ARM64 on Mach9) from `STEAM_COMPAT_CLIENT_INSTALL_PATH`.
 - `steam.exe` starts the game, which gets `SteamAppId`, `SteamGameId` and `SteamOS`.
 - In the Linux engine, `~/.steam/sdk64` leads to `/opt/steam/linux64`.
 

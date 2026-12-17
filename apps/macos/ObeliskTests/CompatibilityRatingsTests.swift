@@ -152,6 +152,23 @@ final class CompatibilityRatingsTests: XCTestCase {
         try await eventually { window.sheets.isEmpty }
     }
 
+    func testRatingsPreserveTheWindowsEngineWhenSendingAndReadingReviews() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        for (engine, name) in [(LaunchEngine.rosetta, "rosetta"), (.linux, "linux"), (.arm64, "arm64")] {
+            var choices = Self.windows.launchOptions
+            choices.engine = engine
+            choices.graphics = .dxmt
+            let options = try XCTUnwrap(RatingOptions(choices))
+            let data = try encoder.encode(options)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(json["engine"] as? String, name)
+            XCTAssertEqual(try decoder.decode(RatingOptions.self, from: data).launchEngine, engine)
+        }
+    }
+
     func testReviewPagesDecodeLaunchOptionsAndOptionalComments() throws {
         let game = RatedGame(store: .epic, id: "A+B&C", platform: .windows)
         let request = CompatibilityAPI.reviewsRequest(game, before: "9-21")

@@ -157,7 +157,7 @@ private struct RatingConfigurationButton: View {
     private var configuration: String {
         let chip = details.chip
         guard let options = details.launchOptions else { return [chip, GamePlatform.mac.name].joined(separator: " · ") }
-        let engine = LaunchSettingsSheet.name(of: options.engine == "linux" ? LaunchEngine.linux : .rosetta)
+        let engine = options.launchEngine.map { LaunchSettingsSheet.name(of: $0) } ?? options.engine
         let graphics = options.compatibility ? L10n.string("ui.launch_settings.graphics.compatibility")
             : LaunchSettingsSheet.name(of: options.graphics == "dxmt" ? LaunchGraphics.dxmt : .d3dMetal)
         return [chip, GamePlatform.windows.name, engine, graphics].joined(separator: " · ")

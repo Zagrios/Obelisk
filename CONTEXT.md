@@ -95,7 +95,7 @@ The Windows machine one Windows installation runs in, shared by every account th
 _Avoid_: bottle, Wine folder
 
 **Engine**:
-What runs a Windows game's Wine: Rosetta's Wine, Voile's Wine for macOS under Rosetta, for most games, or the Linux engine, Voile's Wine for Linux that voile-lkd runs natively, for games whose anti-cheat supports Linux. Each engine keeps its own Wine prefix of an installation and its own runtime in Voile, offers its own Graphics backends, and starts, quits and stops a game its own way. Launch settings pick it, and a game moved to the other engine starts in that engine's Wine prefix. Without a choice, a game whose installation holds Easy Anti-Cheat runs on the Linux engine, unless what Obelisk knows of the game says otherwise.
+What runs a Windows game. Rosetta's Wine is the default for most games. The Linux engine runs Voile's Linux Wine through voile-lkd for games whose anti-cheat supports Linux. Wine macOS ARM is an experimental choice that runs Mach9's native Wine with FEX on macOS 27 or later. Each engine has a runtime in the same Voile release and a separate Wine prefix for each installation. Launch settings select the engine. Without a choice, an installation with Easy Anti-Cheat runs on the Linux engine unless the game's profile says otherwise.
 _Avoid_: backend (a Graphics backend renders), runner, bottle, Wine flavour
 
 **Launch settings**:
@@ -111,7 +111,7 @@ The share of the screen's backing pixels, per axis and in whole percent, that a 
 _Avoid_: resolution (the game's own, which it picks in its settings), scale, Retina mode
 
 **Prerequisite**:
-A program a storefront names to run once in a Wine prefix before its game first starts, such as a DirectX or Visual C++ installer. Rosetta's Wine can run the storefront's full steps. The Linux engine runs only a single silent DirectX installer per supported step. Steam may name its script in the app information or flag it in a depot. Either way the script must belong to a selected depot. To recover a missing script entry at launch, Obelisk checks the installation receipt against the same selection a Transfer would use, including depots listed only by the game's DLC. A failed step runs again on the next launch and the game can still start.
+A program a storefront names to run once in a Wine prefix before its game first starts, such as a DirectX or Visual C++ installer. Both macOS engines can run the storefront's full steps. The Linux engine runs only a single silent DirectX installer per supported step. Steam may name its script in the app information or flag it in a depot. Either way the script must belong to a selected depot. To recover a missing script entry at launch, Obelisk checks the installation receipt against the same selection a Transfer would use, including depots listed only by the game's DLC. A failed step runs again on the next launch and the game can still start.
 _Avoid_: redistributable (Steam's name for the package, not the run), dependency
 
 **Runtime**:

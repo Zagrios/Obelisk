@@ -251,7 +251,7 @@ fn game_environment(
     if wine {
         let (name, value) = OVERLAY_ENABLED;
         environment.insert(name.into(), value.into());
-        // lsteamclient loads the Intel slice of the host's steamclient.dylib.
+        // The macOS engines load the matching slice of the host’s steamclient.dylib.
         environment.insert(
             "STEAM_COMPAT_CLIENT_INSTALL_PATH".into(),
             directory.to_string_lossy().into_owned(),

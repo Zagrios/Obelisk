@@ -68,7 +68,7 @@ Windows games play too. Obelisk sets everything up for you: no bottles to create
 
 - A Mac with Apple silicon (M1 or later). Intel Macs are not supported.
 - macOS Tahoe 26.4 or later.
-- Rosetta, for Windows games. If it is missing, Obelisk asks macOS to install it the first time a game needs it.
+- Rosetta, for the default Windows engine and games that use Intel components. If it is missing, Obelisk asks macOS to install it the first time a game needs it.
 - Disk space for your games. The first Windows game also downloads [Voile](https://github.com/Zagrios/voile), a few hundred MB, once.
 
 ## Installation
@@ -167,6 +167,7 @@ When a game has no Mac version, Obelisk installs its Windows version and runs it
 - Each Windows game gets its own Windows environment. Uninstalling the game deletes it, after its Cloud saves are safe.
 - The software a game needs, such as DirectX or Visual C++, installs by itself before its first launch.
 - Direct3D 10, 11 and 12 games draw with Metal: 64-bit games through Apple's D3DMetal, 32-bit games through DXMT.
+- **Wine macOS ARM** is an experimental engine for macOS 27 or later. When your Voile release includes [Mach9](https://github.com/athei/mach9), you can choose it in a game's Launch Settings to run Windows games without Rosetta. Each engine keeps a separate Windows profile, so local saves may differ when you switch. Xbox games use the other engines.
 - A Windows game's **Launch Settings**, in the gear menu of its page, add arguments to its command line and choose the engine that runs it and what draws its Direct3D: D3DMetal or DXMT. On D3DMetal, ray tracing can be turned off for a game that renders wrongly with it. Metal's performance HUD can show the frame rate over the game. On the Linux engine, a game can render at any share of the Retina screen's pixels, from 1 % to Native: fewer pixels, more FPS, and macOS scales the picture up. DLSS is not supported yet. A **Frame rate limit** saves battery and heat, **Low input delay** queues one frame instead of up to three (Rosetta's DXMT and the Linux engine), and **Scroll speed** sets how far the wheel scrolls. On Rosetta's Wine, **OpenGL (compatibility)** starts DirectX 10 and 11 games neither backend runs, **Classic resolutions** such as 800×600 suit older games, DXMT can upscale through **MetalFX**, and each game starts from its own app bundle so macOS's **Game Mode** applies.
 
 

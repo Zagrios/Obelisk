@@ -52356,6 +52356,112 @@
         }
       }
     },
+    "ui.launch_settings.engine.arm64": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wine macOS ARM"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wine macOS ARM"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wine macOS ARM"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wine macOS ARM"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wine macOS ARM"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wine macOS ARM"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wine macOS ARM"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wine macOS ARM"
+          }
+        }
+      }
+    },
+    "ui.launch_settings.engine.arm64_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Experimentell. Führt Windows-Spiele mit für Apple Silicon gebautem Wine aus, ohne Rosetta."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Experimental. Runs Windows games with Wine built for Apple silicon, without Rosetta."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Experimental. Ejecuta juegos de Windows con Wine creado para Apple Silicon, sin Rosetta."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expérimental. Lance les jeux Windows avec Wine conçu pour Apple silicon, sans Rosetta."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sperimentale. Esegue i giochi Windows con Wine creato per Apple silicon, senza Rosetta."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "実験的です。Rosettaを使わずに、Appleシリコン向けのWineでWindowsゲームを実行します。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Experimental. Executa jogos de Windows com o Wine feito para Apple Silicon, sem o Rosetta."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实验性。不通过 Rosetta，使用为 Apple 芯片构建的 Wine 运行 Windows 游戏。"
+          }
+        }
+      }
+    },
     "ui.launch_settings.default": {
       "extractionState": "manual",
       "localizations": {

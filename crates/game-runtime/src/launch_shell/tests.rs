@@ -737,7 +737,7 @@ pub(crate) fn a_private_file_lives_as_long_as_its_game_and_is_placed_where_the_e
             .strip_prefix("-token=")
             .unwrap();
         let read = match wine.settings.engine {
-            wine::Engine::Rosetta => {
+            wine::Engine::Rosetta | wine::Engine::Arm64 => {
                 PathBuf::from(given.strip_prefix("Z:").unwrap().replace('\\', "/"))
             }
             wine::Engine::Linux => wine

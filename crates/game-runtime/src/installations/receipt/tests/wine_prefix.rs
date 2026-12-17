@@ -43,6 +43,7 @@ fn prefix_on(engine: Engine, locations: &Locations, install: &Path) -> PathBuf {
             .wine_prefixes
             .join(format!("{name}-linux"))
             .join("prefix"),
+        Engine::Arm64 => locations.wine_prefixes.join(format!("arm64-{name}")),
     }
 }
 

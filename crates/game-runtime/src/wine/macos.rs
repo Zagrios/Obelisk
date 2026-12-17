@@ -1,8 +1,9 @@
-//! Voile's Wine for macOS, which Rosetta runs: the engine of every Windows
-//! game whose Launch settings name no other.
+//! Both macOS engines run Wine directly and share the prefix lifecycle.
+//! Mach9 runs the game through FEX and keeps its Steam bridge outside
+//! the signed Wine bundle.
 use super::{
-    Adapter, Additions, Config, Facts, Furnisher, Game, Graphics, Prerequisite, Program, Programs,
-    prerequisites,
+    Adapter, Additions, Config, Engine, Facts, Furnisher, Game, Graphics, Prerequisite, Program,
+    Programs, prerequisites,
 };
 use crate::{
     launch::Error,
@@ -30,10 +31,17 @@ const DXMT_DLLS: &str = "lib/dxmt";
 const WINE_DLLS: &str = "lib/wine";
 /// Each architecture's DLLs in a runtime's folder, and where a prefix keeps
 /// their placeholders.
-const PLACEHOLDERS: [(&str, &str); 2] = [
-    ("x86_64-windows", "drive_c/windows/system32"),
-    ("i386-windows", "drive_c/windows/syswow64"),
-];
+const fn system_folders(engine: Engine) -> [(&'static str, &'static str); 2] {
+    let native = match engine {
+        Engine::Arm64 => "aarch64-windows",
+        _ => "x86_64-windows",
+    };
+    [
+        (native, "drive_c/windows/system32"),
+        ("i386-windows", "drive_c/windows/syswow64"),
+    ]
+}
+
 /// How much of a launch's log is searched for a DLL it did not find: Wine
 /// stops a program for one as the program starts.
 const LOADER_LOG_BYTES: u64 = 1024 * 1024;
@@ -57,10 +65,12 @@ const WINE_UNIX: &str = "lib/wine/x86_64-unix";
 /// Wine starts the game again from its bundle's loader, at this path.
 const GAME_BUNDLE_VARIABLE: &str = "WINE_OBELISK_GAME_BUNDLE";
 
-/// Wine for macOS, under Rosetta.
-pub(super) struct RosettaWine;
+pub(super) enum MacWine {
+    Rosetta,
+    Arm64,
+}
 
-static FACTS: Facts = Facts {
+const ROSETTA: Facts = Facts {
     name: "wine-macos",
     // It ships with the Linux engine's host programs, in every runtime.
     input_service: Some("linux/engine/obelisk-input"),
@@ -80,6 +90,8 @@ static FACTS: Facts = Facts {
             "CX_APPLEGPTK_LIBD3DSHARED_PATH",
             "D3DMETAL_FRAMEWORK_PATH",
             "WINEDLLPATH_PREPEND",
+            "WINEDLLPATH",
+            "USER",
             "CX_ACTIVE_GRAPHICS_BACKEND",
             "D3DM_SUPPORT_DXR",
             "WINE_D3D_CONFIG",
@@ -97,32 +109,70 @@ static FACTS: Facts = Facts {
             "MTL_HUD_OPACITY",
             crate::metal_hud::DISABLE_MENU_BAR,
         ],
-        dlls: &["mscoree", "mshtml", "winemenubuilder.exe"],
+        dlls: &[
+            "mscoree",
+            "mshtml",
+            "winemenubuilder.exe",
+            "lsteamclient",
+            "steamclient",
+            "steamclient64",
+        ],
     },
     programs: Programs::All,
 };
 
-impl Adapter for RosettaWine {
+static ARM64: Facts = Facts {
+    name: "wine-arm64",
+    input_service: None,
+    graphics: Graphics::Dxmt,
+    ..ROSETTA
+};
+
+/// Keep the engine before the installation name. A Steam branch called
+/// "arm64" already gives Rosetta a prefix ending in "-arm64".
+pub(super) fn arm_prefix(rosetta: &Path) -> std::io::Result<PathBuf> {
+    let mut name = std::ffi::OsString::from("arm64-");
+    name.push(
+        rosetta
+            .file_name()
+            .ok_or(std::io::ErrorKind::InvalidInput)?,
+    );
+    Ok(rosetta.with_file_name(name))
+}
+
+impl Adapter for MacWine {
     fn facts(&self) -> &'static Facts {
-        &FACTS
+        match self {
+            Self::Rosetta => &ROSETTA,
+            Self::Arm64 => &ARM64,
+        }
     }
 
-    /// Wine is an Intel program: Rosetta runs it and the Windows game
-    /// inside it.
     fn architecture(&self, _settings: &crate::launch_settings::Settings) -> Architecture {
-        Architecture::Intel
+        match self {
+            Self::Rosetta => Architecture::Intel,
+            Self::Arm64 => Architecture::Arm64,
+        }
     }
 
     fn runtime(&self, voile: &Path) -> Option<PathBuf> {
-        crate::voile::runtime(voile)
+        match self {
+            Self::Rosetta => crate::voile::runtime(voile),
+            Self::Arm64 if mach9::supported() => crate::voile::arm64_runtime(voile),
+            Self::Arm64 => None,
+        }
     }
 
     fn libraries(&self, config: &Config) -> PathBuf {
-        config.runtime.join("lib/wine/x86_64-windows")
+        let [(native, _), _] = system_folders(config.settings.engine);
+        config.runtime.join(WINE_DLLS).join(native)
     }
 
     fn prefix(&self, rosetta: &Path) -> Result<PathBuf, Error> {
-        Ok(rosetta.to_owned())
+        Ok(match self {
+            Self::Rosetta => rosetta.to_owned(),
+            Self::Arm64 => arm_prefix(rosetta)?,
+        })
     }
 
     /// The prefix is created or updated for the runtime, the storefront
@@ -134,8 +184,17 @@ impl Adapter for RosettaWine {
         install: &Path,
         storefront: &dyn Furnisher,
     ) -> Result<(), Error> {
+        let additions = storefront.additions();
+        let bridge =
+            matches!(self, Self::Arm64) && (additions.helper.is_some() || additions.steam_client);
+        if bridge && !mach9::has_bridge(&config.runtime) {
+            return Err(Error::WineUnavailable);
+        }
         boot(config, &locations.home)?;
         storefront.furnish_prefix(config)?;
+        if bridge {
+            mach9::prepare_steam(config, &locations.home)?;
+        }
         if prerequisites::install(
             &config.prefix,
             install,
@@ -183,7 +242,9 @@ impl Adapter for RosettaWine {
         let mut environment = environment;
         environment.extend(self::environment(config));
         let name = super::app_name(game.title, &launched.executable);
-        if let Some(bundle) = game_bundle(config, &name) {
+        if matches!(self, Self::Rosetta)
+            && let Some(bundle) = game_bundle(config, &name)
+        {
             environment.insert(
                 GAME_BUNDLE_VARIABLE.into(),
                 bundle.to_string_lossy().into_owned(),
@@ -214,7 +275,7 @@ impl Adapter for RosettaWine {
         })
     }
 
-    /// Rosetta's Wine reads it on the Mac's disk, through its Z: drive.
+    /// Wine for macOS reads it on the Mac's disk, through its Z: drive.
     fn private_file(
         &self,
         _config: &Config,
@@ -445,14 +506,30 @@ fn gstreamer_plugins(config: &Config) -> Option<PathBuf> {
     plugins.is_dir().then_some(plugins)
 }
 
-/// The Wine Mono the runtime carries, such as `wine-mono-10.4.1`.
-fn mono(config: &Config) -> Option<String> {
-    fs::read_dir(config.runtime.join("share/wine/mono"))
+/// Mach9's signed bundle has no Mono. Both engines use the copy at the
+/// root of the selected Voile release, including a development release.
+fn mono(config: &Config) -> Option<PathBuf> {
+    let arm = config.settings.engine == Engine::Arm64;
+    let runtime = if arm {
+        config.runtime.parent()?
+    } else {
+        &config.runtime
+    };
+    fs::read_dir(runtime.join("share/wine/mono"))
         .ok()?
-        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-        .filter(|name| name.starts_with("wine-mono-"))
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with("wine-mono-"))
+        })
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir() && (!arm || mach9::has_mono(path)))
         .max()
 }
+
+const WITHOUT_MONO: &str = "mscoree,mshtml=;winemenubuilder.exe=d";
 
 /// No Gecko installer prompt and no menu entries. .NET games run on the Wine
 /// Mono a runtime carries; without it, mscoree stays off so that no Mono
@@ -461,7 +538,7 @@ fn overrides(config: &Config) -> String {
     let own = if mono(config).is_some() {
         "mshtml=;winemenubuilder.exe=d"
     } else {
-        "mscoree,mshtml=;winemenubuilder.exe=d"
+        WITHOUT_MONO
     };
     config.with_profile_overrides(own)
 }
@@ -481,13 +558,21 @@ fn environment(config: &Config) -> HashMap<String, String> {
         // 32-bit games get 4 GB of address space, as on 64-bit Windows, even
         // when their executable does not ask for it.
         ("WINE_LARGE_ADDRESS_AWARE".to_owned(), "1".to_owned()),
-        // Rosetta translates AVX and AVX2 but hides them from CPUID unless
-        // asked, and some games refuse to start without them.
-        ("ROSETTA_ADVERTISE_AVX".to_owned(), "1".to_owned()),
-        // CrossOver turns off the W^X mode in which .NET 7 and 8 map their
-        // JIT code: it breaks those programs under Rosetta.
-        ("DOTNET_EnableWriteXorExecute".to_owned(), "0".to_owned()),
     ]);
+    if config.settings.engine == Engine::Arm64 {
+        // Unlike CrossOver, Mach9 takes the Windows account from USER.
+        // Cloud and the isolation of Documents both rely on this name.
+        environment.insert("USER".into(), super::USER.into());
+        environment.insert(
+            "WINEDLLPATH".into(),
+            config.runtime.join("bridge").to_string_lossy().into_owned(),
+        );
+    } else {
+        // Rosetta hides AVX and AVX2 from CPUID unless asked. Its .NET
+        // JIT also needs CrossOver's W^X workaround.
+        environment.insert("ROSETTA_ADVERTISE_AVX".into(), "1".into());
+        environment.insert("DOTNET_EnableWriteXorExecute".into(), "0".into());
+    }
     // Only the runtime's plugins load, never a GStreamer installed on the Mac
     // or in the home, and the prefix keeps their registry.
     if let Some(plugins) = gstreamer_plugins(config) {
@@ -627,7 +712,13 @@ fn boot(config: &Config, home: &Path) -> Result<(), Error> {
         .map(|name| name.to_string_lossy().into_owned())
         .collect::<Vec<_>>()
         .join(" ");
-    let records = [(MONO, mono(config)), (BACKENDS, Some(backends))];
+    let mono = mono(config);
+    let bundled = mono
+        .as_ref()
+        .filter(|_| config.settings.engine == Engine::Rosetta)
+        .and_then(|path| path.file_name()?.to_str())
+        .map(str::to_owned);
+    let records = [(MONO, bundled), (BACKENDS, Some(backends))];
     let stale: Vec<_> = records
         .into_iter()
         .filter_map(|(record, value)| Some((config.prefix.join(record), value?)))
@@ -640,6 +731,11 @@ fn boot(config: &Config, home: &Path) -> Result<(), Error> {
         for (record, value) in stale {
             fs::write(record, value)?;
         }
+    }
+    if config.settings.engine == Engine::Arm64
+        && let Some(path) = mono
+    {
+        mach9::prepare_mono(config, home, &path, created)?;
     }
     unlink_home_folders(&super::profile(&config.prefix))
 }
@@ -659,10 +755,13 @@ fn lost_placeholder(config: &Config) -> bool {
         .lines()
         .filter_map(dll_not_found)
         .any(|dll| {
-            PLACEHOLDERS.iter().any(|(architecture, placeholders)| {
-                let carried = |folder: &PathBuf| folder.join(architecture).join(&dll).is_file();
-                folders.iter().any(carried) && !config.prefix.join(placeholders).join(&dll).exists()
-            })
+            system_folders(config.settings.engine)
+                .iter()
+                .any(|(architecture, placeholders)| {
+                    let carried = |folder: &PathBuf| folder.join(architecture).join(&dll).is_file();
+                    folders.iter().any(carried)
+                        && !config.prefix.join(placeholders).join(&dll).exists()
+                })
         })
 }
 
@@ -689,6 +788,14 @@ fn dll_not_found(line: &str) -> Option<String> {
 /// comes first, so that the prefix gets a placeholder for each of their DLLs.
 fn wineboot(config: &Config, home: &Path, argument: &str) -> Result<(), Error> {
     let mut environment = environment(config);
+    if config.settings.engine == Engine::Arm64 {
+        // Mach9's automatic installer looks for its own Mono version before
+        // the prefix can point at Voile's copy. Register it after wineboot.
+        environment.insert(
+            "WINEDLLOVERRIDES".into(),
+            config.with_profile_overrides(WITHOUT_MONO),
+        );
+    }
     if let Some(folders) = search_path(&backends(config)) {
         environment.insert("WINEDLLPATH_PREPEND".into(), folders);
     }
@@ -810,6 +917,8 @@ fn wineserver(runtime: &Path, prefix: &Path, argument: &str) -> Result<(), Error
         .status()?;
     Ok(())
 }
+
+pub(super) mod mach9;
 
 #[cfg(test)]
 mod tests;
