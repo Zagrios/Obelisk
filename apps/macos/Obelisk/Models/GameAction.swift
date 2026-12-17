@@ -78,6 +78,8 @@ struct GameAction {
     let stepFraction: @MainActor () -> Double?
     /// Runs at once, a Force Quit too: whoever shows the action asks first.
     let perform: @MainActor () -> Void
+    /// For fresh installs, installs the game into a player-selected library folder or drive.
+    let installTo: (@MainActor (String) -> Void)?
     let cancel: @MainActor () -> Void
 
     /// A Force Quit loses what the game did not save: its player confirms it.
@@ -87,7 +89,9 @@ struct GameAction {
          place: GameActionPlace = .page, build: GamePlatform? = nil,
          transfer: @escaping @MainActor () -> GameTransfer? = { nil },
          stepFraction: @escaping @MainActor () -> Double? = { nil },
-         perform: @escaping @MainActor () -> Void = {}, cancel: @escaping @MainActor () -> Void = {}) {
+         perform: @escaping @MainActor () -> Void = {},
+         installTo: (@MainActor (String) -> Void)? = nil,
+         cancel: @escaping @MainActor () -> Void = {}) {
         self.kind = kind
         self.title = title
         self.isAvailable = isAvailable
@@ -98,6 +102,7 @@ struct GameAction {
         self.transfer = transfer
         self.stepFraction = stepFraction
         self.perform = perform
+        self.installTo = installTo
         self.cancel = cancel
     }
 }
@@ -188,6 +193,7 @@ struct GameActions<Store: InstallationStorefront> {
                 return installations.sessions.active?.runtimeInstall?.fraction
             },
             perform: perform(kind, of: selection, receipt: receipt),
+            installTo: installToAction(kind, of: selection),
             cancel: {
                 if installations.cloud.canCancelSynchronization(for: game) {
                     installations.cloud.cancelSynchronization(for: game)
@@ -291,6 +297,18 @@ struct GameActions<Store: InstallationStorefront> {
             return { installations.install(offer, of: game, build: build, version: version) }
         case .running, .queued, .transferring, .waiting, .step:
             return {}
+        }
+    }
+
+    private func installToAction(_ kind: GameAction.Kind, of selection: InstallationSelection<Store>)
+        -> (@MainActor (String) -> Void)? {
+        guard kind == .download(.install), let offer = selection.offer else { return nil }
+        let installations = installations
+        let game = selection.game
+        let build = selection.installsChosenBuild ? selection.platform : nil
+        let version = selection.version ?? GameVersion()
+        return { destination in
+            installations.install(offer, of: game, build: build, version: version, destination: destination)
         }
     }
 }

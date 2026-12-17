@@ -234,3 +234,45 @@ fn only_a_missing_external_disk_is_disconnected() {
     )));
     assert!(!disconnected(Path::new("/Volumes")));
 }
+
+#[test]
+fn multiple_libraries_can_be_added_promoted_and_removed_without_moving_games() {
+    let places = places();
+    let folder = GamesFolder::new(&places.library);
+    let resident = registered(&folder, Account::default());
+
+    let added = folder.add_library(&places.elsewhere).unwrap();
+    assert_eq!(added, places.elsewhere.join(CHOSEN_DIRECTORY));
+    assert!(added.is_dir());
+    // Adding an extra library does not trigger gather/moves.
+    assert!(resident.gathered.lock().unwrap().is_empty());
+
+    let view = folder.view();
+    assert!(view.default);
+    assert_eq!(view.folders.len(), 2);
+    assert!(view.folders[0].is_built_in && view.folders[0].is_primary);
+    assert_eq!(view.folders[1].path, added);
+    assert!(!view.folders[1].is_primary);
+
+    // Persists across restarts.
+    let reloaded = GamesFolder::new(&places.library).view();
+    assert_eq!(reloaded.folders.len(), 2);
+    assert_eq!(reloaded.folders[1].path, added);
+
+    // Setting the second library as primary keeps built-in in the list without moving games.
+    let promoted = folder.set_primary_library(&added).unwrap();
+    assert_eq!(promoted, added);
+    assert!(resident.gathered.lock().unwrap().is_empty());
+    let view = folder.view();
+    assert!(!view.default);
+    assert_eq!(view.path, added);
+    assert_eq!(view.folders.len(), 2);
+    assert!(view.folders.iter().any(|e| e.is_built_in && !e.is_primary));
+    assert!(view.folders.iter().any(|e| e.path == added && e.is_primary));
+
+    // Removing the custom primary falls back cleanly to built-in default.
+    folder.remove_library(&added).unwrap();
+    let view = folder.view();
+    assert!(view.default);
+    assert_eq!(view.folders.len(), 1);
+}

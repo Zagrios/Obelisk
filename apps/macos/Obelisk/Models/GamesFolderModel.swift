@@ -15,10 +15,19 @@ protocol GamesFolderBackend: AnyObject {
     func inspectDefault() -> GamesFolderInspection
     func choose(_ folder: String) throws
     func chooseDefault() throws
+    func addLibrary(_ folder: String) throws -> String
+    func setPrimaryLibrary(_ folder: String) throws -> String
+    func removeLibrary(_ path: String) throws
     /// Queues the move of the games still outside the games folder.
     func gather()
     /// A disk came or left.
     func volumesChanged()
+}
+
+extension GamesFolderBackend {
+    func addLibrary(_ folder: String) throws -> String { folder }
+    func setPrimaryLibrary(_ folder: String) throws -> String { folder }
+    func removeLibrary(_ path: String) throws {}
 }
 
 /// The games folder every account's installations of the library share in Rust.
@@ -35,8 +44,103 @@ final class RustGamesFolder: GamesFolderBackend {
     func inspectDefault() -> GamesFolderInspection { core.inspectDefault() }
     func choose(_ folder: String) throws { try core.choose(chosen: folder) }
     func chooseDefault() throws { try core.chooseDefault() }
+    func addLibrary(_ folder: String) throws -> String { try core.addLibrary(chosen: folder) }
+    func setPrimaryLibrary(_ folder: String) throws -> String { try core.setPrimaryLibrary(chosen: folder) }
+    func removeLibrary(_ path: String) throws { try core.removeLibrary(path: path) }
     func gather() { core.gather() }
     func volumesChanged() { core.volumesChanged() }
+}
+
+/// A mounted, writable local disk (internal or external, excluding network shares).
+struct LocalInstallVolume: Identifiable, Equatable, Sendable {
+    let id: String
+    let url: URL
+    let name: String
+    let availableBytes: UInt64?
+    /// Non-nil when the volume format is not APFS/HFS+ (e.g., ExFAT).
+    let formatWarning: String?
+    let isInternal: Bool
+
+    /// Discovers all mounted, writable local volumes on this Mac, excluding
+    /// network volumes (SMB/AFP/NFS/WebDAV/CloudStorage), read-only disks,
+    /// system snapshots, and Time Machine backup disks.
+    static func discover() -> [LocalInstallVolume] {
+        let keys: [URLResourceKey] = [
+            .volumeLocalizedNameKey,
+            .volumeIsLocalKey,
+            .volumeIsInternalKey,
+            .volumeIsReadOnlyKey,
+            .volumeIsBrowsableKey,
+            .volumeAvailableCapacityForImportantUsageKey,
+            .volumeAvailableCapacityKey,
+            .volumeTypeNameKey,
+            .volumeLocalizedFormatDescriptionKey,
+            .volumeUUIDStringKey,
+        ]
+        guard let urls = FileManager.default.mountedVolumeURLs(
+            includingResourceValuesForKeys: keys,
+            options: [.skipHiddenVolumes]
+        ) else {
+            return []
+        }
+
+        var result: [LocalInstallVolume] = []
+        var seenPaths: Set<String> = []
+        for url in urls {
+            let path = url.standardizedFileURL.path
+            guard path == "/" || path.hasPrefix("/Volumes/") else { continue }
+            guard seenPaths.insert(path).inserted else { continue }
+            guard let values = try? url.resourceValues(forKeys: Set(keys)) else { continue }
+            // Strictly exclude network drives, read-only mounts, and non-browsable volumes.
+            guard values.volumeIsLocal == true else { continue }
+            guard values.volumeIsReadOnly != true else { continue }
+            guard values.volumeIsBrowsable != false else { continue }
+            // Skip Time Machine backup disks.
+            if FileManager.default.fileExists(atPath: url.appending(path: "Backups.backupdb").path) {
+                continue
+            }
+
+            let important = values.volumeAvailableCapacityForImportantUsage.map { UInt64(max(0, $0)) }
+            let plain = values.volumeAvailableCapacity.map { UInt64(max(0, $0)) }
+            let available = [important, plain].compactMap { $0 }.max()
+            let type = values.volumeTypeName?.lowercased()
+            let recommended = type.map { ["apfs", "hfs"].contains($0) } ?? true
+            let formatWarning = recommended ? nil : (values.volumeLocalizedFormatDescription ?? values.volumeTypeName)
+            let name = values.volumeLocalizedName ?? url.lastPathComponent
+            let isInternal = (values.volumeIsInternal ?? false) || path == "/"
+
+            result.append(LocalInstallVolume(
+                id: values.volumeUUIDString ?? path,
+                url: url,
+                name: name,
+                availableBytes: available,
+                formatWarning: formatWarning,
+                isInternal: isInternal
+            ))
+        }
+        return result.sorted { lhs, rhs in
+            if lhs.isInternal != rhs.isInternal { return lhs.isInternal }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+    }
+}
+
+/// A selectable install target shown when choosing where to install a game:
+/// either a configured library folder or a detected writable local drive.
+struct InstallDestination: Identifiable, Equatable, Sendable {
+    let id: String
+    /// Path passed to Rust `installTo` (either an existing library folder or
+    /// a local volume root where `Obelisk Games` will be created).
+    let path: String
+    /// Volume or folder display title.
+    let title: String
+    /// Resulting folder path shown to the player.
+    let displayPath: String
+    let availableBytes: UInt64?
+    let formatWarning: String?
+    let isInternal: Bool
+    let isPrimary: Bool
+    let isConfiguredLibrary: Bool
 }
 
 /// A folder the player picked for the games, and what choosing it does,
@@ -96,6 +200,10 @@ final class GamesFolderModel {
     private(set) var isDefault: Bool
     /// Whether the folder's disk is there: Obelisk's own folder always is.
     private(set) var isConnected: Bool
+    /// Every configured library folder (built-in internal folder + any added folders).
+    private(set) var folders: [LibraryFolderInfo]
+    /// Mounted writable local drives on this Mac (excluding network shares).
+    private(set) var localVolumes: [LocalInstallVolume] = []
     /// The folder the player picked, waiting for them to agree.
     var proposal: GamesFolderProposal?
     /// Why the last folder the player picked was not taken.
@@ -116,7 +224,9 @@ final class GamesFolderModel {
         path = state.path
         isDefault = state.isDefault
         isConnected = state.isConnected
+        folders = Self.normalizedFolders(from: state)
         revision = state.revision
+        localVolumes = AppIdentity.isTestHost ? [] : LocalInstallVolume.discover()
         observation = Task { [weak self, backend] in
             var after = self?.revision ?? 0
             while !Task.isCancelled {
@@ -140,20 +250,144 @@ final class GamesFolderModel {
         for volume in volumes { center.removeObserver(volume) }
     }
 
+    private static func normalizedFolders(from state: GamesFolderState) -> [LibraryFolderInfo] {
+        if !state.folders.isEmpty { return state.folders }
+        return [LibraryFolderInfo(path: state.path, isBuiltIn: state.isDefault, isPrimary: true, isConnected: state.isConnected)]
+    }
+
     private func apply(_ state: GamesFolderState) {
         guard state.revision > revision else { return }
         revision = state.revision
         if path != state.path { path = state.path }
         if isDefault != state.isDefault { isDefault = state.isDefault }
         if isConnected != state.isConnected { isConnected = state.isConnected }
+        let nextFolders = Self.normalizedFolders(from: state)
+        if folders != nextFolders { folders = nextFolders }
     }
 
     /// The games folder's new state follows through `changed(after:)`.
-    private func volumesChanged() { backend.volumesChanged() }
+    private func volumesChanged() {
+        backend.volumesChanged()
+        if !AppIdentity.isTestHost {
+            localVolumes = LocalInstallVolume.discover()
+        }
+    }
 
-    /// Whether `directory`, an installation's folder, is inside the games folder.
+    /// Refreshes detected writable local volumes right before showing an install picker.
+    func refreshLocalVolumes() {
+        guard !AppIdentity.isTestHost else { return }
+        localVolumes = LocalInstallVolume.discover()
+    }
+
+    /// Whether `directory`, an installation's folder, is inside any configured library folder.
     func holds(_ directory: String) -> Bool {
-        directory.hasPrefix(path.hasSuffix("/") ? path : path + "/")
+        folders.contains { folder in
+            let prefix = folder.path.hasSuffix("/") ? folder.path : folder.path + "/"
+            return directory.hasPrefix(prefix)
+        }
+    }
+
+    /// All connected install destinations: every connected configured library
+    /// folder plus any mounted writable local external drive (excluding network
+    /// drives) that doesn't already have a library folder on it.
+    var installDestinations: [InstallDestination] {
+        var destinations: [InstallDestination] = []
+        var coveredVolumeRoots: Set<String> = []
+
+        for folder in folders where folder.isConnected {
+            let url = URL(filePath: folder.path, directoryHint: .isDirectory)
+            let volume = GamesFolderProposal.volume(of: url)
+            let isInternal = folder.isBuiltIn || !folder.path.hasPrefix("/Volumes/")
+            let volRoot = Self.volumeRoot(of: folder.path)
+            coveredVolumeRoots.insert(volRoot)
+            destinations.append(InstallDestination(
+                id: folder.path,
+                path: folder.path,
+                title: volume.name,
+                displayPath: folder.path,
+                availableBytes: volume.available,
+                formatWarning: volume.format,
+                isInternal: isInternal,
+                isPrimary: folder.isPrimary,
+                isConfiguredLibrary: true
+            ))
+        }
+
+        for drive in localVolumes where !drive.isInternal {
+            let root = drive.url.standardizedFileURL.path
+            guard !coveredVolumeRoots.contains(root) else { continue }
+            let targetDisplay = drive.url.appending(path: "Obelisk Games", directoryHint: .isDirectory).path
+            destinations.append(InstallDestination(
+                id: "drive:\(root)",
+                path: root,
+                title: drive.name,
+                displayPath: targetDisplay,
+                availableBytes: drive.availableBytes,
+                formatWarning: drive.formatWarning,
+                isInternal: false,
+                isPrimary: false,
+                isConfiguredLibrary: false
+            ))
+        }
+
+        return destinations.sorted { lhs, rhs in
+            if lhs.isPrimary != rhs.isPrimary { return lhs.isPrimary }
+            if lhs.isConfiguredLibrary != rhs.isConfiguredLibrary { return lhs.isConfiguredLibrary }
+            if lhs.isInternal != rhs.isInternal { return lhs.isInternal }
+            return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+        }
+    }
+
+    /// True when the player has more than one local drive or library folder to
+    /// choose from when installing a game.
+    var hasMultipleInstallDestinations: Bool {
+        installDestinations.count > 1
+    }
+
+    private static func volumeRoot(of path: String) -> String {
+        if path.hasPrefix("/Volumes/") {
+            let parts = path.split(separator: "/", maxSplits: 3, omittingEmptySubsequences: true)
+            if parts.count >= 2 {
+                return "/\(parts[0])/\(parts[1])"
+            }
+        }
+        return "/"
+    }
+
+    /// Adds a new library folder without moving any existing games.
+    @discardableResult
+    func addLibrary(_ folder: URL) -> String? {
+        failure = nil
+        do {
+            let resolved = try backend.addLibrary(folder.path)
+            apply(backend.state())
+            return resolved
+        } catch {
+            failure = L10n.string("model.gamesFolder.failed", L10n.message(Self.reason(error)))
+            return nil
+        }
+    }
+
+    /// Makes an existing library folder the default for future installs without moving games.
+    func setPrimaryLibrary(_ path: String) {
+        failure = nil
+        do {
+            _ = try backend.setPrimaryLibrary(path)
+            apply(backend.state())
+        } catch {
+            failure = L10n.string("model.gamesFolder.failed", L10n.message(Self.reason(error)))
+        }
+    }
+
+    /// Removes a non-built-in library folder from the list (files on disk stay untouched).
+    func removeLibrary(_ path: String) {
+        failure = nil
+        do {
+            try backend.removeLibrary(path)
+            apply(backend.state())
+        } catch {
+            failure = L10n.string("model.gamesFolder.failed", L10n.message(Self.reason(error)))
+        }
     }
 
     /// Asks the player to move the games to the folder they picked.

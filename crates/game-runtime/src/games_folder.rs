@@ -25,6 +25,21 @@ const FILE: &str = "games-folder.json";
 #[derive(Serialize, Deserialize)]
 struct Saved {
     path: PathBuf,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    extra: Vec<PathBuf>,
+}
+
+/// One configured game library folder (Obelisk's built-in internal folder or
+/// an additional folder added by the player, e.g. on an external drive).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LibraryEntry {
+    pub path: PathBuf,
+    /// True only for Obelisk's built-in `<library>/Games` folder.
+    pub is_built_in: bool,
+    /// True for the folder new installations default to.
+    pub is_primary: bool,
+    /// Its disk is currently connected (the built-in folder always is).
+    pub connected: bool,
 }
 
 /// Where new installations go, as the player sees it. `revision` grows with
@@ -37,17 +52,47 @@ pub struct View {
     pub default: bool,
     /// Its disk is there: Obelisk's own folder always is.
     pub connected: bool,
+    /// All configured library folders (built-in internal folder first, then
+    /// primary if custom, then any additional folders).
+    pub folders: Vec<LibraryEntry>,
 }
 
 /// `path` as the player sees it, at `revision`: Obelisk's own folder when it
 /// is `default`.
-fn view(path: PathBuf, default: &Path, revision: u64) -> View {
-    let default = path == default;
+fn view(path: PathBuf, default: &Path, extra: &[PathBuf], revision: u64) -> View {
+    let is_default = path == default;
+    let mut folders = Vec::with_capacity(2 + extra.len());
+    folders.push(LibraryEntry {
+        path: default.to_owned(),
+        is_built_in: true,
+        is_primary: is_default,
+        connected: true,
+    });
+    if !is_default {
+        folders.push(LibraryEntry {
+            connected: path.is_dir(),
+            path: path.clone(),
+            is_built_in: false,
+            is_primary: true,
+        });
+    }
+    for folder in extra {
+        if folder == default || folder == &path || folders.iter().any(|e| e.path == *folder) {
+            continue;
+        }
+        folders.push(LibraryEntry {
+            connected: folder.is_dir(),
+            path: folder.clone(),
+            is_built_in: false,
+            is_primary: false,
+        });
+    }
     View {
         revision,
-        connected: default || path.is_dir(),
-        default,
+        connected: is_default || path.is_dir(),
+        default: is_default,
         path,
+        folders,
     }
 }
 
@@ -89,6 +134,7 @@ pub(crate) trait Resident: Send + Sync {
 pub struct GamesFolder {
     library: PathBuf,
     published: watch::Sender<View>,
+    extra: Mutex<Vec<PathBuf>>,
     residents: Mutex<Vec<Weak<dyn Resident>>>,
 }
 
@@ -100,18 +146,37 @@ impl GamesFolder {
             .canonicalize()
             .unwrap_or_else(|_| library.to_owned());
         let default = library.join(DEFAULT_DIRECTORY);
-        let path = fs::read(library.join(FILE))
+        let saved = fs::read(library.join(FILE))
             .ok()
-            .and_then(|bytes| serde_json::from_slice::<Saved>(&bytes).ok())
-            .map(|saved| saved.path)
+            .and_then(|bytes| serde_json::from_slice::<Saved>(&bytes).ok());
+        let path = saved
+            .as_ref()
+            .map(|saved| saved.path.clone())
             .filter(|path| plain_absolute(path) && *path != default)
             .unwrap_or_else(|| default.clone());
+        let mut extra: Vec<PathBuf> = saved
+            .map(|saved| saved.extra)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|folder| plain_absolute(folder) && *folder != default && *folder != path)
+            .collect();
+        extra.dedup();
         // A disk that sleeps wakes slowly: Obelisk's start does not wait.
-        let games = path.clone();
-        std::thread::spawn(move || clear_staging(&games));
+        let mut staging_roots = vec![path.clone()];
+        if path != default {
+            staging_roots.push(default.clone());
+        }
+        staging_roots.extend(extra.iter().cloned());
+        std::thread::spawn(move || {
+            for games in staging_roots {
+                clear_staging(&games);
+            }
+        });
+        let initial = view(path, &default, &extra, 1);
         Arc::new(Self {
             library,
-            published: watch::channel(view(path, &default, 1)).0,
+            published: watch::channel(initial).0,
+            extra: Mutex::new(extra),
             residents: Mutex::new(Vec::new()),
         })
     }
@@ -151,7 +216,8 @@ impl GamesFolder {
     /// Publishes `path` as the games folder, and whether its disk is
     /// connected.
     fn publish(&self, path: PathBuf) {
-        let mut next = view(path, &self.default_path(), 0);
+        let extra = self.extra.lock().unwrap().clone();
+        let mut next = view(path, &self.default_path(), &extra, 0);
         self.published.send_if_modified(|current| {
             next.revision = current.revision;
             if next == *current {
@@ -247,6 +313,10 @@ impl GamesFolder {
     pub fn choose(&self, chosen: &Path) -> Result<(), ChoiceFailure> {
         let (path, _) = self.destination(chosen)?;
         fs::create_dir_all(&path)?;
+        {
+            let mut extra = self.extra.lock().unwrap();
+            extra.retain(|folder| folder != &path);
+        }
         self.save(&path)?;
         self.publish(path);
         self.gather();
@@ -259,6 +329,85 @@ impl GamesFolder {
         let path = self.default_path();
         fs::create_dir_all(&path)?;
         self.choose(&path)
+    }
+
+    /// Registers `chosen` (creating `<chosen>/Obelisk Games` unless already one)
+    /// as an additional game library folder without moving any existing games.
+    pub fn add_library(&self, chosen: &Path) -> Result<PathBuf, ChoiceFailure> {
+        let (path, _) = self.destination(chosen)?;
+        fs::create_dir_all(&path)?;
+        let default = self.default_path();
+        let primary = self.path();
+        if path != default && path != primary {
+            let mut extra = self.extra.lock().unwrap();
+            if !extra.contains(&path) {
+                extra.push(path.clone());
+            }
+        }
+        self.save(&primary)?;
+        self.publish(primary);
+        Ok(path)
+    }
+
+    /// Sets `chosen` (or Obelisk's built-in folder) as the default library for
+    /// future installations without moving existing games, preserving the
+    /// previous custom primary as an additional library folder.
+    pub fn set_primary_library(&self, chosen: &Path) -> Result<PathBuf, ChoiceFailure> {
+        let default = self.default_path();
+        let path = if chosen == default {
+            fs::create_dir_all(&default)?;
+            default.clone()
+        } else {
+            let (resolved, _) = self.destination(chosen)?;
+            fs::create_dir_all(&resolved)?;
+            resolved
+        };
+        let previous = self.path();
+        {
+            let mut extra = self.extra.lock().unwrap();
+            extra.retain(|folder| folder != &path && folder != &default);
+            if previous != default && previous != path && !extra.contains(&previous) {
+                extra.push(previous);
+            }
+        }
+        self.save(&path)?;
+        self.publish(path.clone());
+        Ok(path)
+    }
+
+    /// Removes a non-built-in library folder from Obelisk's list without
+    /// deleting any games on disk. If it was the primary folder, future
+    /// installations default back to Obelisk's built-in internal folder.
+    pub fn remove_library(&self, target: &Path) -> Result<(), ChoiceFailure> {
+        let default = self.default_path();
+        if target == default {
+            return Ok(());
+        }
+        let target_norm = target.canonicalize().unwrap_or_else(|_| target.to_owned());
+        {
+            let mut extra = self.extra.lock().unwrap();
+            extra.retain(|folder| folder != target && folder != &target_norm);
+        }
+        let current = self.path();
+        let next = if current == target || current == target_norm {
+            default
+        } else {
+            current
+        };
+        self.save(&next)?;
+        self.publish(next);
+        Ok(())
+    }
+
+    /// Resolves and ensures a per-game install destination folder (registering
+    /// any newly chosen local drive/folder as a library folder automatically).
+    pub(crate) fn resolve_install_folder(&self, chosen: &Path) -> Result<PathBuf, ChoiceFailure> {
+        let default = self.default_path();
+        if chosen == default {
+            fs::create_dir_all(&default)?;
+            return Ok(default);
+        }
+        self.add_library(chosen)
     }
 
     /// Queues the move of the installations still outside the games folder.
@@ -280,7 +429,8 @@ impl GamesFolder {
 
     fn save(&self, path: &Path) -> io::Result<()> {
         let file = self.library.join(FILE);
-        if path == self.default_path() {
+        let extra = self.extra.lock().unwrap().clone();
+        if path == self.default_path() && extra.is_empty() {
             return match fs::remove_file(&file) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
                 _ => Ok(()),
@@ -288,6 +438,7 @@ impl GamesFolder {
         }
         let saved = Saved {
             path: path.to_owned(),
+            extra,
         };
         obelisk_core::write_atomic(&file, &serde_json::to_vec(&saved)?)
     }

@@ -521,15 +521,18 @@ fn install<S: Named>(
     offer: GameOffer,
     build: Option<GamePlatform>,
     version: GameVersion,
+    destination: Option<String>,
 ) {
     let offer = S::offer(offer).map(|offer| installations::Offer {
         version: version.into(),
         ..offer
     });
-    match (offer, build) {
-        (Some(offer), Some(build)) => installations.install_build(offer, build.into()),
-        (Some(offer), None) => installations.install(offer),
-        (None, _) => {}
+    if let Some(offer) = offer {
+        installations.install_in(
+            offer,
+            build.map(Into::into),
+            destination.map(std::path::PathBuf::from),
+        );
     }
 }
 
@@ -801,7 +804,19 @@ impl AccountInstallations {
     /// without it the storefront picks. `version` is the one its player
     /// chose there, installed beside the others: the current one by default.
     pub fn install(&self, offer: GameOffer, build: Option<GamePlatform>, version: GameVersion) {
-        each!(self, installations => install(installations, offer, build, version))
+        each!(self, installations => install(installations, offer, build, version, None))
+    }
+
+    /// Installs `offer` into a specific library folder or local drive
+    /// `destination` (or the default games folder when `destination` is `None`).
+    pub fn install_to(
+        &self,
+        offer: GameOffer,
+        build: Option<GamePlatform>,
+        version: GameVersion,
+        destination: Option<String>,
+    ) {
+        each!(self, installations => install(installations, offer, build, version, destination))
     }
 
     /// Verifies `installation`'s files and repairs or updates them in place;

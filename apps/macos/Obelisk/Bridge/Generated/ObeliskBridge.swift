@@ -731,6 +731,12 @@ public protocol AccountInstallationsProtocol: AnyObject, Sendable {
     func install(offer: GameOffer, build: GamePlatform?, version: GameVersion) 
     
     /**
+     * Installs `offer` into a specific library folder or local drive
+     * `destination` (or the default games folder when `destination` is `None`).
+     */
+    func installTo(offer: GameOffer, build: GamePlatform?, version: GameVersion, destination: String?) 
+    
+    /**
      * Launches the Steam `installation` as `launch` does, its game joining
      * `invite`: a friend's lobby or rich presence `connect` string.
      */
@@ -1001,6 +1007,22 @@ open func install(offer: GameOffer, build: GamePlatform?, version: GameVersion) 
         FfiConverterTypeGameOffer_lower(offer),
         FfiConverterOptionTypeGamePlatform.lower(build),
         FfiConverterTypeGameVersion_lower(version),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Installs `offer` into a specific library folder or local drive
+     * `destination` (or the default games folder when `destination` is `None`).
+     */
+open func installTo(offer: GameOffer, build: GamePlatform?, version: GameVersion, destination: String?)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_method_accountinstallations_install_to(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeGameOffer_lower(offer),
+        FfiConverterOptionTypeGamePlatform.lower(build),
+        FfiConverterTypeGameVersion_lower(version),
+        FfiConverterOptionString.lower(destination),uniffiCallStatus
     )
 }
 }
@@ -2079,6 +2101,12 @@ public func FfiConverterTypeDownloads_lower(_ value: Downloads) -> UInt64 {
 public protocol GamesFolderProtocol: AnyObject, Sendable {
     
     /**
+     * Adds `chosen` (creating `<chosen>/Obelisk Games` unless already one) as
+     * an additional library folder without moving existing installations.
+     */
+    func addLibrary(chosen: String) throws  -> String
+    
+    /**
      * Waits for a revision newer than `after`.
      */
     func changed(after: UInt64) async  -> GamesFolderState
@@ -2110,6 +2138,18 @@ public protocol GamesFolderProtocol: AnyObject, Sendable {
      * makes that folder, and blocks on file reads.
      */
     func inspectDefault()  -> GamesFolderInspection
+    
+    /**
+     * Removes a non-built-in library folder from Obelisk's list without
+     * deleting files on disk.
+     */
+    func removeLibrary(path: String) throws 
+    
+    /**
+     * Sets `chosen` as the default library folder for new installations
+     * without moving existing games.
+     */
+    func setPrimaryLibrary(chosen: String) throws  -> String
     
     func state()  -> GamesFolderState
     
@@ -2186,6 +2226,20 @@ public convenience init(library: String) {
 
     
 
+    
+    /**
+     * Adds `chosen` (creating `<chosen>/Obelisk Games` unless already one) as
+     * an additional library folder without moving existing installations.
+     */
+open func addLibrary(chosen: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeGameSessionError_lift) {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_method_gamesfolder_add_library(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(chosen),uniffiCallStatus
+    )
+})
+}
     
     /**
      * Waits for a revision newer than `after`.
@@ -2265,6 +2319,33 @@ open func inspectDefault() -> GamesFolderInspection  {
         uniffiCallStatus in
     uniffi_obelisk_bridge_fn_method_gamesfolder_inspect_default(
             self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Removes a non-built-in library folder from Obelisk's list without
+     * deleting files on disk.
+     */
+open func removeLibrary(path: String)throws   {try rustCallWithError(FfiConverterTypeGameSessionError_lift) {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_method_gamesfolder_remove_library(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(path),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Sets `chosen` as the default library folder for new installations
+     * without moving existing games.
+     */
+open func setPrimaryLibrary(chosen: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeGameSessionError_lift) {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_method_gamesfolder_set_primary_library(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(chosen),uniffiCallStatus
     )
 })
 }
@@ -7998,6 +8079,11 @@ public struct GamesFolderState: Equatable, Hashable {
      * Its disk is there: Obelisk's own folder always is.
      */
     public var isConnected: Bool
+    /**
+     * Every configured library folder (built-in internal folder plus any
+     * additional external/custom library folders).
+     */
+    public var folders: [LibraryFolderInfo]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8007,11 +8093,16 @@ public struct GamesFolderState: Equatable, Hashable {
          */isDefault: Bool, 
         /**
          * Its disk is there: Obelisk's own folder always is.
-         */isConnected: Bool) {
+         */isConnected: Bool, 
+        /**
+         * Every configured library folder (built-in internal folder plus any
+         * additional external/custom library folders).
+         */folders: [LibraryFolderInfo] = []) {
         self.revision = revision
         self.path = path
         self.isDefault = isDefault
         self.isConnected = isConnected
+        self.folders = folders
     }
 
     
@@ -8033,7 +8124,8 @@ public struct FfiConverterTypeGamesFolderState: FfiConverterRustBuffer {
                 revision: FfiConverterUInt64.read(from: &buf), 
                 path: FfiConverterString.read(from: &buf), 
                 isDefault: FfiConverterBool.read(from: &buf), 
-                isConnected: FfiConverterBool.read(from: &buf)
+                isConnected: FfiConverterBool.read(from: &buf), 
+                folders: FfiConverterSequenceTypeLibraryFolderInfo.read(from: &buf)
         )
     }
 
@@ -8042,6 +8134,7 @@ public struct FfiConverterTypeGamesFolderState: FfiConverterRustBuffer {
         FfiConverterString.write(value.path, into: &buf)
         FfiConverterBool.write(value.isDefault, into: &buf)
         FfiConverterBool.write(value.isConnected, into: &buf)
+        FfiConverterSequenceTypeLibraryFolderInfo.write(value.folders, into: &buf)
     }
 }
 
@@ -9188,6 +9281,72 @@ public func FfiConverterTypeLibraryAchievement_lift(_ buf: RustBuffer) throws ->
 #endif
 public func FfiConverterTypeLibraryAchievement_lower(_ value: LibraryAchievement) -> RustBuffer {
     return FfiConverterTypeLibraryAchievement.lower(value)
+}
+
+
+/**
+ * One configured game library folder (Obelisk's built-in folder or an
+ * additional folder added by the player, e.g. on an external drive).
+ */
+public struct LibraryFolderInfo: Equatable, Hashable {
+    public var path: String
+    public var isBuiltIn: Bool
+    public var isPrimary: Bool
+    public var isConnected: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(path: String, isBuiltIn: Bool, isPrimary: Bool, isConnected: Bool) {
+        self.path = path
+        self.isBuiltIn = isBuiltIn
+        self.isPrimary = isPrimary
+        self.isConnected = isConnected
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension LibraryFolderInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLibraryFolderInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LibraryFolderInfo {
+        return
+            try LibraryFolderInfo(
+                path: FfiConverterString.read(from: &buf), 
+                isBuiltIn: FfiConverterBool.read(from: &buf), 
+                isPrimary: FfiConverterBool.read(from: &buf), 
+                isConnected: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LibraryFolderInfo, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.path, into: &buf)
+        FfiConverterBool.write(value.isBuiltIn, into: &buf)
+        FfiConverterBool.write(value.isPrimary, into: &buf)
+        FfiConverterBool.write(value.isConnected, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLibraryFolderInfo_lift(_ buf: RustBuffer) throws -> LibraryFolderInfo {
+    return try FfiConverterTypeLibraryFolderInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLibraryFolderInfo_lower(_ value: LibraryFolderInfo) -> RustBuffer {
+    return FfiConverterTypeLibraryFolderInfo.lower(value)
 }
 
 
@@ -17427,6 +17586,31 @@ fileprivate struct FfiConverterSequenceTypeLibraryAchievement: FfiConverterRustB
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeLibraryFolderInfo: FfiConverterRustBuffer {
+    typealias SwiftType = [LibraryFolderInfo]
+
+    public static func write(_ value: [LibraryFolderInfo], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeLibraryFolderInfo.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [LibraryFolderInfo] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [LibraryFolderInfo]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeLibraryFolderInfo.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeOfferedVersion: FfiConverterRustBuffer {
     typealias SwiftType = [OfferedVersion]
 
@@ -18421,6 +18605,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_obelisk_bridge_checksum_method_storefrontsessions_stop() != 44469) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_obelisk_bridge_checksum_method_gamesfolder_add_library() != 14938) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_obelisk_bridge_checksum_method_gamesfolder_changed() != 29481) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -18437,6 +18624,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_gamesfolder_inspect_default() != 35240) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_gamesfolder_remove_library() != 34406) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_gamesfolder_set_primary_library() != 60610) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_gamesfolder_state() != 20183) {
@@ -18464,6 +18657,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_accountinstallations_install() != 3173) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_accountinstallations_install_to() != 52355) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_accountinstallations_join() != 43648) {

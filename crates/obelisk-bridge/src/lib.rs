@@ -37,7 +37,7 @@ pub use game_notes::*;
 mod installations;
 pub use installations::*;
 mod games_folder;
-pub use games_folder::{GamesFolder, GamesFolderInspection, GamesFolderState};
+pub use games_folder::{GamesFolder, GamesFolderInspection, GamesFolderState, LibraryFolderInfo};
 mod launch_settings;
 pub use launch_settings::*;
 mod presence;
