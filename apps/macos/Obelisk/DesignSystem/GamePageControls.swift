@@ -272,22 +272,22 @@ struct GameCompatibilityButton: View {
     let game: RatedGame
     let name: String
     let ratings: CompatibilityRatings
+    var installation: RatingInstallation?
     @State private var isHovered = false
 
     var body: some View {
         let score = ratings.scores[game]
         let value = score?.value ?? (ratings.tableState == .available ? L10n.string("ui.rating.empty") : "—")
         Button {
-            ratings.showReviews(game, name: name)
+            ratings.showReviews(game, name: name, installation: installation)
         } label: {
             GameMetricLabel(caption: L10n.string("ui.rating.compatibility"), isHighlighted: isHovered) {
-                GameMetricSymbol(name: score == nil ? "star" : "star.fill")
+                GameMetricSymbol(name: "star.fill", fillFraction: score.map { $0.rating / 5 } ?? 1)
             } value: {
                 Text(value).monospacedDigit()
             }
         }
         .obeliskButtonStyle(.plain)
-        .pointerCursor()
         .onHover { isHovered = $0 }
         .fixedSize()
         .accessibilityLabel(L10n.string("ui.rating.compatibility"))
@@ -354,12 +354,26 @@ extension GameMetricLabel where Icon == EmptyView {
 struct GameMetricSymbol: View {
     let name: String
     var isWarning = false
+    var fillFraction: Double = 1
 
     var body: some View {
-        Image(systemName: name)
+        symbol
             .font(.system(size: 18, weight: .regular))
             .foregroundStyle(isWarning ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
             .frame(width: 26, height: 26)
+    }
+
+    @ViewBuilder private var symbol: some View {
+        let image = Image(systemName: name)
+        if fillFraction < 1 {
+            // Mask the glyph before adding the fixed space around it.
+            image.mask {
+                Rectangle().opacity(0.24)
+                    .overlay { Rectangle().scaleEffect(x: fillFraction, y: 1, anchor: .leading) }
+            }
+        } else {
+            image
+        }
     }
 }
 

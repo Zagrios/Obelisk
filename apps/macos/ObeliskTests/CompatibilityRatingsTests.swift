@@ -21,6 +21,233 @@ final class CompatibilityRatingsTests: XCTestCase {
         voile: "v26.3.0-13"
     )
 
+    #if DEBUG
+    private func profileConfiguration(_ choices: LaunchChoices? = nil,
+                                      arguments: [String] = []) -> RatingConfiguration {
+        var config = choices ?? Self.windows.launchOptions
+        config.graphics = .dxmt
+        let options = RatingOptions(config, profileArguments: ["-dx12"], customArguments: arguments)
+        return RatingConfiguration(chip: "Apple M5 Max", launchOptions: options, macosVersion: "27.0",
+                                   obeliskVersion: "1.0", voileVersion: "v26")
+    }
+
+    func testArgumentImportOnlyAcceptsKnownSwitchesAndBoundedNumbers() {
+        let arguments = RatingArgumentImport(["-DX12", "-novid", "-ResX=1920", "-h", "1080", "+fps_max", "120"])
+        XCTAssertEqual(arguments.line, "-DX12 -novid -ResX=1920 -h 1080 +fps_max 120")
+        XCTAssertFalse(arguments.skipped)
+        let unsafe = RatingArgumentImport(["", "-exec", "settings.cfg", "+exec=cfg", "-dx12;quit", "-dx11 +exec",
+                                           "-novid\n", "-DX11=1", "-w", "-1", "-h=9999", "-fps=1001",
+                                           "-w=1=2", "-foo", "-connect", "localhost", "-mod", "My Mod",
+                                           "-novid\" -exec", "-width", "01234", "-dx12\u{202e}", "-windowed"])
+        XCTAssertEqual(unsafe.line, "-windowed")
+        XCTAssertTrue(unsafe.skipped)
+        XCTAssertNil(RatingArgumentImport(Array(repeating: "-novid", count: 100)).line)
+        XCTAssertFalse(RatingArgumentImport([]).skipped)
+    }
+
+    func testCurrentSettingsBadgeFollowsTheAppliedConfigurationAcrossReviews() async {
+        var local = Self.windows.launchOptions
+        local.graphics = .dxmt
+        local.arguments = "-dx11"
+        var settings = DeveloperModals.launchSettings(local)
+        let first = profileConfiguration(arguments: ["-dx11"])
+        let second = profileConfiguration(arguments: ["-windowed"])
+        let otherMac = RatingConfiguration(chip: "Apple M2", launchOptions: second.launchOptions,
+                                           macosVersion: "15.0", obeliskVersion: "0.6", voileVersion: nil)
+        let target = RatingInstallation(load: { settings }, save: {
+            settings = DeveloperModals.launchSettings($0)
+            return settings
+        })
+        XCTAssertTrue(RatingProfile.matches(first, current: settings))
+        XCTAssertFalse(RatingProfile.matches(second, current: settings))
+        let profile = RatingProfile(configuration: second, installation: target)
+        await profile.preview()
+        await profile.apply()
+        XCTAssertFalse(RatingProfile.matches(first, current: settings))
+        XCTAssertTrue(RatingProfile.matches(second, current: settings))
+        XCTAssertTrue(RatingProfile.matches(otherMac, current: settings))
+        settings.performanceHud.toggle()
+        XCTAssertFalse(RatingProfile.matches(second, current: settings))
+    }
+
+    func testReviewCanImportOnlyTheDisplayedArgumentsWithNoOtherChanges() async {
+        var local = Self.windows.launchOptions
+        local.graphics = .dxmt
+        local.arguments = "-local"
+        var current = DeveloperModals.launchSettings(local)
+        var writes = 0
+        let target = RatingInstallation(load: { current }, save: {
+            writes += 1
+            current = DeveloperModals.launchSettings($0)
+            return current
+        })
+        let config = profileConfiguration(arguments: ["-exec", "private.cfg", "-novid", "-w", "1920"])
+        let profile = RatingProfile(configuration: config, installation: target)
+        await profile.preview()
+        XCTAssertEqual(profile.changes.map(\.id), ["ui.launch_settings.arguments"])
+        XCTAssertEqual(profile.changes.first?.before, "-local")
+        XCTAssertEqual(profile.changes.first?.after, "-novid -w 1920")
+        XCTAssertTrue(profile.skippedArguments)
+        XCTAssertEqual(writes, 0)
+        await profile.apply()
+        XCTAssertEqual(profile.phase, .saved)
+        XCTAssertEqual(writes, 1)
+        XCTAssertEqual(current.choices.arguments, "-novid -w 1920")
+        let same = RatingProfile(configuration: config, installation: target)
+        await same.preview()
+        XCTAssertTrue(same.changes.isEmpty)
+        await same.apply()
+        XCTAssertEqual(writes, 1)
+    }
+
+    func testLaunchArgumentsRefreshAndApplyWithTheOtherProfileSettings() async {
+        var current = DeveloperModals.launchSettings()
+        let target = RatingInstallation(load: { current }, save: {
+            current = DeveloperModals.launchSettings($0)
+            return current
+        })
+        let profile = RatingProfile(configuration: profileConfiguration(arguments: ["-dx12"]), installation: target)
+        await profile.preview()
+        XCTAssertEqual(profile.changes.last?.id, "ui.launch_settings.arguments")
+        XCTAssertEqual(profile.changes.last?.before, "—")
+        XCTAssertEqual(profile.changes.last?.after, "-dx12")
+        current = DeveloperModals.launchSettings(LaunchChoices(arguments: "-mod \"My Mod\""))
+        await profile.apply()
+        XCTAssertEqual(profile.phase, .ready)
+        XCTAssertEqual(profile.changes.last?.before, current.choices.arguments)
+        XCTAssertEqual(profile.changes.last?.after, "-dx12")
+        await profile.apply()
+        XCTAssertEqual(profile.phase, .saved)
+        XCTAssertEqual(current.choices.arguments, "-dx12")
+        XCTAssertEqual(current.engine, .linux)
+    }
+
+    func testReviewProfilePreviewsBeforeSavingAndKeepsLocalArguments() async {
+        var saved: [LaunchChoices] = []
+        let local = LaunchChoices(arguments: "-myLocalFlag", performanceHud: true)
+        let installation = RatingInstallation(load: { DeveloperModals.launchSettings(local) }, save: {
+            saved.append($0)
+            return DeveloperModals.launchSettings($0)
+        })
+        let config = profileConfiguration(arguments: ["-exec", "untrusted.cfg"])
+        let profile = RatingProfile(configuration: config, installation: installation)
+        await profile.preview()
+        XCTAssertTrue(saved.isEmpty)
+        XCTAssertTrue(profile.skippedArguments)
+        XCTAssertEqual(profile.phase, .ready)
+        XCTAssertEqual(Set(profile.changes.map(\.id)), ["ui.launch_settings.engine", "ui.launch_settings.backend",
+            "ui.launch_settings.render_percent", "ui.launch_settings.low_latency", "ui.launch_settings.frame_cap",
+            "ui.launch_settings.performance_hud"])
+        await profile.apply()
+        await profile.apply()
+        XCTAssertEqual(profile.phase, .saved)
+        XCTAssertEqual(saved, [LaunchChoices(arguments: local.arguments, engine: .linux, graphics: .dxmt,
+                                             renderPercent: 75, lowLatency: true, scrollPercent: 100,
+                                             gameMode: true, frameCap: 60)])
+    }
+
+    func testReviewProfileOnlyAppliesAfterConfirmingTheLatestSettings() async {
+        var current = DeveloperModals.launchSettings()
+        var writes = 0
+        let installation = RatingInstallation(load: { current }, save: {
+            writes += 1
+            current = DeveloperModals.launchSettings($0)
+            return current
+        })
+        let profile = RatingProfile(configuration: profileConfiguration(), installation: installation)
+        await profile.preview()
+        current = DeveloperModals.launchSettings(LaunchChoices(arguments: "-new", gameMode: false))
+        await profile.apply()
+        XCTAssertEqual(writes, 0)
+        XCTAssertTrue(profile.changes.contains { $0.id == "ui.launch_settings.game_mode" })
+        await profile.apply()
+        XCTAssertEqual(writes, 1)
+        XCTAssertEqual(current.choices.arguments, "-new")
+        let same = RatingProfile(configuration: profileConfiguration(), installation: installation)
+        await same.preview()
+        XCTAssertTrue(same.changes.isEmpty)
+        await same.apply()
+        XCTAssertEqual(writes, 1)
+    }
+
+    func testReviewProfileDoesNotReportSuccessWhenOnlyPartOfTheProfileWasSaved() async {
+        let installation = RatingInstallation(load: { DeveloperModals.launchSettings() }, save: { choices in
+            var applied = choices
+            applied.lowLatency = false
+            return DeveloperModals.launchSettings(applied)
+        })
+        let profile = RatingProfile(configuration: profileConfiguration(), installation: installation)
+        await profile.preview()
+        XCTAssertTrue(profile.changes.contains { $0.id == "ui.launch_settings.low_latency" })
+        await profile.apply()
+        XCTAssertEqual(profile.phase, .unavailable)
+    }
+
+    func testReviewProfileAccountsForTheLocalDisplayRate() async {
+        var current = DeveloperModals.launchSettings()
+        let installation = RatingInstallation(load: { current }, save: {
+            current = DeveloperModals.launchSettings($0)
+            current.frameCap = 50
+            return current
+        })
+        let profile = RatingProfile(configuration: profileConfiguration(), installation: installation)
+        await profile.preview()
+        await profile.apply()
+        XCTAssertEqual(profile.phase, .saved)
+        XCTAssertEqual(profile.fittedFrameCap, 50)
+        let same = RatingProfile(configuration: profileConfiguration(), installation: installation)
+        await same.preview()
+        XCTAssertTrue(same.changes.isEmpty)
+        XCTAssertEqual(same.fittedFrameCap, 50)
+        XCTAssertTrue(RatingProfile.matches(profileConfiguration(), current: current))
+    }
+
+    func testReviewProfileCannotApplyAnUnavailableEngineOrMissingInstallation() async {
+        var unsupported = Self.windows.launchOptions
+        unsupported.engine = .arm64
+        let unavailable = RatingInstallation(load: { DeveloperModals.launchSettings() }, save: { _ in
+            XCTFail("Engine not installed")
+            return nil
+        })
+        let profile = RatingProfile(configuration: profileConfiguration(unsupported), installation: unavailable)
+        await profile.preview()
+        await profile.apply()
+        XCTAssertEqual(profile.phase, .unavailable)
+        XCTAssertFalse(RatingProfile.matches(profileConfiguration(unsupported), current: DeveloperModals.launchSettings()))
+
+        var installed = true
+        let target = RatingInstallation(load: { installed ? DeveloperModals.launchSettings() : nil }, save: { _ in
+            XCTFail("Installation removed")
+            return nil
+        })
+        let removed = RatingProfile(configuration: profileConfiguration(), installation: target)
+        await removed.preview()
+        installed = false
+        await removed.apply()
+        XCTAssertEqual(removed.phase, .unavailable)
+    }
+
+    func testCachedReviewsUseOnlyTheInstallationThatOpenedTheSheet() async throws {
+        let fixture = StorefrontsFixture()
+        defer { fixture.finish() }
+        let game = RatedGame(store: .steam, id: "620", platform: .windows)
+        let ratings = CompatibilityRatings(defaults: fixture.defaults, load: { [] },
+            loadReviews: { _, _ in RatingPage(reviews: [], next: nil) })
+        let target = RatingInstallation(load: { DeveloperModals.launchSettings() }, save: { _ in nil })
+        ratings.showReviews(game, name: "Portal 2", installation: target)
+        let list = try XCTUnwrap(ratings.browsing)
+        await list.fetchNext()
+        XCTAssertNotNil(list.installation)
+        ratings.browsing = nil
+        ratings.showReviews(game, name: "Portal 2")
+        XCTAssertTrue(ratings.browsing === list)
+        XCTAssertNil(list.installation)
+        ratings.browsing = nil
+        ratings.showReviews(RatedGame(store: .steam, id: "620", platform: .mac), name: "Portal 2", installation: target)
+        XCTAssertNil(ratings.browsing?.installation)
+    }
+    #endif
+
     func testTheSupervisorOnlyOffersTheFinishedRunOnce() async throws {
         let core = FakeSessions()
         let sessions = EpicGameSessions(core, history: LaunchHistory(cache: LibraryCache(directory: directory.path)))

@@ -284,8 +284,9 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
     private var compatibility: GameCompatibilityButton? {
         guard let ratings, let id = Model.Store.storeGameID(game.id),
               let selection = installations.shownSelection() else { return nil }
-        let game = RatedGame(store: Model.Store.storefront, id: id, platform: selection.platform)
-        return GameCompatibilityButton(game: game, name: name, ratings: ratings)
+        let ratedGame = RatedGame(store: Model.Store.storefront, id: id, platform: selection.platform)
+        return GameCompatibilityButton(game: ratedGame, name: name, ratings: ratings,
+                                       installation: installations.ratingInstallation(for: game.id))
     }
 
     private var metrics: GameMetrics {

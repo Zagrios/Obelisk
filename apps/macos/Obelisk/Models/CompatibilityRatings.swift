@@ -43,6 +43,14 @@ struct RatingOptions: Codable, Equatable {
         }
     }
 
+    var launchGraphics: LaunchGraphics? {
+        switch graphics {
+        case "dxmt": .dxmt
+        case "d3dmetal": .d3dMetal
+        default: nil
+        }
+    }
+
     init?(_ choices: LaunchChoices, profileArguments: [String] = [], customArguments: [String] = []) {
         guard let engine = choices.engine, let graphics = choices.graphics,
               let rayTracing = choices.rayTracing, let renderPercent = choices.renderPercent,
@@ -186,12 +194,216 @@ struct RatedRun: Codable, Equatable {
     }
 }
 
+/// Bound to the installation that opened the ratings, never to the cached review page.
+@MainActor
+struct RatingInstallation {
+    let load: () async throws -> LaunchSettings?
+    let save: (LaunchChoices) async throws -> LaunchSettings?
+}
+
+/// Publication filters private data. Importing another player's input separately
+/// requires known switches with exact, bounded values and no command syntax.
+struct RatingArgumentImport {
+    let line: String?
+    let skipped: Bool
+
+    init(_ arguments: [String]) {
+        var accepted: [String] = []
+        var remaining = arguments[...]
+        while let argument = remaining.popFirst() {
+            guard !argument.isEmpty, argument.utf8.allSatisfy({ $0 < 128 }) else { continue }
+            let option = argument.lowercased()
+            switch option {
+            case "-dx9", "-dx10", "-dx11", "-dx12", "-d3d9", "-d3d10", "-d3d11", "-d3d12",
+                 "-vulkan", "-opengl", "-force-d3d11", "-force-d3d12", "-force-vulkan",
+                 "-windowed", "-fullscreen", "-borderless", "-noborder", "-window-mode=borderless",
+                 "-novid", "-nosplash", "-nomovies", "-nosound", "-nostartupmovies",
+                 "-useallavailablecores":
+                accepted.append(argument)
+            default:
+                let parts = option.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+                let range: ClosedRange<Int>
+                switch parts[0] {
+                case "-w", "-width", "-resx", "-screen-width", "-h", "-height", "-resy", "-screen-height":
+                    range = 240...8192
+                case "-refresh", "-freq", "-fps", "-fpsmax", "+fps_max":
+                    range = 1...1000
+                default: continue
+                }
+                let inline = parts.count == 2
+                guard let value = inline ? String(parts[1]) : remaining.first,
+                      value.wholeMatch(of: /[1-9][0-9]{0,3}/) != nil,
+                      let number = Int(value), range.contains(number) else { continue }
+                accepted.append(argument)
+                if !inline { accepted.append(remaining.removeFirst()) }
+            }
+        }
+        let result = accepted.joined(separator: " ")
+        // Keep the entire proposed command line readable in the confirmation.
+        let tooLong = result.utf8.count > 256
+        line = result.isEmpty || tooLong ? nil : result
+        skipped = tooLong || accepted.count != arguments.count
+    }
+}
+
+/// Apply only controls the local runtime offers and the custom arguments shown in the preview.
+@MainActor @Observable
+final class RatingProfile: Identifiable {
+    enum Phase: Equatable {
+        case loading, unavailable, ready, saving, saved, failed(String)
+    }
+
+    struct Change: Identifiable {
+        let id: String
+        let before: String
+        let after: String
+    }
+
+    private struct Comparison {
+        let current: LaunchSettings
+        let choices: LaunchChoices
+        let changes: [Change]
+        let skippedArguments: Bool
+        let fittedFrameCap: UInt32?
+    }
+
+    private let configuration: RatingConfiguration
+    private let installation: RatingInstallation
+    private var comparison: Comparison?
+    private(set) var phase = Phase.loading
+    var fittedFrameCap: UInt32? { comparison?.fittedFrameCap }
+    var changes: [Change] { comparison?.changes ?? [] }
+    var skippedArguments: Bool { comparison?.skippedArguments ?? false }
+
+    init(configuration: RatingConfiguration, installation: RatingInstallation) {
+        self.configuration = configuration
+        self.installation = installation
+    }
+
+    /// The badge and the confirmation must agree on what would change.
+    static func matches(_ configuration: RatingConfiguration, current: LaunchSettings) -> Bool {
+        compare(configuration, with: current)?.changes.isEmpty == true
+    }
+
+    func preview() async {
+        guard phase != .saving else { return }
+        phase = .loading
+        do {
+            guard let current = try await installation.load() else {
+                phase = .unavailable
+                return
+            }
+            prepare(current)
+        } catch {
+            phase = .failed(error.localizedDescription)
+        }
+    }
+
+    private func prepare(_ current: LaunchSettings) {
+        comparison = Self.compare(configuration, with: current)
+        phase = comparison == nil ? .unavailable : .ready
+    }
+
+    private static func compare(_ configuration: RatingConfiguration, with current: LaunchSettings) -> Comparison? {
+        guard let options = configuration.launchOptions,
+              let engine = options.launchEngine, let graphics = options.launchGraphics,
+              let offer = current.engines.first(where: { $0.engine == engine }),
+              let backend = offer.graphics.first(where: { $0.graphics == graphics }),
+              !options.compatibility || offer.compatibility,
+              (1...100).contains(options.renderPercent), (25...400).contains(options.scrollPercent),
+              options.frameCap.map({ (1...1000).contains($0) }) ?? true else {
+            return nil
+        }
+
+        let supported = options.compatibility ? [] : backend.options
+        guard !options.metalfxSpatial || supported.contains(.metalFxSpatial),
+              !options.lowLatency || supported.contains(.lowLatency),
+              !options.emulateModes || offer.emulateModes,
+              options.frameCap == nil || supported.contains(.frameCap),
+              options.renderPercent == 100 || options.renderPercent >= (offer.lowestRenderPercent ?? 100),
+              options.gameMode || offer.gameMode else {
+            return nil
+        }
+
+        // Preserve the display-rate choice if it already gives the requested cap.
+        let cap = options.frameCap != nil && options.frameCap == current.frameCap
+            ? current.choices.frameCap : options.frameCap
+        let rayTracing = supported.contains(.rayTracing) ? options.rayTracing : nil
+        // An absent or fully filtered list cannot tell us whether the author used any arguments.
+        let arguments = RatingArgumentImport(options.customArguments ?? [])
+        let launchArguments = arguments.line ?? current.choices.arguments
+        let choices = LaunchChoices(arguments: launchArguments, engine: engine, graphics: graphics,
+                                    rayTracing: rayTracing, compatibility: options.compatibility,
+                                    renderPercent: options.renderPercent, metalfxSpatial: options.metalfxSpatial,
+                                    lowLatency: options.lowLatency, emulateModes: options.emulateModes,
+                                    scrollPercent: options.scrollPercent, performanceHud: options.performanceHud,
+                                    gameMode: options.gameMode, frameCap: cap)
+        var changes: [Change] = []
+        func change<T: Equatable>(_ key: String, _ before: T, _ after: T, _ name: (T) -> String) {
+            guard before != after else { return }
+            changes.append(Change(id: key, before: name(before), after: name(after)))
+        }
+        func toggle(_ key: String, _ before: Bool, _ after: Bool) {
+            change(key, before, after) { L10n.string($0 ? "ui.rating.enabled" : "ui.rating.disabled") }
+        }
+        change("ui.launch_settings.engine", current.engine, engine, LaunchSettingsSheet.name(of:))
+        let renderer: GraphicsRenderer = options.compatibility ? .compatibility : .backend(graphics)
+        change("ui.launch_settings.backend", GraphicsRenderer(current), renderer, LaunchSettingsSheet.name(of:))
+        change("ui.launch_settings.render_percent", current.renderPercent, options.renderPercent, RenderPercent.name(of:))
+        // The same request can resolve to fewer FPS on this display.
+        if current.frameCap == nil || current.choices.frameCap != cap {
+            change("ui.launch_settings.frame_cap", current.frameCap, cap, FrameCap.name(of:))
+        }
+        let fitted = current.choices.frameCap == cap && current.frameCap != options.frameCap ? current.frameCap : nil
+        change("ui.launch_settings.scroll_percent", current.scrollPercent, options.scrollPercent, ScrollPercent.name(of:))
+        if let rayTracing { toggle("ui.launch_settings.ray_tracing", current.rayTracing, rayTracing) }
+        toggle("ui.launch_settings.metalfx_spatial", current.metalfxSpatial, options.metalfxSpatial)
+        toggle("ui.launch_settings.low_latency", current.lowLatency, options.lowLatency)
+        toggle("ui.launch_settings.emulate_modes", current.emulateModes, options.emulateModes)
+        toggle("ui.launch_settings.performance_hud", current.performanceHud, options.performanceHud)
+        toggle("ui.launch_settings.game_mode", current.gameMode, options.gameMode)
+        if let line = arguments.line {
+            change("ui.launch_settings.arguments", current.choices.arguments, line) { $0 ?? "—" }
+        }
+        return Comparison(current: current, choices: choices, changes: changes,
+                          skippedArguments: arguments.skipped, fittedFrameCap: fitted)
+    }
+
+    func apply() async {
+        guard phase == .ready, let preview = comparison, !preview.changes.isEmpty else { return }
+        phase = .saving
+        do {
+            // If another edit landed during the preview, ask again with the new differences.
+            guard let current = try await installation.load() else {
+                phase = .unavailable
+                return
+            }
+            guard current == preview.current else {
+                prepare(current)
+                return
+            }
+            // Rust normalizes choices against the game defaults. Check the effective settings.
+            guard let saved = try await installation.save(preview.choices),
+                  saved.choices.arguments == preview.choices.arguments,
+                  let result = Self.compare(configuration, with: saved), result.changes.isEmpty else {
+                phase = .unavailable
+                return
+            }
+            comparison = result
+            phase = .saved
+        } catch {
+            phase = .failed(error.localizedDescription)
+        }
+    }
+}
+
 @MainActor @Observable
 final class RatingList: Identifiable {
     typealias Load = @Sendable (RatedGame, String?) async throws -> RatingPage
 
     let game: RatedGame
     let name: String
+    var installation: RatingInstallation?
     private let load: Load
     private(set) var reviews: [PlayerRating] = []
     private(set) var next: String?
@@ -349,7 +561,7 @@ final class CompatibilityRatings {
     }
 
     /// Keep the last list for quick reopens without retaining the whole library.
-    func showReviews(_ game: RatedGame, name: String) {
+    func showReviews(_ game: RatedGame, name: String, installation: RatingInstallation? = nil) {
         guard draft == nil, browsing == nil else { return }
         refresh()
         if let recentList, recentList.game == game, let date = recentList.fetchedAt,
@@ -360,6 +572,7 @@ final class CompatibilityRatings {
             recentList = list
             browsing = list
         }
+        browsing?.installation = game.platform == "windows" ? installation : nil
     }
 
     func present(_ game: RatedGame) {

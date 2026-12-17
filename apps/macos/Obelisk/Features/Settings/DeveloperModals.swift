@@ -419,7 +419,10 @@ final class DeveloperModals {
         let game = RatedGame(store: .steam, id: Self.gameID, platform: .windows)
         let choices = LaunchChoices(engine: .linux, graphics: .dxmt, rayTracing: false, renderPercent: 75,
                                     lowLatency: true, scrollPercent: 100, gameMode: true, frameCap: 60)
-        let options = RatingOptions(choices)
+        let options = RatingOptions(choices, customArguments: ["-dx11", "-novid"])
+        let alternative = RatingOptions(LaunchChoices(engine: .rosetta, graphics: .d3dMetal, rayTracing: false,
+                                                      renderPercent: 100, scrollPercent: 100, gameMode: true),
+                                        customArguments: ["-windowed"])
         guard let defaults = UserDefaults(suiteName: "obelisk.developer.ratingList") else { return }
         let ratings = CompatibilityRatings(defaults: defaults, load: {
             [CompatibilityScore(game: game, slug: "elden-ring", rating: 4, count: 3)]
@@ -427,15 +430,21 @@ final class DeveloperModals {
             let reviews = [("Apple M4 Pro", "Smooth even in busy areas."), ("Apple M3", nil),
                            ("Apple M1", "Some stutter when entering a new area.")]
             return RatingPage(reviews: reviews.enumerated().map { index, item in
-                let config = RatingConfiguration(chip: item.0, launchOptions: options, macosVersion: "27.0",
-                                                 obeliskVersion: "0.6.5", voileVersion: "v26.3.0-13")
+                let config = RatingConfiguration(chip: item.0, launchOptions: index == 0 ? options : alternative,
+                                                 macosVersion: "27.0", obeliskVersion: "0.6.5", voileVersion: "v26.3.0-13")
                 return PlayerRating(rating: 5 - index, comment: item.1,
                                     receivedAt: Date.now.timeIntervalSince1970 - Double(index * 86400),
                                     configuration: config)
             }, next: nil)
         })
         ratings.refresh()
-        ratings.showReviews(game, name: Self.gameName)
+        var local = choices
+        local.arguments = "-dx11 -novid"
+        let installation = RatingInstallation(load: { Self.launchSettings(local) }, save: {
+            local = $0
+            return Self.launchSettings(local)
+        })
+        ratings.showReviews(game, name: Self.gameName, installation: installation)
         guard let list = ratings.browsing else { return }
         present { close in
             RatingListSheet(ratings: ratings, list: list)

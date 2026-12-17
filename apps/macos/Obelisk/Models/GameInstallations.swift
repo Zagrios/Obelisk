@@ -870,6 +870,21 @@ final class GameInstallations<Store: InstallationStorefront> {
 
     // MARK: Launch settings
 
+    /// Only the account and version that opened the reviews may receive a profile.
+    func ratingInstallation(for game: Store.GameID) -> RatingInstallation? {
+        guard let backend, let account, let receipt = selectedReceipt, receipt.gameID == game,
+              receipt.platform == .windows else { return nil }
+        let target = { [weak self, weak backend] () -> GameInstallations? in
+            guard let self, let backend, self.backend === backend, self.account == account,
+                  self.selectedReceipt == receipt else { return nil }
+            return self
+        }
+        return RatingInstallation(
+            load: { try await target()?.launchSettings(receipt) },
+            save: { try await target()?.setLaunchSettings(receipt, choices: $0) }
+        )
+    }
+
     /// The launch settings of an installed Windows build; nil for a Mac build
     /// or once the account is gone.
     func launchSettings(_ receipt: Receipt) async throws -> LaunchSettings? {

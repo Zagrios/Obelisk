@@ -181,7 +181,7 @@ private struct RatingConfigurationButton: View {
         guard let options = details.launchOptions else { return [chip, GamePlatform.mac.name].joined(separator: " · ") }
         let engine = options.launchEngine.map { LaunchSettingsSheet.name(of: $0) } ?? options.engine
         let graphics = options.compatibility ? L10n.string("ui.launch_settings.graphics.compatibility")
-            : LaunchSettingsSheet.name(of: options.graphics == "dxmt" ? LaunchGraphics.dxmt : .d3dMetal)
+            : options.launchGraphics.map { LaunchSettingsSheet.name(of: $0) } ?? options.graphics
         return [chip, GamePlatform.windows.name, engine, graphics].joined(separator: " · ")
     }
 
@@ -235,6 +235,8 @@ private struct RatingConfigurationButton: View {
 struct RatingListSheet: View {
     let ratings: CompatibilityRatings
     let list: RatingList
+    @State private var profile: RatingProfile?
+    @State private var currentSettings: LaunchSettings?
 
     private var score: CompatibilityScore? { ratings.scores[list.game] }
     private var platform: String { list.game.platform == "macos" ? GamePlatform.mac.name : GamePlatform.windows.name }
@@ -294,6 +296,15 @@ struct RatingListSheet: View {
         }
         .frame(width: 560, height: 520)
         .accessibilityIdentifier("ratings-list")
+        .sheet(item: $profile) { profile in
+            RatingProfileSheet(profile: profile, gameName: list.name)
+        }
+        .task(id: profile?.id) {
+            // Share one local read across all reviews, including cached and paginated ones.
+            guard profile == nil else { return }
+            let settings = try? await list.installation?.load()
+            if !Task.isCancelled { currentSettings = settings }
+        }
         .task(id: score != nil) {
             // The score table already tells us which games have no reviews.
             if score != nil && list.fetchedAt == nil { await list.fetchNext() }
@@ -330,8 +341,136 @@ struct RatingListSheet: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            RatingConfigurationButton(details: review.configuration)
+            HStack(spacing: 8) {
+                RatingConfigurationButton(details: review.configuration)
+                if let installation = list.installation, review.configuration.launchOptions != nil {
+                    Spacer(minLength: 0)
+                    if let currentSettings, RatingProfile.matches(review.configuration, current: currentSettings) {
+                        Label(L10n.string("ui.rating.current_settings"), systemImage: "checkmark.circle.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.green)
+                            .fixedSize()
+                            .frame(height: 32)
+                            .accessibilityIdentifier("rating-current-settings")
+                    } else {
+                        GlassCapsuleButton(title: L10n.string("ui.rating.apply_profile"), systemImage: "arrow.down.circle",
+                                           identifier: "rating-apply-profile") {
+                            profile = RatingProfile(configuration: review.configuration, installation: installation)
+                        }
+                    }
+                }
+            }
         }
+        .modifier(GamePageCard(padding: 16))
+    }
+}
+
+private struct RatingProfileSheet: View {
+    let profile: RatingProfile
+    let gameName: String
+    @Environment(\.dismiss) private var dismiss
+
+    private var saving: Bool { profile.phase == .saving }
+    private var showsConfirmation: Bool { (profile.phase == .ready || saving) && !profile.changes.isEmpty }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            SheetHeader(title: L10n.string("ui.rating.apply_profile"), subtitle: gameName,
+                        symbol: "slider.horizontal.3", colors: TileColors.violet)
+            switch profile.phase {
+            case .loading:
+                SheetNotice(kind: .progress, text: L10n.string("ui.launch_settings.loading"))
+            case .unavailable:
+                SheetNotice(kind: .warning, text: L10n.string("ui.rating.profile_unavailable"))
+            case let .failed(message):
+                SheetNotice(kind: .failure, text: message)
+            case .saved:
+                status("ui.rating.profile_saved")
+            case .ready, .saving:
+                if !profile.changes.isEmpty { differences }
+                if profile.skippedArguments {
+                    Label(L10n.string("ui.rating.arguments_skipped"), systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if profile.changes.isEmpty {
+                    status("ui.rating.profile_current")
+                } else {
+                    Text(L10n.string("ui.rating.profile_detail"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let fitted = profile.fittedFrameCap, profile.phase == .saved || profile.phase == .ready {
+                Text(L10n.string("ui.launch_settings.frame_cap_detail_fitted", Int(fitted)))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 10) {
+                Spacer()
+                GlassCapsuleButton(title: L10n.string(showsConfirmation ? "ui.common.cancel" : "ui.common.close"),
+                                   size: .large, identifier: "rating-profile-close") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(saving)
+                if showsConfirmation {
+                    AccentCapsuleButton(title: L10n.string("ui.rating.apply_profile"), systemImage: "checkmark",
+                                        size: .large, isBusy: saving, identifier: "rating-profile-confirm") {
+                        Task { await profile.apply() }
+                    }
+                    .disabled(saving)
+                } else if case .failed = profile.phase {
+                    GlassCapsuleButton(title: L10n.string("ui.common.retry"), systemImage: "arrow.clockwise",
+                                       size: .large, identifier: "rating-profile-retry") {
+                        Task { await profile.preview() }
+                    }
+                }
+            }
+        }
+        .padding(24)
+        .frame(width: 500)
+        .tint(ObeliskStyle.accent)
+        .interactiveDismissDisabled(saving)
+        .accessibilityIdentifier("rating-profile-sheet")
+        .task { await profile.preview() }
+    }
+
+    private func status(_ key: String) -> some View {
+        Label {
+            Text(L10n.string(key)).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        }
+    }
+
+    private var differences: some View {
+        VStack(spacing: 10) {
+            ForEach(profile.changes) { change in
+                let label = Text(L10n.string(change.id))
+                let values = HStack(spacing: 8) {
+                    Text(verbatim: change.before).foregroundStyle(.secondary).lineLimit(2)
+                    Image(systemName: "arrow.right").font(.caption).foregroundStyle(.tertiary)
+                    Text(verbatim: change.after).fontWeight(.semibold)
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        label
+                        Spacer(minLength: 4)
+                        values
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        label
+                        values
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .font(.system(size: 12))
         .modifier(GamePageCard(padding: 16))
     }
 }

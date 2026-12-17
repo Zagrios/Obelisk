@@ -201,6 +201,8 @@ If a game runs worse in Obelisk than in another app on the same Mac, [tell us](#
 
 A game's **Compatibility** score is the average of players' ratings from 1 to 5 for that store and build (Windows or Mac). Click **Compatibility** to read individual ratings and comments, newest first. Click a player's configuration to see their launch settings and software versions. [getobelisk.app](https://getobelisk.app/#performance) also shows averages for each Apple chip.
 
+For an installed Windows game, a green checkmark and **Current profile** identify ratings that match your launch settings. Click **Apply profile** on another rating to compare its settings with yours. Confirm to use them the next time you launch the game. The launch arguments shown in the comparison replace your custom arguments. If no arguments appear in the comparison, yours stay unchanged. Obelisk skips unknown switches and commands such as `-exec` and never imports store or built-in profile arguments.
+
 Obelisk asks how well a game ran after your first session and whenever the launch settings or Voile version change. If you last gave the game one star, a change in the Obelisk version also triggers the question after your next session.
 
 Choose a star from 1 (won't start) to 5 (runs perfectly), add an optional comment of up to 400 characters and click **Send**. Selecting one star also offers **SOS** to review and send game logs in a separate bug report. Sending a rating never sends logs. You can dismiss the question and use **Rate** or **Edit rating** in the compatibility list later. Added programs are excluded.
