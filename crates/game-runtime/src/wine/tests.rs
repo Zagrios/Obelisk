@@ -2,6 +2,10 @@ use super::*;
 use crate::launch_settings::Settings;
 use std::collections::BTreeMap;
 
+/// Mach9 can hang starting the display driver when two fresh prefixes
+/// run wineboot at the same time. Only the local integration tests use it.
+pub(crate) static MACH9: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// A 64-bit Windows program.
 pub(crate) fn pe() -> Vec<u8> {
     crate::pe::tests::Fixture::default().bytes()

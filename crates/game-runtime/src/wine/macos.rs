@@ -506,14 +506,30 @@ fn gstreamer_plugins(config: &Config) -> Option<PathBuf> {
     plugins.is_dir().then_some(plugins)
 }
 
-/// The Wine Mono the runtime carries, such as `wine-mono-10.4.1`.
-fn mono(config: &Config) -> Option<String> {
-    fs::read_dir(config.runtime.join("share/wine/mono"))
+/// Mach9's signed bundle has no Mono. Both engines use the copy at the
+/// root of the selected Voile release, including a development release.
+fn mono(config: &Config) -> Option<PathBuf> {
+    let arm = config.settings.engine == Engine::Arm64;
+    let runtime = if arm {
+        config.runtime.parent()?
+    } else {
+        &config.runtime
+    };
+    fs::read_dir(runtime.join("share/wine/mono"))
         .ok()?
-        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-        .filter(|name| name.starts_with("wine-mono-"))
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with("wine-mono-"))
+        })
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir() && (!arm || mach9::has_mono(path)))
         .max()
 }
+
+const WITHOUT_MONO: &str = "mscoree,mshtml=;winemenubuilder.exe=d";
 
 /// No Gecko installer prompt and no menu entries. .NET games run on the Wine
 /// Mono a runtime carries; without it, mscoree stays off so that no Mono
@@ -522,7 +538,7 @@ fn overrides(config: &Config) -> String {
     let own = if mono(config).is_some() {
         "mshtml=;winemenubuilder.exe=d"
     } else {
-        "mscoree,mshtml=;winemenubuilder.exe=d"
+        WITHOUT_MONO
     };
     config.with_profile_overrides(own)
 }
@@ -696,7 +712,13 @@ fn boot(config: &Config, home: &Path) -> Result<(), Error> {
         .map(|name| name.to_string_lossy().into_owned())
         .collect::<Vec<_>>()
         .join(" ");
-    let records = [(MONO, mono(config)), (BACKENDS, Some(backends))];
+    let mono = mono(config);
+    let bundled = mono
+        .as_ref()
+        .filter(|_| config.settings.engine == Engine::Rosetta)
+        .and_then(|path| path.file_name()?.to_str())
+        .map(str::to_owned);
+    let records = [(MONO, bundled), (BACKENDS, Some(backends))];
     let stale: Vec<_> = records
         .into_iter()
         .filter_map(|(record, value)| Some((config.prefix.join(record), value?)))
@@ -709,6 +731,11 @@ fn boot(config: &Config, home: &Path) -> Result<(), Error> {
         for (record, value) in stale {
             fs::write(record, value)?;
         }
+    }
+    if config.settings.engine == Engine::Arm64
+        && let Some(path) = mono
+    {
+        mach9::prepare_mono(config, home, &path, created)?;
     }
     unlink_home_folders(&super::profile(&config.prefix))
 }
@@ -761,6 +788,14 @@ fn dll_not_found(line: &str) -> Option<String> {
 /// comes first, so that the prefix gets a placeholder for each of their DLLs.
 fn wineboot(config: &Config, home: &Path, argument: &str) -> Result<(), Error> {
     let mut environment = environment(config);
+    if config.settings.engine == Engine::Arm64 {
+        // Mach9's automatic installer looks for its own Mono version before
+        // the prefix can point at Voile's copy. Register it after wineboot.
+        environment.insert(
+            "WINEDLLOVERRIDES".into(),
+            config.with_profile_overrides(WITHOUT_MONO),
+        );
+    }
     if let Some(folders) = search_path(&backends(config)) {
         environment.insert("WINEDLLPATH_PREPEND".into(), folders);
     }

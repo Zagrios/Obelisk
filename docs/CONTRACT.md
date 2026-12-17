@@ -43,6 +43,7 @@ A release of a new contract reaches only the Obelisk builds of that contract. Ol
 An optional `arm64/` directory in the same release adds Mach9 to contract 1. Obelisk offers it on macOS 27 or newer when the selected Voile build contains it, except for Xbox games. Older releases still run their existing engines. A saved ARM choice keeps its own prefix if that engine becomes unavailable.
 
 - `arm64/bin/wine` and `arm64/bin/wineserver` start through the original links into the signed `wine.app`. Its files stay unchanged.
+- Mach9 uses Wine Mono from `share/wine/mono` at the root of the same Voile release. Obelisk sets the prefix’s Mono `RuntimePath` and installs the matching Windows support MSI. Moving to a new release with the same Mono version only changes the path.
 - `arm64/steam` links to `../steam`. Obelisk places the Windows Steam bridge from `arm64/bridge/{aarch64-windows,i386-windows}/{lsteamclient.dll,steam.exe}` in system32 and syswow64. Mach9 finds `aarch64-unix/lsteamclient.so` through `WINEDLLPATH` pointing to `arm64/bridge`.
 - `USER=crossover` gives the ARM prefix the same Windows account name that Cloud uses in the other engines.
 

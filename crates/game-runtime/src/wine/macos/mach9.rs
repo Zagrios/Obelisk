@@ -1,4 +1,4 @@
-//! The Steam bridge in a Voile release's arm64/bridge. Mach9 redirects
+//! Wine Mono and the Steam bridge outside the signed bundle. Mach9 redirects
 //! Valve's libraries to lsteamclient, loaded through WINEDLLPATH.
 use super::{Config, Error, environment, wine, wineserver};
 use std::{
@@ -78,8 +78,72 @@ pub(super) fn prepare_steam(config: &Config, home: &Path) -> Result<(), Error> {
         REGISTRY_FILE,
         REGISTRY.as_bytes(),
     )?;
+    run(
+        config,
+        home,
+        &["regedit", "/S", &crate::wine::windows_path(&path)],
+    )?;
+    fs::rename(path, file)?;
+    drop(temporary);
+    Ok(())
+}
+
+pub(super) fn has_mono(path: &Path) -> bool {
+    [
+        "bin/libmono-2.0-x86.dll",
+        "bin/libmono-2.0-x86_64.dll",
+        "support/winemono-support.msi",
+        "support/winemono-support.cab",
+    ]
+    .iter()
+    .all(|file| path.join(file).is_file())
+}
+
+/// Wine reads RuntimePath when loading a managed executable. The support
+/// MSI registers the .NET frameworks that launchers check before starting.
+/// A Voile update can move the same Mono version to a different directory.
+pub(super) fn prepare_mono(
+    config: &Config,
+    home: &Path,
+    path: &Path,
+    created: bool,
+) -> Result<(), Error> {
+    let record = config.prefix.join(super::MONO);
+    let previous = fs::read_to_string(&record).unwrap_or_default();
+    if !created && Path::new(&previous) == path {
+        return Ok(());
+    }
+    run(
+        config,
+        home,
+        &[
+            "reg",
+            "add",
+            r"HKCU\Software\Wine\Mono",
+            "/v",
+            "RuntimePath",
+            "/t",
+            "REG_SZ",
+            "/d",
+            &crate::wine::windows_path(path),
+            "/f",
+        ],
+    )?;
+    if created || Path::new(&previous).file_name() != path.file_name() {
+        let support = path.join("support/winemono-support.msi");
+        run(
+            config,
+            home,
+            &["msiexec", "/i", &crate::wine::windows_path(&support), "/qn"],
+        )?;
+    }
+    fs::write(record, path.as_os_str().as_encoded_bytes())?;
+    Ok(())
+}
+
+fn run(config: &Config, home: &Path, arguments: &[&str]) -> Result<(), Error> {
     let status = Command::new(wine(config))
-        .args(["regedit", "/S", &crate::wine::windows_path(&path)])
+        .args(arguments)
         .env_clear()
         .envs(crate::native::environment(home))
         .envs(environment(config))
@@ -87,11 +151,9 @@ pub(super) fn prepare_steam(config: &Config, home: &Path) -> Result<(), Error> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()?;
-    // The entries are in user.reg once the server has ended.
+    // The new registry values reach disk only after the server exits.
     wineserver(&config.runtime, &config.prefix, "-w")?;
     if status.success() {
-        fs::rename(path, file)?;
-        drop(temporary);
         Ok(())
     } else {
         Err(Error::Storage)

@@ -346,6 +346,7 @@ fn a_missing_steam_library_in_voile_is_reported_before_changing_the_prefix() {
 #[test]
 #[ignore = "uses a local Voile build and the Mach9 Steam probes"]
 fn mach9_readies_a_steam_prefix_and_starts_the_bridge_on_both_architectures() {
+    let _guard = crate::wine::tests::MACH9.lock().unwrap();
     use crate::{
         launch_settings, profile,
         wine::{Engine, Install},

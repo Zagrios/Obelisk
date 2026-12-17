@@ -182,3 +182,105 @@ fn a_profile_s_dxmt_options_reach_dxmt_whole() {
         "d3d11.metalSpatialUpscaleFactor=1.5"
     );
 }
+
+#[test]
+fn mach9_registers_the_selected_voiles_mono_once_and_follows_a_move() {
+    let (_directory, root) = installation();
+    let mut config = recording_runtime(&root);
+    config.settings.engine = Engine::Arm64;
+    let folder = root.join("share/wine/mono/wine-mono-10.4.1");
+    for name in [
+        "bin/libmono-2.0-x86.dll",
+        "bin/libmono-2.0-x86_64.dll",
+        "support/winemono-support.cab",
+        "support/winemono-support.msi",
+    ] {
+        let path = folder.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        assert!(overrides(&config).contains("mscoree"));
+        fs::write(path, "").unwrap();
+    }
+    assert!(!overrides(&config).contains("mscoree"));
+    fs::write(config.prefix.join("system.reg"), "").unwrap();
+    let home = locations(&root).home;
+    boot(&config, &home).unwrap();
+    boot(&config, &home).unwrap();
+    let register = |path: &Path| {
+        format!(
+            r"reg add HKCU\Software\Wine\Mono /v RuntimePath /t REG_SZ /d {} /f",
+            windows_path(path)
+        )
+    };
+    let install = format!(
+        "msiexec /i {} /qn",
+        windows_path(&folder.join("support/winemono-support.msi"))
+    );
+    assert_eq!(calls(&root), [register(&folder), install]);
+
+    let next = root.join("other release");
+    fs::create_dir(&next).unwrap();
+    fs::rename(root.join("share"), next.join("share")).unwrap();
+    fs::rename(&config.runtime, next.join("arm64")).unwrap();
+    config.runtime = next.join("arm64");
+    boot(&config, &home).unwrap();
+    let calls = calls(&root);
+    assert_eq!(calls.len(), 3);
+    assert_eq!(
+        calls[2],
+        register(&next.join(folder.strip_prefix(&root).unwrap()))
+    );
+}
+
+#[test]
+#[ignore = "requires a local Voile release with Mach9 and Wine Mono"]
+fn mach9_runs_managed_programs_in_both_architectures() {
+    let _guard = crate::wine::tests::MACH9.lock().unwrap();
+    let (_directory, root) = installation();
+    let mut config = crate::wine::tests::config(&root);
+    config.settings.engine = Engine::Arm64;
+    config.settings.graphics = Graphics::Dxmt;
+    config.runtime = PathBuf::from(std::env::var_os("OBELISK_TEST_VOILE").unwrap()).join("arm64");
+    let home = locations(&root).home;
+    fs::create_dir_all(&home).unwrap();
+    boot(&config, &home).unwrap();
+    assert!(
+        fs::read_to_string(config.prefix.join("system.reg"))
+            .unwrap()
+            .contains("Wine Mono Windows Support")
+    );
+    let compiler = mono(&config).unwrap().join("lib/mono/4.5/mcs.exe");
+    fs::write(
+        root.join("probe.cs"),
+        "class Probe { static void Main() { System.Console.WriteLine(System.IntPtr.Size * 8); } }",
+    )
+    .unwrap();
+    let run = |program: &Path, args: &[&str]| {
+        let result = Command::new(wine(&config))
+            .arg(program)
+            .args(args)
+            .current_dir(&root)
+            .env_clear()
+            .envs(crate::native::environment(&home))
+            .envs(environment(&config))
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        String::from_utf8(result.stdout).unwrap()
+    };
+    for (arch, bits) in [("x86", "32"), ("x64", "64")] {
+        run(
+            &compiler,
+            &[
+                &format!("-platform:{arch}"),
+                &format!("-out:{arch}.exe"),
+                "probe.cs",
+            ],
+        );
+        assert_eq!(run(&root.join(format!("{arch}.exe")), &[]).trim(), bits);
+    }
+    wineserver(&config.runtime, &config.prefix, "-w").unwrap();
+}
