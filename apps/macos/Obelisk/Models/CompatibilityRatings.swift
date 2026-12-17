@@ -172,6 +172,10 @@ struct RatedRun: Codable, Equatable {
     var rating = 0
     var comment: String?
 
+    /// Keep the last vote if the player skips rating a new configuration.
+    var ratingBeforeChange: Int?
+    var lastSubmittedRating: Int? { rating == 0 ? ratingBeforeChange : rating }
+
     var configuration: RatingConfiguration {
         RatingConfiguration(chip: chip, launchOptions: options, macosVersion: macosVersion,
                             obeliskVersion: obeliskVersion, voileVersion: voile)
@@ -264,16 +268,18 @@ final class CompatibilityRatings {
     @ObservationIgnored private var confirmedAt: [RatedGame: Date] = [:]
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let mac: MacHardware
+    @ObservationIgnored private let obeliskVersion: String
     @ObservationIgnored private let load: @Sendable () async throws -> [CompatibilityScore]
     @ObservationIgnored private let loadReviews: RatingList.Load
     @ObservationIgnored private let submit: @Sendable (CompatibilityReview) async throws -> CompatibilityScore
 
-    init(defaults: UserDefaults, mac: MacHardware = .current,
+    init(defaults: UserDefaults, mac: MacHardware = .current, obeliskVersion: String = AppIdentity.version,
          load: @escaping @Sendable () async throws -> [CompatibilityScore] = CompatibilityAPI.fetch,
          loadReviews: @escaping RatingList.Load = CompatibilityAPI.reviews,
          submit: @escaping @Sendable (CompatibilityReview) async throws -> CompatibilityScore = CompatibilityAPI.submit) {
         self.defaults = defaults
         self.mac = mac
+        self.obeliskVersion = obeliskVersion
         self.load = load
         self.loadReviews = loadReviews
         self.submit = submit
@@ -317,18 +323,20 @@ final class CompatibilityRatings {
         defaults.set(try? JSONEncoder().encode(run), forKey: run.game.key)
     }
 
-    /// Prompt locally on the first run and whenever the controls change.
+    /// Save the session before prompting so dismissing the sheet counts as having been asked.
     func finished(_ played: GamePlayed, id: String, title: String?, store: SessionStorefront) {
         guard store != .added, let title, !title.isEmpty else { return }
         let options = RatingOptions(played.launchOptions)
         guard options != nil || played.launchOptions.engine == nil else { return }
         let game = RatedGame(store: store, id: id, platform: options == nil ? .mac : .windows)
         let previous = lastRun(game)
-        let changed = previous == nil || previous?.options != options
+        let recheckOneStar = previous?.lastSubmittedRating == 1 && previous?.obeliskVersion != obeliskVersion
+        let changed = previous == nil || previous?.options != options || previous?.voile != played.voile || recheckOneStar
         let run = RatedRun(game: game, name: title, reviewId: previous?.reviewId ?? UUID(), options: options,
                            voile: played.voile, chip: mac.chip, macosVersion: mac.macOSVersion,
-                           obeliskVersion: AppIdentity.version, rating: changed ? 0 : previous?.rating ?? 0,
-                           comment: changed ? nil : previous?.comment)
+                           obeliskVersion: obeliskVersion, rating: changed ? 0 : previous?.rating ?? 0,
+                           comment: changed ? nil : previous?.comment,
+                           ratingBeforeChange: changed ? previous?.lastSubmittedRating : previous?.ratingBeforeChange)
         if previous != run { remember(run) }
         guard changed, promptsEnabled else { return }
         if draft == nil && browsing == nil { draft = RatingDraft(run) }
@@ -376,6 +384,7 @@ final class CompatibilityRatings {
         draft.phase = .sending
         var run = draft.run
         run.rating = draft.rating
+        run.ratingBeforeChange = nil
         run.comment = draft.trimmed.isEmpty ? nil : draft.trimmed
         let review = CompatibilityReview(game: run.game, name: run.name, reviewId: run.reviewId, rating: run.rating,
                                          comment: run.comment, launchOptions: run.options, chip: run.chip,
