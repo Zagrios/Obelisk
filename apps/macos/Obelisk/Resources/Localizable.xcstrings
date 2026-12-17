@@ -23350,49 +23350,49 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nach dem ersten Spielen und bei geänderten Starteinstellungen. Nur gesendete Bewertungen werden geteilt."
+            "value": "Nach dem ersten Spielen und bei Änderungen der Starteinstellungen oder der Voile-Version. Nach einem Obelisk-Update wirst du erneut gefragt, wenn du zuletzt einen Stern vergeben hast. Nur gesendete Bewertungen werden geteilt."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ask after the first run and when launch settings change. Only ratings you send are shared."
+            "value": "Ask after the first run and when launch settings or the Voile version change. If you last gave the game one star, ask again when the Obelisk version changes. Only ratings you send are shared."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Después del primer uso y al cambiar los ajustes de inicio. Solo se comparten las valoraciones que envíes."
+            "value": "Después de la primera partida y al cambiar los ajustes de inicio o la versión de Voile. Si tu última valoración fue de una estrella, también al cambiar la versión de Obelisk. Solo se comparten las valoraciones que envíes."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Après le premier essai et quand les réglages de lancement changent. Seuls les avis que vous envoyez sont partagés."
+            "value": "Après la première partie et quand les réglages de lancement ou la version de Voile changent. Si votre dernière note était d’une étoile, la question revient aussi après une mise à jour d’Obelisk. Seuls les avis envoyés sont partagés."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dopo il primo avvio e quando cambiano le impostazioni di avvio. Solo le valutazioni inviate vengono condivise."
+            "value": "Dopo la prima partita e quando cambiano le impostazioni di avvio o la versione di Voile. Se l’ultima valutazione era di una stella, anche quando cambia la versione di Obelisk. Solo le valutazioni inviate vengono condivise."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "初回プレイ後と起動設定の変更後に確認します。送信した評価のみが共有されます。"
+            "value": "初回プレイ後と、起動設定やVoileのバージョンが変わった後に確認します。前回の評価が星1つの場合は、Obeliskのバージョンが変わった後にも確認します。送信した評価のみが共有されます。"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Após a primeira partida e quando os ajustes de inicialização mudarem. Só as avaliações enviadas são compartilhadas."
+            "value": "Após a primeira partida e quando os ajustes de inicialização ou a versão do Voile mudarem. Se a última avaliação foi de uma estrela, também quando a versão do Obelisk mudar. Só as avaliações enviadas são compartilhadas."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "首次游玩和更改启动设置后询问。仅分享你主动发送的评价。"
+            "value": "首次游玩后，以及启动设置或 Voile 版本发生变化后询问。如果你上次给这款游戏打了 1 星，Obelisk 版本变更后也会再次询问。仅分享你主动发送的评价。"
           }
         }
       }

@@ -360,7 +360,7 @@ final class CompatibilityRatingsTests: XCTestCase {
         XCTAssertNil(updated?.comment)
     }
 
-    func testSkippingPersistsAcrossRestartsAndOnlyNewOptionsPromptAgain() throws {
+    func testSkippingPersistsAcrossRestartsAndNewOptionsPromptAgain() throws {
         let fixture = StorefrontsFixture()
         defer { fixture.finish() }
         let ratings = fixture.app.ratings
@@ -379,6 +379,91 @@ final class CompatibilityRatingsTests: XCTestCase {
         reopened.draft = nil
         reopened.finished(changed, id: "one", title: "Game", store: .epic)
         XCTAssertNil(reopened.draft)
+    }
+
+    func testVoileChangePromptsOnceEvenAfterFiveStars() async throws {
+        let fixture = StorefrontsFixture()
+        defer { fixture.finish() }
+        let ratings = fixture.app.ratings
+        ratings.finished(Self.windows, id: "620", title: "Portal 2", store: .steam)
+        let first = try XCTUnwrap(ratings.draft)
+        first.rating = 5
+        first.comment = "Smooth"
+        await ratings.send(first)
+
+        var updated = Self.windows
+        updated.voile = "v26.3.0-14"
+        ratings.finished(updated, id: "620", title: "Portal 2", store: .steam)
+        let draft = try XCTUnwrap(ratings.draft)
+        XCTAssertEqual(draft.run.reviewId, first.run.reviewId)
+        XCTAssertEqual(draft.run.voile, updated.voile)
+        XCTAssertEqual(draft.rating, 0)
+        XCTAssertEqual(draft.comment, "")
+        ratings.draft = nil
+        let reopened = CompatibilityRatings(defaults: fixture.defaults)
+        reopened.finished(updated, id: "620", title: "Portal 2", store: .steam)
+        XCTAssertNil(reopened.draft)
+    }
+
+    func testObeliskChangePromptsOnlyAfterOneStar() async throws {
+        let fixture = StorefrontsFixture()
+        defer { fixture.finish() }
+        let sent = fixture.sent
+        let original = CompatibilityRatings(defaults: fixture.defaults, obeliskVersion: "1.0", submit: { await sent.add($0) })
+        let updated = CompatibilityRatings(defaults: fixture.defaults, obeliskVersion: "1.1")
+        for rating in 0...5 {
+            let id = String(rating)
+            original.finished(Self.windows, id: id, title: "Game", store: .steam)
+            let first = try XCTUnwrap(original.draft)
+            if rating == 0 {
+                original.draft = nil
+            } else {
+                first.rating = rating
+                first.comment = "Old review"
+                await original.send(first)
+            }
+
+            updated.finished(Self.windows, id: id, title: "Game", store: .steam)
+            let run = try XCTUnwrap(updated.lastRun(first.run.game))
+            XCTAssertEqual(run.obeliskVersion, "1.1")
+            XCTAssertEqual(run.reviewId, first.run.reviewId)
+            XCTAssertEqual(updated.draft != nil, rating == 1, "Previous rating: \(rating)")
+            XCTAssertEqual(run.rating, rating == 1 ? 0 : rating)
+            XCTAssertEqual(run.comment, rating >= 2 ? "Old review" : nil)
+            updated.draft = nil
+            updated.finished(Self.windows, id: id, title: "Game", store: .steam)
+            XCTAssertNil(updated.draft)
+        }
+    }
+
+    func testSkippingNewSettingsKeepsTheLastVoteForTheNextObeliskVersion() async throws {
+        let fixture = StorefrontsFixture()
+        defer { fixture.finish() }
+        let sent = fixture.sent
+        let ratings = CompatibilityRatings(defaults: fixture.defaults, obeliskVersion: "1.0", submit: { await sent.add($0) })
+        ratings.finished(Self.windows, id: "620", title: "Portal 2", store: .steam)
+        let first = try XCTUnwrap(ratings.draft)
+        first.rating = 1
+        await ratings.send(first)
+        var changed = Self.windows
+        changed.launchOptions.renderPercent = 100
+        ratings.finished(changed, id: "620", title: "Portal 2", store: .steam)
+        ratings.draft = nil
+
+        let reopened = CompatibilityRatings(defaults: fixture.defaults, obeliskVersion: "1.0")
+        reopened.finished(changed, id: "620", title: "Portal 2", store: .steam)
+        XCTAssertNil(reopened.draft)
+
+        let updated = CompatibilityRatings(defaults: fixture.defaults, obeliskVersion: "2.0", submit: { await sent.add($0) })
+        updated.finished(changed, id: "620", title: "Portal 2", store: .steam)
+        let draft = try XCTUnwrap(updated.draft)
+        XCTAssertEqual(draft.rating, 0)
+        draft.rating = 2
+        await updated.send(draft)
+        let next = CompatibilityRatings(defaults: fixture.defaults, obeliskVersion: "3.0")
+        next.finished(changed, id: "620", title: "Portal 2", store: .steam)
+        XCTAssertNil(next.draft)
+        XCTAssertEqual(next.lastRun(first.run.game)?.rating, 2)
     }
 
     func testOptOutStillAllowsManualNativeRatingsAndNeverOffersAddedGames() async throws {
