@@ -124,24 +124,16 @@ pub trait Provider: Clone + std::fmt::Debug + PartialEq + Eq + Send + Sync + 'st
     fn orphaned(record: &mut Record<Self>, owned: bool);
 }
 
-/// What a session's game did once it ran: for how long, how smoothly, how it
-/// ended and what ran it. Obelisk reports it when the player shares game
-/// performance.
+/// A completed run. Duration and exit details stay local.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Played {
     pub seconds: u64,
-    pub frames: crate::metal_hud::Frames,
-    /// Absent when a signal ended the game.
     pub exit_code: Option<i32>,
     pub exit_signal: Option<i32>,
-    /// The player quit or stopped the game from Obelisk.
     pub ended_by_obelisk: bool,
-    /// What ran a Windows game; absent for a Mac one.
-    pub engine: Option<crate::wine::Engine>,
-    /// The graphics backend a Windows game ran with, as its launch settings
-    /// picked it; absent for a Mac one.
-    pub graphics: Option<crate::wine::Graphics>,
-    /// The Voile release a Windows game ran in.
+    /// The resolved options the player can rate. A native game has no Wine
+    /// choices. Older supervisors did not record options at all.
+    pub launch_options: Option<crate::launch_settings::Choices>,
     pub voile: Option<String>,
 }
 

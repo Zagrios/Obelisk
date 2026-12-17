@@ -7,7 +7,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-/// Mach9 0.8.0 requires macOS 27, including its Wine loader.
+/// The Mach9 Wine loader bundled with Voile requires macOS 27.
 pub(super) fn supported() -> bool {
     static SUPPORTED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
         Command::new("/usr/sbin/sysctl")

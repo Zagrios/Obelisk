@@ -94,6 +94,8 @@ pub enum Failure {
     Preferences,
     Unsupported,
     Conflict,
+    /// Distinct save names would share a single local file.
+    AmbiguousPaths,
     Storage,
     Ownership,
     Recovery,
@@ -132,6 +134,7 @@ impl Failure {
                 "backend.steam.cloud.unsupported"
             }
             Self::Conflict => "backend.steam.cloud.conflict",
+            Self::AmbiguousPaths => Step::Paths.key(),
             Self::Storage => "backend.steam.cloud.storage",
             Self::Ownership => "backend.steam.cloud.ownership",
             Self::Recovery => "backend.steam.cloud.recovery",
@@ -267,6 +270,7 @@ mod tests {
             (Failure::Authentication, Kind::Denied),
             (Failure::Cancelled, Kind::Cancelled),
             (Failure::Storage, Kind::Blocking),
+            (Failure::AmbiguousPaths, Kind::Blocking),
             (Failure::Ownership, Kind::Blocking),
             (Failure::Recovery, Kind::Blocking),
             (Failure::Busy, Kind::Blocking),

@@ -123,6 +123,7 @@ impl sync::Failure for Failure {
             Self::Authentication => Kind::Denied,
             Self::Cancelled => Kind::Cancelled,
             Self::Storage
+            | Self::AmbiguousPaths
             | Self::Ownership
             | Self::Recovery
             | Self::Busy
@@ -254,7 +255,13 @@ impl<R: CloudRemote> Storefront for Adapter<R> {
         if listing.steam_id != self.credentials.steam_id || listing.app_id != self.config.app_id {
             return Err(Failure::Authentication);
         }
+        self.step = Step::Paths;
         let context = self.context_mut()?;
+        // Offline capture uses this listing even if the connection drops
+        // before the verified read. Keep the last usable names on a clash.
+        if context.listing.files != listing.files && vault.local().is_some() {
+            context.projection(vault.local())?.managed(&listing.files)?;
+        }
         context.listing = listing;
         context.save()?;
         self.preferences(cm, vault).await

@@ -75,8 +75,7 @@ final class StorefrontsFixture {
     let xbox: XboxModel
     let app: AppModel
 
-    static let mac = MacHardware(chip: "Apple M2 Pro", model: "Mac14,12", memoryGB: 32, gpuCores: 19,
-                                 macOSVersion: "27.0")
+    static let mac = MacHardware(chip: "Apple M2 Pro", model: "Mac14,12", macOSVersion: "27.0")
 
     init(_ setup: Setup = Setup()) {
         let root = FileManager.default.temporaryDirectory.appending(path: "ObeliskStorefronts-\(UUID().uuidString)")
@@ -200,7 +199,9 @@ final class StorefrontsFixture {
             downloads: DownloadsModel(backend: FakeDownloads(), defaults: defaults),
             gamesFolder: GamesFolderModel(library: root, backend: FakeGamesFolder(path: gamesFolder),
                                           workspace: NotificationCenter()),
-            performance: PerformanceReports(isEnabled: true, mac: Self.mac) { await sent.add($0) },
+            ratings: CompatibilityRatings(defaults: defaults, mac: Self.mac, load: { [] },
+                                          loadReviews: { _, _ in RatingPage(reviews: [], next: nil) },
+                                          submit: { await sent.add($0) }),
             support: SupportModel(defaults: defaults, stars: { nil }, members: { nil }),
             thermal: ThermalLog(snapshot: { ThermalSnapshot(thermalState: .nominal, lowPowerMode: false, onBattery: false) },
                                 write: { thermalLines.values.append($0) })
@@ -231,10 +232,13 @@ actor LoginAttempts {
     func record() { count += 1 }
 }
 
-/// The performance reports Obelisk sent.
+/// The ratings the player chose to send.
 actor SentReports {
-    private(set) var reports: [SessionReport] = []
-    func add(_ report: SessionReport) { reports.append(report) }
+    private(set) var reports: [CompatibilityReview] = []
+    func add(_ report: CompatibilityReview) -> CompatibilityScore {
+        reports.append(report)
+        return CompatibilityScore(game: report.game, slug: "test", rating: Double(report.rating), count: 1)
+    }
 }
 
 /// A Steam account's session: its library and profile, and how many times it

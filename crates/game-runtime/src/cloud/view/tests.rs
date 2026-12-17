@@ -155,7 +155,7 @@ impl Remote for FakeRemote {
     type Listing = FakeListing;
     const JOURNAL: &'static str = "fake-cloud";
 
-    async fn list(&mut self) -> Result<FakeListing, Failed> {
+    async fn list(&mut self, _: Option<&Manifest>) -> Result<FakeListing, Failed> {
         self.lists += 1;
         Ok(listing(&self.files, self.revision))
     }

@@ -22284,214 +22284,1115 @@
         }
       }
     },
-    "ui.game.metric.expected_fps": {
+    "ui.rating.compatibility": {
       "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "ERWARTETE FPS"
+            "value": "Kompatibilität"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "EXPECTED FPS"
+            "value": "Compatibility"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "FPS ESPERADOS"
+            "value": "Compatibilidad"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "FPS ATTENDUS"
+            "value": "Compatibilité"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "FPS ATTESI"
+            "value": "Compatibilità"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "予想FPS"
+            "value": "互換性"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "FPS ESPERADO"
+            "value": "Compatibilidade"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "预期 FPS"
+            "value": "兼容性"
           }
         }
       }
     },
-    "ui.game.metric.expected_fps_value": {
+    "ui.rating.empty": {
       "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "≈ %@"
+            "value": "Unbewertet"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "≈ %@"
+            "value": "No ratings"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "≈ %@"
+            "value": "Sin valorar"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "≈ %@"
+            "value": "Aucun avis"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "≈ %@"
+            "value": "Nessun voto"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "≈ %@"
+            "value": "未評価"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "≈ %@"
+            "value": "Sem avaliações"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "≈ %@"
+            "value": "暂无评分"
           }
         }
       }
     },
-    "ui.game.metric.expected_fps_value_other_chip": {
+    "ui.rating.rate": {
       "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "≈ %1$@ auf %2$@"
+            "value": "Bewerten"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "≈ %1$@ on %2$@"
+            "value": "Rate"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "≈ %1$@ en %2$@"
+            "value": "Valorar"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "≈ %1$@ sur %2$@"
+            "value": "Noter"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "≈ %1$@ su %2$@"
+            "value": "Valuta"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "≈ %1$@（%2$@）"
+            "value": "評価する"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "≈ %1$@ em %2$@"
+            "value": "Avaliar"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "≈ %1$@（%2$@）"
+            "value": "评分"
           }
         }
       }
     },
-    "ui.game.metric.expected_fps_help": {
+    "ui.rating.count": {
       "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Der Median aus %1$@ Sitzungen, die Obelisk-Spieler auf %2$@ gespielt haben. Klicken Sie, um alle Chips auf getobelisk.app zu sehen."
+            "value": "Bewertungen: %lld"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The median of %1$@ sessions Obelisk players played on %2$@. Click to see every chip on getobelisk.app."
+            "value": "Ratings: %lld"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "La mediana de %1$@ sesiones jugadas por jugadores de Obelisk en %2$@. Haz clic para ver todos los chips en getobelisk.app."
+            "value": "Valoraciones: %lld"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "La médiane de %1$@ parties jouées par des joueurs d'Obelisk sur %2$@. Cliquez pour voir toutes les puces sur getobelisk.app."
+            "value": "Nombre d’avis : %lld"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "La mediana di %1$@ sessioni giocate dai giocatori di Obelisk su %2$@. Clicca per vedere tutti i chip su getobelisk.app."
+            "value": "Valutazioni: %lld"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Obeliskのプレイヤーが%2$@でプレイした%1$@回のセッションの中央値です。クリックすると、getobelisk.appですべてのチップを確認できます。"
+            "value": "評価件数：%lld"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "A mediana de %1$@ sessões jogadas por jogadores do Obelisk em %2$@. Clique para ver todos os chips em getobelisk.app."
+            "value": "Avaliações: %lld"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Obelisk 玩家在 %2$@ 上进行的 %1$@ 次游戏会话的中位数。点按可在 getobelisk.app 上查看所有芯片。"
+            "value": "评分数：%lld"
+          }
+        }
+      }
+    },
+    "ui.rating.question": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wie gut lief das Spiel auf deinem Mac?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How well did this game run on your Mac?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Qué tal funcionó el juego en tu Mac?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comment ce jeu tourne-t-il sur votre Mac ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Come ha funzionato il gioco sul tuo Mac?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "お使いのMacでどの程度快適に動作しましたか？"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Como o jogo rodou no seu Mac?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这款游戏在你的 Mac 上运行得怎么样？"
+          }
+        }
+      }
+    },
+    "ui.rating.choose": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wähle 1 bis 5 Sterne"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a rating from 1 to 5"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elige una puntuación del 1 al 5"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choisissez une note de 1 à 5"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scegli un voto da 1 a 5"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1〜5で評価してください"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolha uma nota de 1 a 5"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请选择 1 到 5 星"
+          }
+        }
+      }
+    },
+    "ui.rating.broken": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Startet nicht"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Won’t start"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No arranca"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ne démarre pas"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non si avvia"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "起動しない"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não inicia"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法启动"
+          }
+        }
+      }
+    },
+    "ui.rating.poor": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Startet, aber unspielbar"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starts but is unplayable"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arranca, pero no se puede jugar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Démarre, mais reste injouable"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Si avvia ma non è giocabile"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "起動するがプレイできない"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inicia, mas não dá para jogar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以启动，但无法游玩"
+          }
+        }
+      }
+    },
+    "ui.rating.playable": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mit Problemen spielbar"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Playable with issues"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jugable con problemas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jouable avec des problèmes"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giocabile con problemi"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "問題はあるがプレイ可能"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jogável com problemas"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以游玩，但有问题"
+          }
+        }
+      }
+    },
+    "ui.rating.good": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Läuft gut mit kleinen Problemen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Runs well with minor issues"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Funciona bien con problemas menores"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fonctionne bien malgré quelques soucis"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Funziona bene con problemi minori"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "軽微な問題はあるが快適"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Roda bem com pequenos problemas"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行良好，有少量小问题"
+          }
+        }
+      }
+    },
+    "ui.rating.perfect": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Läuft einwandfrei"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Runs perfectly"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Funciona perfectamente"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fonctionne parfaitement"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Funziona perfettamente"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "問題なく動作する"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Roda perfeitamente"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行完美"
+          }
+        }
+      }
+    },
+    "ui.rating.comment": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kommentar (optional)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comment (optional)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comentario (opcional)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Commentaire (facultatif)"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Commento (facoltativo)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コメント（任意）"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comentário (opcional)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "评论（可选）"
+          }
+        }
+      }
+    },
+    "ui.rating.list": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kompatibilitätsbewertungen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compatibility ratings"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Valoraciones de compatibilidad"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avis de compatibilité"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Valutazioni di compatibilità"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "互換性の評価"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avaliações de compatibilidade"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "兼容性评分"
+          }
+        }
+      }
+    },
+    "ui.rating.edit": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bewertung ändern"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit rating"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Editar valoración"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modifier mon avis"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modifica voto"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "評価を編集"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Editar avaliação"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修改评分"
+          }
+        }
+      }
+    },
+    "ui.rating.more": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mehr anzeigen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show more ratings"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ver más valoraciones"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voir plus d’avis"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostra altre valutazioni"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "評価をもっと見る"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ver mais avaliações"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看更多评分"
+          }
+        }
+      }
+    },
+    "ui.rating.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Bewertungen konnten nicht geladen werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t load ratings."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se han podido cargar las valoraciones."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible de charger les avis."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossibile caricare le valutazioni."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "評価を読み込めませんでした。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível carregar as avaliações."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法加载评分。"
+          }
+        }
+      }
+    },
+    "ui.rating.first": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sei der Erste, der diese Version nach dem Spielen bewertet."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Be the first to rate this version after playing."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sé la primera persona en valorar esta versión después de jugar."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Après une partie, donnez le premier avis sur cette version."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dopo aver giocato, lascia la prima valutazione per questa versione."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プレイしたら、このバージョンに最初の評価を投稿しましょう。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Depois de jogar, deixe a primeira avaliação desta versão."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "游玩后，抢先为这个版本评分。"
+          }
+        }
+      }
+    },
+    "ui.rating.sos": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mit SOS kannst du die Spielprotokolle prüfen und separat senden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use SOS to review and send the game logs separately."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usa SOS para revisar y enviar los registros del juego por separado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avec SOS, vous pouvez vérifier les logs du jeu et les envoyer séparément."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Con SOS puoi controllare i log del gioco e inviarli separatamente."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SOS でゲームのログを確認し、評価とは別に送信できます。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use o SOS para revisar e enviar os logs do jogo separadamente."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 SOS 查看并单独发送游戏日志。"
+          }
+        }
+      }
+    },
+    "ui.rating.privacy": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beim Senden werden deine Bewertung, dein Kommentar, Chip, Softwareversionen und Starteinstellungen auf getobelisk.app veröffentlicht. Eigene Argumente bleiben privat."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending makes your rating, comment, chip, software versions and launch settings public through getobelisk.app. Custom arguments stay private."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Al enviar, se publican en getobelisk.app tu valoración, comentario, chip, versiones de software y ajustes de inicio. Los argumentos personalizados siguen siendo privados."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En envoyant cet avis, vous rendez publics votre note, votre commentaire, le modèle de puce, les versions logicielles et les réglages de lancement sur getobelisk.app. Les arguments personnalisés restent privés."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Con l’invio, voto, commento, chip, versioni software e impostazioni di avvio diventano pubblici su getobelisk.app. Gli argomenti personalizzati restano privati."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "送信すると、評価、コメント、チップ、ソフトウェアのバージョン、起動設定がgetobelisk.appで公開されます。カスタム引数は公開されません。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ao enviar, sua avaliação, comentário, chip, versões de software e configurações de inicialização ficam públicos no getobelisk.app. Os argumentos personalizados continuam privados."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发送后，评分、评论、芯片、软件版本和启动设置将在 getobelisk.app 上公开。自定义参数仍为私密信息。"
+          }
+        }
+      }
+    },
+    "ui.settings.rating_prompts": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nach Kompatibilitätsbewertungen fragen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask for compatibility ratings"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pedir valoraciones de compatibilidad"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proposer de noter la compatibilité"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chiedi valutazioni di compatibilità"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "互換性の評価を依頼"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pedir avaliações de compatibilidade"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "询问兼容性评分"
+          }
+        }
+      }
+    },
+    "ui.settings.rating_prompts_description": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nach dem ersten Spielen und bei geänderten Starteinstellungen. Nur gesendete Bewertungen werden geteilt."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask after the first run and when launch settings change. Only ratings you send are shared."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Después del primer uso y al cambiar los ajustes de inicio. Solo se comparten las valoraciones que envíes."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Après le premier essai et quand les réglages de lancement changent. Seuls les avis que vous envoyez sont partagés."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dopo il primo avvio e quando cambiano le impostazioni di avvio. Solo le valutazioni inviate vengono condivise."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "初回プレイ後と起動設定の変更後に確認します。送信した評価のみが共有されます。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Após a primeira partida e quando os ajustes de inicialização mudarem. Só as avaliações enviadas são compartilhadas."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "首次游玩和更改启动设置后询问。仅分享你主动发送的评价。"
           }
         }
       }
@@ -24645,112 +25546,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "更新一经发布即下载，每次一款游戏。无论来自哪个商店，只要有游戏正在运行，更新都会等待，进行中的更新会在之后继续。关闭后，游戏会在您启动时更新。"
-          }
-        }
-      }
-    },
-    "ui.settings.share_performance": {
-      "extractionState": "manual",
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Spielleistung teilen"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Share game performance"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Compartir el rendimiento de los juegos"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Partager les performances des jeux"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Condividi le prestazioni dei giochi"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ゲームのパフォーマンスを共有"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Compartilhar o desempenho dos jogos"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "分享游戏性能"
-          }
-        }
-      }
-    },
-    "ui.settings.share_performance_description": {
-      "extractionState": "manual",
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sendet beim Beenden eines Spiels dessen Bildrate, wie es beendet wurde und den Chip Ihres Macs an getobelisk.app, wo zu sehen ist, wie jedes Spiel auf jedem Mac läuft. Nichts davon identifiziert Sie."
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When a game closes, sends its frame rate, how it ended and your Mac's chip to getobelisk.app, which shows how each game runs on each Mac. Nothing in it identifies you."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cuando se cierra un juego, envía su velocidad de fotogramas, cómo terminó y el chip de tu Mac a getobelisk.app, que muestra cómo funciona cada juego en cada Mac. Nada de ello te identifica."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quand un jeu se ferme, envoie sa fréquence d'images, la façon dont il s'est terminé et la puce de votre Mac à getobelisk.app, qui montre comment chaque jeu tourne sur chaque Mac. Rien de tout cela ne vous identifie."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quando un gioco si chiude, invia il suo frame rate, come è finito e il chip del tuo Mac a getobelisk.app, che mostra come gira ogni gioco su ogni Mac. Nulla di ciò che invia ti identifica."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ゲームの終了時に、フレームレート、終了の状況、お使いのMacのチップをgetobelisk.appに送信します。このサイトでは、各ゲームがそれぞれのMacでどのように動作するかを確認できます。個人を特定できる情報は含まれません。"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quando um jogo é fechado, envia a taxa de quadros, como ele terminou e o chip do seu Mac para getobelisk.app, que mostra como cada jogo roda em cada Mac. Nada disso identifica você."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "游戏关闭时，将其帧率、结束方式和您 Mac 的芯片发送到 getobelisk.app，该网站会展示每款游戏在每种 Mac 上的运行情况。其中不含任何可识别您身份的信息。"
           }
         }
       }

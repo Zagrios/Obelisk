@@ -1249,6 +1249,31 @@ fn a_chosen_engine_needs_no_profile() {
 }
 
 #[test]
+fn a_rating_keeps_effective_controls_but_no_free_text() {
+    let settings = Settings {
+        arguments: vec!["-secret".into()],
+        profile_arguments: vec!["-profile".into()],
+        variables: BTreeMap::from([("PRIVATE".into(), "secret".into())]),
+        executable: Some("private.exe".into()),
+        render_percent: 66,
+        frame_cap: Some(60),
+        low_latency: true,
+        ..Settings::default()
+    };
+    let options = settings.rating_options();
+    assert_eq!(options.engine, Some(settings.engine));
+    assert_eq!(options.graphics, Some(settings.graphics));
+    assert_eq!(options.render_percent, Some(66));
+    assert_eq!(options.frame_cap, Some(60));
+    assert!(options.low_latency);
+    assert_eq!(options.arguments, None);
+    let json = serde_json::to_string(&options).unwrap();
+    for private in ["secret", "private.exe", "-profile", "PRIVATE"] {
+        assert!(!json.contains(private));
+    }
+}
+
+#[test]
 fn mach9_is_opt_in_and_xbox_keeps_an_engine_with_its_runtime() {
     let pick = Choices {
         engine: Some(Engine::Arm64),

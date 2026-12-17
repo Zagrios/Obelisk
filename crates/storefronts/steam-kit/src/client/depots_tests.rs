@@ -1213,6 +1213,72 @@ mod download {
     }
 
     #[tokio::test]
+    async fn a_launch_recovers_the_game_script_when_a_dlc_lists_its_own_depot() {
+        let cdn = holding(&[
+            Held::data(101, 1001, GAME)
+                .with_file("game.exe", b"program")
+                .with_file("InstallScript.vdf", b"script"),
+            Held::data(DLC, 1002, GAME),
+        ]);
+        let mut world = World::new(
+            vec![
+                windows_game(GAME, "Game")
+                    .depot(windows_depot(101).manifest(1001))
+                    .depots_in_dlc(&[DLC])
+                    .install_script("installscript.vdf"),
+                AppSpec::new(DLC, "Expansion")
+                    .dlc_of(GAME)
+                    .depot(windows_depot(DLC).dlc(DLC).manifest(1002)),
+            ],
+            vec![PackageSpec::new(1, &[GAME, DLC], &[101])],
+        );
+        world.cdn_host = cdn.host().into();
+        let (client, mut steam) = Steam::account_reaching(world, reaching(&[&cdn])).await;
+        let parent = tempfile::tempdir().unwrap();
+        let receipt = download(&client, &mut steam, GAME, Platform::Windows, parent.path())
+            .await
+            .unwrap();
+        assert_eq!(recorded(&receipt), [(101, 1001), (DLC, 1002)]);
+        let path = Path::new(&receipt.directory);
+        let list = path.join(crate::install_script::LIST);
+        let before = requests(&cdn);
+
+        // A new session knows nothing of the DLC. An up-to-date list needs
+        // only the game's fresh launch information.
+        let (client, mut steam) = Steam::account_reaching(steam.world, reaching(&[&cdn])).await;
+        steam
+            .during(client.launch_plan(GAME, Platform::Windows, path))
+            .await
+            .unwrap();
+        assert_eq!(steam.app_queries(), [vec![GAME]]);
+
+        std::fs::write(&list, "").unwrap();
+        steam.forget_requests();
+        steam
+            .during(client.launch_plan(GAME, Platform::Windows, path))
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&list).unwrap(), "InstallScript.vdf");
+        assert_eq!(steam.app_queries(), [vec![GAME], vec![DLC]]);
+        assert_eq!(requests(&cdn), before);
+
+        // A newer DLC manifest still invalidates the proof for this receipt.
+        steam.world.replace_app(
+            AppSpec::new(DLC, "Expansion")
+                .dlc_of(GAME)
+                .depot(windows_depot(DLC).dlc(DLC).manifest(1003)),
+        );
+        let (client, mut steam) = Steam::account_reaching(steam.world, reaching(&[&cdn])).await;
+        std::fs::write(&list, "").unwrap();
+        steam
+            .during(client.launch_plan(GAME, Platform::Windows, path))
+            .await
+            .unwrap();
+        assert!(std::fs::read(&list).unwrap().is_empty());
+        assert_eq!(requests(&cdn), before);
+    }
+
+    #[tokio::test]
     async fn a_pics_install_script_in_an_unselected_depot_is_not_listed() {
         let cdn = holding(&[Held::data(101, 1001, GAME).with_file("game.exe", b"program")]);
         let (client, mut steam) = account_served_by(&cdn).await;

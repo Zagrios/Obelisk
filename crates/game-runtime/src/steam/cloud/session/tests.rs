@@ -426,9 +426,8 @@ async fn windows_sdk_names_round_trip_through_the_native_index_without_creating_
     assert!(game.cloud.file("settings/slot.bin").is_none());
 }
 
-#[tokio::test]
-async fn windows_separators_never_turn_two_cloud_keys_into_one_local_save() {
-    for (metadata, first, second) in [
+fn windows_aliases() -> [(CloudMetadata, &'static str, &'static str); 3] {
+    [
         (
             rules(&[("quota", "100000"), ("maxnumfiles", "4")]),
             r"settings\slot.bin",
@@ -444,7 +443,12 @@ async fn windows_separators_never_turn_two_cloud_keys_into_one_local_save() {
             r"Settings\slot.bin",
             "settings/SLOT.bin",
         ),
-    ] {
+    ]
+}
+
+#[tokio::test]
+async fn windows_separators_never_turn_two_cloud_keys_into_one_local_save() {
+    for (metadata, first, second) in windows_aliases() {
         let mut game = SteamGame::game();
         game.config.prefix = Some(game.config.root.with_file_name("prefix"));
         game.cloud.set_metadata(Some(metadata));
@@ -454,6 +458,52 @@ async fn windows_separators_never_turn_two_cloud_keys_into_one_local_save() {
         assert_eq!(failure.key(), "backend.steam.cloud.paths");
         assert_eq!(game.cloud.downloads(), 0);
         assert_eq!(game.cloud.uploads(), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_new_cloud_key_cannot_take_over_an_archived_save_between_syncs() {
+    for (metadata, first, second) in windows_aliases() {
+        let mut game = SteamGame::game();
+        game.config.prefix = Some(game.config.root.with_file_name("prefix"));
+        game.cloud.set_metadata(Some(metadata));
+        game.cloud.publish_for(first, b"elsewhere", 1);
+        let path = {
+            let mut sync = game.open();
+            sync.maintain(&no_other_session).await.unwrap();
+            sync.store().native_storage().unwrap();
+            sync.store().context.as_ref().unwrap().bindings[first]
+                .path
+                .clone()
+        };
+        fs::write(&path, b"here").unwrap();
+        game.cloud.rename(first, second);
+
+        for _ in 0..2 {
+            let failure = game.open().maintain(&no_other_session).await.unwrap_err();
+            assert!(matches!(failure, Failure::AmbiguousPaths));
+            assert_eq!(failure.key(), "backend.steam.cloud.paths");
+            assert_eq!(game.cloud.downloads(), 1);
+            assert_eq!(game.cloud.uploads(), 0);
+            assert_eq!(fs::read(&path).unwrap(), b"here");
+            assert!(game.cloud.file(first).is_none());
+            assert_eq!(game.cloud.file(second).unwrap(), b"elsewhere");
+            let (store, vault) = game.adapter();
+            let archived = vault.local().unwrap();
+            assert_eq!(archived.0.len(), 1);
+            assert_eq!(
+                vault.read_content(&archived.0[first]).unwrap(),
+                b"elsewhere"
+            );
+            let context = store.context().unwrap();
+            assert_eq!(context.listing.files[0].name, first);
+            assert_eq!(context.bindings[first].path, path);
+        }
+
+        game.cloud.rename(second, first);
+        game.open().maintain(&no_other_session).await.unwrap();
+        assert_eq!(game.cloud.file(first).unwrap(), b"here");
+        assert_eq!(game.cloud.uploads(), 1);
     }
 }
 

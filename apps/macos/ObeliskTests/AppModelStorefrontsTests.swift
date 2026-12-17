@@ -891,16 +891,17 @@ final class AppModelStorefrontsTests: XCTestCase {
         XCTAssertEqual(fixture.thermalLines.values.last?.hasPrefix("game ended"), true)
     }
 
-    // MARK: Performance reports
+    // MARK: Compatibility ratings
 
-    func testEachStorefrontsEndedGameIsReportedUnderItsStoreWithTheTitleItsLibraryKnowsIt() async throws {
+    func testOnlyExplicitRatingsAreSentUnderEachStorefrontsIDAndTitle() async throws {
         let fixture = StorefrontsFixture(.init(steam: [StorefrontsFixture.portal], epic: [StorefrontsFixture.epicGame()],
-                                               gog: [StorefrontsFixture.gogGame()]))
+                                               gog: [StorefrontsFixture.gogGame()], xbox: [StorefrontsFixture.xboxGame()]))
         defer { fixture.finish() }
         await fixture.signIn()
-        let played = GamePlayed(seconds: 2410, frames: 140_321, medianFps: 58.2, low1pctFps: 41, hitches: 3,
-                                exitCode: 0, exitSignal: nil, endedByObelisk: false, engine: "linux",
-                                graphics: "d3dmetal", voile: "v26.3.0-13")
+        let ratings = fixture.app.ratings
+        let played = GamePlayed(launchOptions: LaunchChoices(engine: .linux, graphics: .dxmt, rayTracing: false,
+                                                              renderPercent: 100, scrollPercent: 100, gameMode: true),
+                                voile: "v26.3.0-13")
         func end(_ state: GameSessionState, on fake: FakeSessions) {
             var ended = state
             ended.phase = .finished
@@ -914,6 +915,7 @@ final class AppModelStorefrontsTests: XCTestCase {
         fixture.steamSessions.refresh()
         fixture.epicSessions.refresh()
         await drainMainQueue(times: 5)
+        XCTAssertNil(ratings.draft)
         let unknown = await fixture.sent.reports
         XCTAssertTrue(unknown.isEmpty, "A game its library does not know has no title to report")
 
@@ -924,16 +926,28 @@ final class AppModelStorefrontsTests: XCTestCase {
         fixture.steamSessions.refresh()
         fixture.epicSessions.refresh()
         fixture.gogSessions.refresh()
-        try await eventually { await fixture.sent.reports.count == 3 }
+        end(.xbox(), on: fixture.xboxSessions.fake)
+        fixture.xboxSessions.refresh()
+        let automatic = await fixture.sent.reports
+        XCTAssertTrue(automatic.isEmpty)
+        for _ in 1...4 {
+            let draft = try XCTUnwrap(ratings.draft)
+            draft.rating = 4
+            await ratings.send(draft)
+            ratings.presentNext()
+        }
+        XCTAssertNil(ratings.draft)
 
         let reports = await fixture.sent.reports
-        let byStore = Dictionary(uniqueKeysWithValues: reports.map { ($0.store, $0) })
-        XCTAssertEqual(byStore["steam"]?.storeGameID, "620")
-        XCTAssertEqual(byStore["steam"]?.gameName, "Portal 2")
-        XCTAssertEqual(byStore["epic"]?.storeGameID, "one", "Epic names a game by its app name")
-        XCTAssertEqual(byStore["epic"]?.gameName, "Epic One")
-        XCTAssertEqual(byStore["gog"]?.storeGameID, "1207658924")
-        XCTAssertEqual(byStore["gog"]?.gameName, "GOG One")
-        XCTAssertEqual(Set(byStore.keys), ["steam", "epic", "gog"])
+        let byStore = Dictionary(uniqueKeysWithValues: reports.map { ($0.game.store, $0) })
+        XCTAssertEqual(byStore["steam"]?.game.id, "620")
+        XCTAssertEqual(byStore["steam"]?.name, "Portal 2")
+        XCTAssertEqual(byStore["epic"]?.game.id, "one", "Epic names a game by its app name")
+        XCTAssertEqual(byStore["epic"]?.name, "Epic One")
+        XCTAssertEqual(byStore["gog"]?.game.id, "1207658924")
+        XCTAssertEqual(byStore["gog"]?.name, "GOG One")
+        XCTAssertEqual(byStore["xbox"]?.game.id, "BQVQTL3PCH05")
+        XCTAssertEqual(byStore["xbox"]?.name, "Xbox One")
+        XCTAssertEqual(Set(byStore.keys), ["steam", "epic", "gog", "xbox"])
     }
 }

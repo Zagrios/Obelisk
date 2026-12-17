@@ -89,6 +89,13 @@ impl FakeSteamCloud {
         state.change_number += 1;
     }
 
+    pub(crate) fn rename(&self, from: &str, to: &str) {
+        let mut state = self.state.lock().unwrap();
+        let file = state.files.remove(from).unwrap();
+        assert!(state.files.insert(to.into(), file).is_none());
+        state.change_number += 1;
+    }
+
     pub(crate) fn set_metadata(&self, metadata: Option<CloudMetadata>) {
         self.state.lock().unwrap().metadata = metadata;
     }

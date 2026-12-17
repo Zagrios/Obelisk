@@ -8,8 +8,6 @@
 
 /* Begin PBXBuildFile section */
 		016CDD4F01CA11E5ED771418 /* EpicKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = A723841678981CE2F86D0E9A /* EpicKeychain.swift */; };
-		01B0BAD8AC5542C383FBCD99 /* PerformanceReportsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EFDB7A53D56AC5DBAF68DFF /* PerformanceReportsTests.swift */; };
-		01C8D856E96DD6CD8CD5F3DE /* PerformanceEstimates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DC759FD0238E580F0191E23 /* PerformanceEstimates.swift */; };
 		04767C894B3CAE4266D2E075 /* SteamLoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94FC6A066FC924074EF9F63F /* SteamLoginView.swift */; };
 		055D79426D54ACA5D6884DF8 /* SupportModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC94087B2F5AD02239559901 /* SupportModelTests.swift */; };
 		06A2E7B35FF8CDD974CB154C /* HomeShelvesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 772284AC32E9CF1E955A5C2C /* HomeShelvesTests.swift */; };
@@ -33,6 +31,7 @@
 		33CB96E3E7250B898694FA28 /* SteamGameDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C60D88956954A74B9CC854 /* SteamGameDetailView.swift */; };
 		34FC96E769D81044D6BA1273 /* StorefrontCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51DD68C9B33BB10A1D2F2FDB /* StorefrontCards.swift */; };
 		36F0A07D909FF709C62C5973 /* LibraryHero.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FDED2B2372EFFDD897E0FC3 /* LibraryHero.swift */; };
+		37B952E4C6457DB0EEA344C0 /* CompatibilitySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DCC8A7010EE2FB33AB33F44 /* CompatibilitySheet.swift */; };
 		37DFA75619548460A3E61675 /* GogModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F342192BE655D715D208BD7D /* GogModel.swift */; };
 		395761DBFFB6CA6EA7FBB1A3 /* EpicWebAuthenticationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4136776D42036B28DFCDB629 /* EpicWebAuthenticationTests.swift */; };
 		39B1B4E5087FA23CC466DEA6 /* ObeliskSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5271F60D2C7C0F3C9E5EF44 /* ObeliskSheet.swift */; };
@@ -42,7 +41,6 @@
 		400F8AB3C3AE298C8761FD92 /* EpicRememberedSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 781A7D748C7BB86682260DC0 /* EpicRememberedSessionTests.swift */; };
 		4153837C806F2E9BC86213F5 /* SteamModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DDA40BCB74AB6466C8480A8 /* SteamModel.swift */; };
 		415CE09DDD5ED80B438A96FD /* ReleaseReturnTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF5193B362F24F655E0D4E9E /* ReleaseReturnTests.swift */; };
-		41E3F4EE847FD70B01ABF63A /* PerformanceReports.swift in Sources */ = {isa = PBXBuildFile; fileRef = A012110E8261B945C6400232 /* PerformanceReports.swift */; };
 		42455932F61279F55993DB23 /* AddedProgramsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAA2C84144FC2C5DC099E64D /* AddedProgramsModel.swift */; };
 		42C503113D9A38FD621CA278 /* SteamGameRequests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A046C384B58E0E92CD7FB47F /* SteamGameRequests.swift */; };
 		43CAE19668DAA8FBC62A12D8 /* StorefrontRowsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29799AD08F09DCB017E281C4 /* StorefrontRowsTests.swift */; };
@@ -82,6 +80,7 @@
 		7A65A948ACCB6685A0BA00A4 /* LocalizationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04A9D5D2D4BBF0AD6BA1087F /* LocalizationTests.swift */; };
 		7C165285457F3900CE588BD4 /* GamesFolderModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFF31ECAA1C46BF665BF6888 /* GamesFolderModelTests.swift */; };
 		7D62B6B1DD86C8784CD942FB /* AddProgramSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCAF1B2AD81CDCFF41B00356 /* AddProgramSheet.swift */; };
+		82E15F3C59434AE112FAB1C1 /* CompatibilityRatingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91D91908AE463F0FD6D0A7D8 /* CompatibilityRatingsTests.swift */; };
 		8438FCE1DB21CB76FE81BA19 /* SupportModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2182A659693F0D9BE3426E5A /* SupportModel.swift */; };
 		8448D779F833EB8A9FBFCAC6 /* FakeInstallations.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAB2A93A1E1E6028B8B03C93 /* FakeInstallations.swift */; };
 		88BC05B9F0A049AA41CD7719 /* MarkdownText.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9C5FB359C495A6AE2FBC0B2 /* MarkdownText.swift */; };
@@ -109,6 +108,7 @@
 		A2210D74547E905120C4951B /* SteamLibraryArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DCDABB4E653E2BC71E1DBA8 /* SteamLibraryArtwork.swift */; };
 		A2489C873151BD8B8D8B1746 /* StorefrontSortPopoverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C51BBFA5B0466D8EBD4376B /* StorefrontSortPopoverTests.swift */; };
 		A36434FAE650B3C10F4BB67F /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = A81C3CDA0864A7B9D92047F9 /* Localizable.xcstrings */; };
+		A487C8A3BA5C374821B9ACFE /* MacHardware.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FAD58E9A69D81F27F4AACB7 /* MacHardware.swift */; };
 		A798CF83144BC714FCDD4B5E /* L10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B7436ED3349489C9B7701E9 /* L10n.swift */; };
 		A825F027C9D69C539AF0EC57 /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69A52CBDF11147EF8F197B50 /* SidebarView.swift */; };
 		A89CEDB9D81E67E0B302B247 /* FriendsPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAD9C2A5BE6895E16311595E /* FriendsPresentationTests.swift */; };
@@ -165,6 +165,7 @@
 		E416B019B13CD50583F8A869 /* OverlaySteamPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB56EAA78506F58CD007C4AD /* OverlaySteamPages.swift */; };
 		E42A1A8223F43533E66A83AD /* AddedArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFD5C9F60D44B8116E12C341 /* AddedArtwork.swift */; };
 		E5331EB8D6D8B5E980F31475 /* SupportSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBAA0CD97D82EE9E60BFD1BA /* SupportSheet.swift */; };
+		E57B4725FA6432DC29A1930C /* CompatibilityRatings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44DCC3423C462B62AC4A3D20 /* CompatibilityRatings.swift */; };
 		E82D1E0B87ABC4C3B6227BC6 /* GameOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EF7FBF80230D766B29E0046 /* GameOverlayView.swift */; };
 		E8A2FC1AE5CC9CB81D3F5FB0 /* SteamInviteNotifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C14FE47CD2D41668ED13588 /* SteamInviteNotifier.swift */; };
 		E8B9DF1A5C3098A3F2C6719C /* ObeliskApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD235A942C8DFCAA1ED0EBE4 /* ObeliskApp.swift */; };
@@ -219,7 +220,6 @@
 		15F3297FD4BFB48F4C62413B /* GameOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameOverlay.swift; sourceTree = "<group>"; };
 		1614CF7FBF3DDD00B5219A01 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		1D5405CB088EA19AD505B1A0 /* FriendsPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendsPanel.swift; sourceTree = "<group>"; };
-		1DC759FD0238E580F0191E23 /* PerformanceEstimates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerformanceEstimates.swift; sourceTree = "<group>"; };
 		2182A659693F0D9BE3426E5A /* SupportModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupportModel.swift; sourceTree = "<group>"; };
 		26271A38AE614A8FF717BBEE /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		2678704B6E887A4E1BD40552 /* MarkdownTextTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownTextTests.swift; sourceTree = "<group>"; };
@@ -243,12 +243,12 @@
 		3C3B2AB2EE55B5D748B66466 /* StorefrontLibraryFilterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorefrontLibraryFilterTests.swift; sourceTree = "<group>"; };
 		3C4EC52AA5CAB971287DAE38 /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
 		3E5DE05340A2B62BB37C9B82 /* AccountSlotFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSlotFixtures.swift; sourceTree = "<group>"; };
-		3EFDB7A53D56AC5DBAF68DFF /* PerformanceReportsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerformanceReportsTests.swift; sourceTree = "<group>"; };
 		4024CE602258C52687872633 /* CloudIndicatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudIndicatorTests.swift; sourceTree = "<group>"; };
 		40D38B649E55B64C5CEDFA36 /* DownloadsModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadsModelTests.swift; sourceTree = "<group>"; };
 		4117CD7152C87E19201CA0F9 /* EpicPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpicPresentationTests.swift; sourceTree = "<group>"; };
 		4136776D42036B28DFCDB629 /* EpicWebAuthenticationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpicWebAuthenticationTests.swift; sourceTree = "<group>"; };
 		4329F982BE8407C4E28417B8 /* OnlineStatusChoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnlineStatusChoice.swift; sourceTree = "<group>"; };
+		44DCC3423C462B62AC4A3D20 /* CompatibilityRatings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompatibilityRatings.swift; sourceTree = "<group>"; };
 		45A1D760D0A711F14D7D5347 /* ReleaseReturn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReleaseReturn.swift; sourceTree = "<group>"; };
 		4773A183BA103C16DCCF99BE /* SteamCloudModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteamCloudModelTests.swift; sourceTree = "<group>"; };
 		47939AD0E720E95F3632E442 /* SteamArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteamArtwork.swift; sourceTree = "<group>"; };
@@ -267,6 +267,7 @@
 		5A93224C60170D9DC5BE88E6 /* GamePageControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GamePageControls.swift; sourceTree = "<group>"; };
 		5AD23BF622C3531766016692 /* XboxGameDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XboxGameDetailView.swift; sourceTree = "<group>"; };
 		5D959CDD795E6B0BF162B9CF /* LibrarySection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySection.swift; sourceTree = "<group>"; };
+		5FAD58E9A69D81F27F4AACB7 /* MacHardware.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacHardware.swift; sourceTree = "<group>"; };
 		6065CF30EEBD01C8C123E72B /* EpicFriendsIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpicFriendsIntegrationTests.swift; sourceTree = "<group>"; };
 		65508813D23BE1945B9257C8 /* BugReportsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BugReportsTests.swift; sourceTree = "<group>"; };
 		65D7B961D611935E491DAAB4 /* LibraryTile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryTile.swift; sourceTree = "<group>"; };
@@ -289,12 +290,14 @@
 		772284AC32E9CF1E955A5C2C /* HomeShelvesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeShelvesTests.swift; sourceTree = "<group>"; };
 		781A7D748C7BB86682260DC0 /* EpicRememberedSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpicRememberedSessionTests.swift; sourceTree = "<group>"; };
 		7B0FDD9052AEAC88BF8E1B11 /* EpicIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpicIntegrationTests.swift; sourceTree = "<group>"; };
+		7DCC8A7010EE2FB33AB33F44 /* CompatibilitySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompatibilitySheet.swift; sourceTree = "<group>"; };
 		7EF6516996EFE0D729DCF40E /* ObeliskStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObeliskStyle.swift; sourceTree = "<group>"; };
 		7F0CE8B761A14CEF0AE08EF9 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		823595F73643BECD79DA124E /* GameAchievementsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameAchievementsView.swift; sourceTree = "<group>"; };
 		848352AF08AFDB94B4332D09 /* StorefrontAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorefrontAccount.swift; sourceTree = "<group>"; };
 		859EE14F261D8FD0DEFBCC1C /* GameInstallationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameInstallationManager.swift; sourceTree = "<group>"; };
 		8B20627E357FFAEBA65BACEF /* CoverShelf.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverShelf.swift; sourceTree = "<group>"; };
+		91D91908AE463F0FD6D0A7D8 /* CompatibilityRatingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompatibilityRatingsTests.swift; sourceTree = "<group>"; };
 		9345789C463FC7413F7CCB38 /* WebAccountFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebAccountFixtures.swift; sourceTree = "<group>"; };
 		94FC6A066FC924074EF9F63F /* SteamLoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteamLoginView.swift; sourceTree = "<group>"; };
 		98896818E177E50643B725E4 /* SteamChatTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteamChatTests.swift; sourceTree = "<group>"; };
@@ -303,7 +306,6 @@
 		9C9DC6CA30F14C8BB08C1729 /* GameAboutSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameAboutSection.swift; sourceTree = "<group>"; };
 		9DCDABB4E653E2BC71E1DBA8 /* SteamLibraryArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteamLibraryArtwork.swift; sourceTree = "<group>"; };
 		9EB612BA8C395689CF8A5500 /* ThermalLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThermalLog.swift; sourceTree = "<group>"; };
-		A012110E8261B945C6400232 /* PerformanceReports.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerformanceReports.swift; sourceTree = "<group>"; };
 		A046C384B58E0E92CD7FB47F /* SteamGameRequests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteamGameRequests.swift; sourceTree = "<group>"; };
 		A105DED14DC36F95DB734C31 /* EpicGameDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpicGameDetailView.swift; sourceTree = "<group>"; };
 		A129A43C5EAD3C0C5B2EC53B /* LibraryCoverCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryCoverCard.swift; sourceTree = "<group>"; };
@@ -512,6 +514,7 @@
 			isa = PBXGroup;
 			children = (
 				6AC1669AF812D0030EAEAE29 /* BugReportSheet.swift */,
+				7DCC8A7010EE2FB33AB33F44 /* CompatibilitySheet.swift */,
 				671E6DBCB5F68AC4C9553B75 /* GameDetailPage.swift */,
 				584FCCA9C21BB96C1A1AED7C /* GameVersions.swift */,
 				FE8EB5C271B1F9B9BD2E0BD2 /* LaunchSettingsSheet.swift */,
@@ -545,6 +548,7 @@
 				33402992E2BE7F752EAEFFF9 /* AppAppearance.swift */,
 				49248047556E326B522E5CE9 /* BugReports.swift */,
 				0972C37E6066B1BD402A0C44 /* CloudModel.swift */,
+				44DCC3423C462B62AC4A3D20 /* CompatibilityRatings.swift */,
 				FAF73BDBA41BEE185C11F0A2 /* DownloadsModel.swift */,
 				2C2249CAA2BF6A77AF8E4C67 /* EpicModel.swift */,
 				A725C09D79F7AAE15FF19636 /* FriendsPresentation.swift */,
@@ -558,9 +562,8 @@
 				F342192BE655D715D208BD7D /* GogModel.swift */,
 				EE0F686CB722D6757F5466EC /* LaunchHistory.swift */,
 				5D959CDD795E6B0BF162B9CF /* LibrarySection.swift */,
+				5FAD58E9A69D81F27F4AACB7 /* MacHardware.swift */,
 				4329F982BE8407C4E28417B8 /* OnlineStatusChoice.swift */,
-				1DC759FD0238E580F0191E23 /* PerformanceEstimates.swift */,
-				A012110E8261B945C6400232 /* PerformanceReports.swift */,
 				3C0880046EB4E1E1E0E37E50 /* RememberedSession.swift */,
 				FA8AA40F77D5B08D2F79B1B1 /* RosettaModel.swift */,
 				AC8F8335F19E94B8A9966344 /* SteamChatModel.swift */,
@@ -648,6 +651,7 @@
 				B54E7E0E34135C2C899C048C /* AppModelTests.swift */,
 				65508813D23BE1945B9257C8 /* BugReportsTests.swift */,
 				4024CE602258C52687872633 /* CloudIndicatorTests.swift */,
+				91D91908AE463F0FD6D0A7D8 /* CompatibilityRatingsTests.swift */,
 				40D38B649E55B64C5CEDFA36 /* DownloadsModelTests.swift */,
 				A8B31EA27EBFCBF55111A574 /* EpicAuthorizationCallbackTests.swift */,
 				D2EC897F76968FDA3509B281 /* EpicCloudTests.swift */,
@@ -677,7 +681,6 @@
 				2678704B6E887A4E1BD40552 /* MarkdownTextTests.swift */,
 				B4347FC7F335A33E5ABE7D49 /* MultipleAccountsTests.swift */,
 				12C56B06797D5F214584CF38 /* OnlineStatusTests.swift */,
-				3EFDB7A53D56AC5DBAF68DFF /* PerformanceReportsTests.swift */,
 				BF5193B362F24F655E0D4E9E /* ReleaseReturnTests.swift */,
 				E662559B21CC42584F60119C /* RunningGameAcrossStorefrontsTests.swift */,
 				F17790D9EF310DDE4575244C /* StableScroller.swift */,
@@ -953,6 +956,7 @@
 				D2B777736CACE64774C38376 /* AppModelTests.swift in Sources */,
 				466AAAF79F3062826801EC3F /* BugReportsTests.swift in Sources */,
 				58051F6838D9275B09507C87 /* CloudIndicatorTests.swift in Sources */,
+				82E15F3C59434AE112FAB1C1 /* CompatibilityRatingsTests.swift in Sources */,
 				F0659BEF43036151114C0AAD /* DownloadsModelTests.swift in Sources */,
 				48E773255F143848FF3BC492 /* EpicAuthorizationCallbackTests.swift in Sources */,
 				19A33D41514A29A9ED178097 /* EpicCloudTests.swift in Sources */,
@@ -982,7 +986,6 @@
 				D5BF97F85976EEE31C65AB71 /* MarkdownTextTests.swift in Sources */,
 				EA727189983CF34181EA18C8 /* MultipleAccountsTests.swift in Sources */,
 				D0AC93670710CB0E7354B1AD /* OnlineStatusTests.swift in Sources */,
-				01B0BAD8AC5542C383FBCD99 /* PerformanceReportsTests.swift in Sources */,
 				415CE09DDD5ED80B438A96FD /* ReleaseReturnTests.swift in Sources */,
 				CDF8DD2EAFA4E435260B3351 /* RunningGameAcrossStorefrontsTests.swift in Sources */,
 				5ABAD13D6634706AC072D391 /* StableScroller.swift in Sources */,
@@ -1030,6 +1033,8 @@
 				B3B05906FF7E3CA901417773 /* CachedArtwork.swift in Sources */,
 				FFA164D07D4F94ADA7C57693 /* CloudIndicator.swift in Sources */,
 				5D721DE96425D4812689BD9E /* CloudModel.swift in Sources */,
+				E57B4725FA6432DC29A1930C /* CompatibilityRatings.swift in Sources */,
+				37B952E4C6457DB0EEA344C0 /* CompatibilitySheet.swift in Sources */,
 				90FDA129C02A8FA8F7AAE4E0 /* CoverShelf.swift in Sources */,
 				CADC5B4394E0297C83B5AC4B /* DeveloperModals.swift in Sources */,
 				B054D7C98424EC9C22FA2854 /* DownloadsModel.swift in Sources */,
@@ -1078,6 +1083,7 @@
 				36F0A07D909FF709C62C5973 /* LibraryHero.swift in Sources */,
 				C30672EF4297252D52DBD1A4 /* LibrarySection.swift in Sources */,
 				2D9F4C074E2AD68BB3D5FE19 /* LibraryTile.swift in Sources */,
+				A487C8A3BA5C374821B9ACFE /* MacHardware.swift in Sources */,
 				88BC05B9F0A049AA41CD7719 /* MarkdownText.swift in Sources */,
 				D8BD905FF798431822DA706E /* NetworkPath.swift in Sources */,
 				E8B9DF1A5C3098A3F2C6719C /* ObeliskApp.swift in Sources */,
@@ -1088,8 +1094,6 @@
 				700FF48AD7E6DE6E81888F59 /* OnlineStatusChoice.swift in Sources */,
 				0747E1014E1E96FF6514AD2D /* OtherView.swift in Sources */,
 				E416B019B13CD50583F8A869 /* OverlaySteamPages.swift in Sources */,
-				01C8D856E96DD6CD8CD5F3DE /* PerformanceEstimates.swift in Sources */,
-				41E3F4EE847FD70B01ABF63A /* PerformanceReports.swift in Sources */,
 				2E17983ED86D4A8BDAE5F62A /* ReleaseReturn.swift in Sources */,
 				90F186AD582F8B291ADD3F9C /* RememberedSession.swift in Sources */,
 				2777146C9AFA065E8DB52F2C /* RootView.swift in Sources */,

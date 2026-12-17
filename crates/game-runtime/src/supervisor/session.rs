@@ -758,13 +758,15 @@ async fn run<L: Launch>(
             );
             service
         });
-    // Metal reports the game's frames to its log, and shows them over the
-    // game only to a player who asked in its launch settings.
-    let shown = wine.is_some_and(|wine| wine.settings.performance_hud);
-    prepared.environment.extend(
-        crate::metal_hud::environment(shown)
-            .map(|(name, value)| (name.to_owned(), value.to_owned())),
-    );
+    if wine
+        .as_ref()
+        .is_some_and(|wine| wine.settings.performance_hud)
+    {
+        prepared.environment.extend(
+            crate::metal_hud::environment()
+                .map(|(name, value)| (name.to_owned(), value.to_owned())),
+        );
+    }
     let _ = session.launched.set(super::quit::Game {
         environment: target.environment.clone(),
         installation: target.installation.clone(),
@@ -853,30 +855,20 @@ async fn run<L: Launch>(
     // What a Force Quit kills after the game is gone before its saves are
     // read.
     session.forced().await;
-    let played = if started {
-        let log = target.log.clone();
-        let frames = tokio::task::spawn_blocking(move || {
-            log.map(|log| crate::metal_hud::read(&log))
-                .unwrap_or_default()
-        })
-        .await
-        .unwrap_or_default();
-        let wine = session.wine.get().cloned().flatten();
-        Some(Played {
-            seconds,
-            frames,
-            exit_code: status.code(),
-            exit_signal: std::os::unix::process::ExitStatusExt::signal(&status),
-            ended_by_obelisk: session.ended_by_obelisk.load(Ordering::Acquire),
-            graphics: wine.as_ref().map(|wine| wine.settings.graphics),
-            voile: wine
-                .as_ref()
-                .and_then(|wine| crate::voile::release_of(&wine.runtime)),
-            engine: wine.map(|wine| wine.settings.engine),
-        })
-    } else {
-        None
-    };
+    let played = started.then(|| Played {
+        seconds,
+        exit_code: status.code(),
+        exit_signal: std::os::unix::process::ExitStatusExt::signal(&status),
+        ended_by_obelisk: session.ended_by_obelisk.load(Ordering::Acquire),
+        launch_options: Some(
+            wine.as_ref()
+                .map(|config| config.settings.rating_options())
+                .unwrap_or_default(),
+        ),
+        voile: wine
+            .as_ref()
+            .and_then(|config| crate::voile::release_of(&config.runtime)),
+    });
     // After exit every write is best effort: finalization always runs, and a
     // success never turns into a failure.
     let _ = session.update(|r| {

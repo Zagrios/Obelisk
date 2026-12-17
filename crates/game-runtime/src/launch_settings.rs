@@ -113,6 +113,26 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The effective controls for a compatibility rating. Never copy free-form
+    /// arguments, paths or environment variables into the session record.
+    pub(crate) fn rating_options(&self) -> Choices {
+        Choices {
+            arguments: None,
+            engine: Some(self.engine),
+            graphics: Some(self.graphics),
+            ray_tracing: Some(self.options.ray_tracing),
+            compatibility: self.compatibility,
+            render_percent: Some(self.render_percent),
+            metalfx_spatial: self.metalfx_spatial,
+            low_latency: self.low_latency,
+            emulate_modes: self.emulate_modes,
+            scroll_percent: Some(self.scroll_percent),
+            performance_hud: self.performance_hud,
+            game_mode: Some(self.game_mode),
+            frame_cap: self.frame_cap,
+        }
+    }
+
     /// Whether its backend takes `option` on its engine; none does in
     /// compatibility mode.
     pub(crate) fn takes(&self, option: GraphicsOption) -> bool {
