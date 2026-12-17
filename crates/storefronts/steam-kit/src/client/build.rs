@@ -36,11 +36,8 @@ const SKIPPED_REDISTRIBUTABLES: RangeInclusive<u32> = 229_000..=229_012;
 /// What a pick of a native Mac build read, by depot and manifest.
 pub(super) type Kept = HashMap<(u32, u64), CachedManifest>;
 
-/// Names one immutable build: its app, and the manifest of each depot a
-/// download installs, in the order it installs them. A pick files its verdict
-/// and what it read under it, and the download takes them back by it. It
-/// carries no Platform: a game whose two builds share every depot names both
-/// alike. Not Steam's `buildid`.
+/// The app and its depot manifests in installation order. Two platforms
+/// that share all their depots have the same revision.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Revision {
     app_id: u32,
@@ -108,7 +105,7 @@ impl<'a> Selection<'a> {
                 .iter()
                 .any(|depot| depot.os_list.iter().any(|os| os == PLATFORM.name(platform)))
             && !(platform == Platform::Windows
-                && crate::launch::configuration(app, platform).is_some())
+                && crate::launch::configuration_on(app, owned, platform, branch).is_some())
         {
             return selected(Vec::new());
         }

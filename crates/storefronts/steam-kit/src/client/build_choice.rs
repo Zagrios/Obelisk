@@ -18,6 +18,19 @@ use crate::{
     content::{CancelToken, DepotFiles, DepotSource},
 };
 
+/// A DLC can change which program Steam starts without adding a depot.
+/// A native verdict belongs to that program at this revision.
+pub(super) type MacKey = (Revision, String);
+
+pub(super) fn mac_program<'a>(
+    app: &'a AppInfo,
+    owned: &ContentLicenses,
+    branch: Option<&str>,
+) -> Option<&'a str> {
+    crate::launch::configuration_on(app, owned, Platform::Mac, branch)
+        .map(|config| config.executable.as_str())
+}
+
 /// The account's licenses and a game's PICS metadata, from which both of
 /// its builds are selected.
 #[derive(Clone)]
@@ -48,7 +61,7 @@ pub(super) struct OwnedApp<'a> {
 
 impl GameBuilds for OwnedApp<'_> {
     type Build = Licensed;
-    type Key = Revision;
+    type Key = MacKey;
     type Kept = Kept;
     type Error = ClientError;
     /// Steam's errors tell a refusal apart wherever they arise.
@@ -65,10 +78,10 @@ impl GameBuilds for OwnedApp<'_> {
 
     /// A build without a Mac launch configuration has no program to read,
     /// so it keeps no verdict.
-    async fn key(&self, mac: &Licensed) -> Result<Option<Revision>, ClientError> {
-        if crate::launch::configuration_on(&mac.app, Platform::Mac, self.branch).is_none() {
+    async fn key(&self, mac: &Licensed) -> Result<Option<MacKey>, ClientError> {
+        let Some(program) = mac_program(&mac.app, &mac.owned, self.branch) else {
             return Ok(None);
-        }
+        };
         let selection = Selection::on(
             &mac.app,
             &mac.owned,
@@ -77,7 +90,7 @@ impl GameBuilds for OwnedApp<'_> {
             self.branch,
         );
         let resolved = self.client.build_of(selection).await?;
-        Ok(Some(resolved.revision()))
+        Ok(Some((resolved.revision(), program.to_owned())))
     }
 
     /// The build's program and the Steam API library beside it, as a launch
@@ -88,10 +101,7 @@ impl GameBuilds for OwnedApp<'_> {
         mac: &Licensed,
         cancel: &CancelToken,
     ) -> Result<Inspection<Kept>, ClientError> {
-        let Some(executable) =
-            crate::launch::configuration_on(&mac.app, Platform::Mac, self.branch)
-                .map(|config| config.executable.clone())
-        else {
+        let Some(executable) = mac_program(&mac.app, &mac.owned, self.branch) else {
             return Ok(Inspection::no_program());
         };
         let (client, app) = (self.client, &*mac.app);
@@ -131,7 +141,7 @@ impl GameBuilds for OwnedApp<'_> {
             files[depot].read(file, bytes, cancel)
         };
         let launch = Launch {
-            executable: &executable,
+            executable,
             libraries: &["libsteam_api.dylib"],
         };
         let verdict = Verdict::of(&listing, launch, read).await?;

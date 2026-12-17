@@ -39,8 +39,8 @@ mod cloud;
 mod depots_tests;
 mod installed_app;
 
-use build::{Kept, PreparedDepot, Revision, Selection};
-use build_choice::{Licensed, OwnedApp};
+use build::{Kept, PreparedDepot, Selection};
+use build_choice::{Licensed, MacKey, OwnedApp, mac_program};
 pub use installed_app::{AppDepot, InstalledApp};
 
 pub use obelisk_core::{installation::TransferProgress, transfer::TransferState};
@@ -232,7 +232,7 @@ pub struct Client {
     app_infos: Mutex<HashMap<u32, (Instant, Arc<AppInfo>)>>,
     /// Each Mac build's verdict, and the depot manifests the last native one
     /// read, by depot and manifest, which its installation starts from.
-    build_choice: BuildChoice<Revision, Kept>,
+    build_choice: BuildChoice<MacKey, Kept>,
     downloads: Transfers<TransferProgress>,
     /// The session's own token, to ask Steam for web access tokens.
     refresh_token: String,
@@ -829,7 +829,8 @@ impl Client {
         }
         let app = Arc::new(self.cm.app_info(app_id).await?);
         self.remember_app(&app);
-        let plan = crate::launch::plan(&app, platform, receipt.branch.as_deref(), directory)?;
+        let plan =
+            crate::launch::plan(&app, &owned, platform, receipt.branch.as_deref(), directory)?;
         if let Some(script) = app.install_script(platform)
             && let Some(mut list) = install_script::missing_from(directory, &script)
             && let Some(name) = self
@@ -1166,10 +1167,11 @@ impl Client {
             cancel.check()?;
             let build = self.build_of(selection).await?;
             let mut depots = build.prepare(&self.cm, cancel).await?;
-            // The manifests the build's pick read, kept under the build's
-            // revision.
             if platform == Platform::Mac
-                && let Some(mut picked) = self.build_choice.take(&build.revision())
+                && let Some(program) = mac_program(&app, &owned, branch)
+                && let Some(mut picked) = self
+                    .build_choice
+                    .take(&(build.revision(), program.to_owned()))
             {
                 for depot in &mut depots {
                     depot.picked = picked.remove(&(depot.depot_id, depot.manifest_id));

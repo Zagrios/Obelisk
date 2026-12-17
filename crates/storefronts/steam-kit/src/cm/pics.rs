@@ -275,6 +275,8 @@ pub struct LaunchConfig {
     /// space-separated, such as a development build's program; none for an
     /// option of every branch.
     pub beta_key: Option<String>,
+    /// The DLC the account must own for Steam to offer this program.
+    pub required_dlc: Option<u32>,
 }
 
 fn string_at(tree: &kv::Kv, path: &[&str]) -> String {
@@ -376,7 +378,18 @@ pub(super) fn parse_app(app_id: u32, bytes: &[u8]) -> Result<AppInfo, CmError> {
             if executable.is_empty() {
                 continue;
             }
+            // A malformed requirement must not make a test build public.
+            let required_dlc = match launch.at(&["config", "ownsdlc"]) {
+                None => None,
+                Some(kv::Kv::Value(id)) if matches!(id.trim(), "" | "0") => None,
+                Some(kv::Kv::Value(id)) => {
+                    let Ok(id) = id.trim().parse() else { continue };
+                    Some(id)
+                }
+                Some(kv::Kv::Object(_)) => continue,
+            };
             launch_configs.push(LaunchConfig {
+                required_dlc,
                 executable,
                 arguments: string_at(launch, &["arguments"]),
                 working_directory: string_at(launch, &["workingdir"]),
@@ -548,6 +561,64 @@ mod tests {
         assert!(common_app(r#""name" "Kept Home" "exfgls" "1""#).excluded_from_sharing());
         assert!(!common_app(r#""name" "Lendable" "exfgls" "0""#).excluded_from_sharing());
         assert!(!common_app(r#""name" "Lendable""#).excluded_from_sharing());
+    }
+
+    #[test]
+    fn a_malformed_dlc_requirement_skips_only_that_launch_option() {
+        let app = parse_app(
+            42,
+            br#""appinfo" { "config" { "launch" {
+            "0" { "executable" "test.exe" "config" { "ownsdlc" "invalid" } }
+            "1" { "executable" "other.exe" "config" { "ownsdlc" {} } }
+            "2" { "executable" "game.exe" "config" { "ownsdlc" "0" } }
+        } } }"#,
+        )
+        .unwrap();
+        assert_eq!(app.launch_configs.len(), 1);
+        assert_eq!(app.launch_configs[0].executable, "game.exe");
+        assert_eq!(app.launch_configs[0].required_dlc, None);
+    }
+
+    #[test]
+    fn back_4_blood_starts_the_retail_program_instead_of_the_dlc_only_test_build() {
+        let app = parse_app(
+            924970,
+            br#""appinfo" {
+            "appid" "924970"
+            "config" { "launch" {
+                "0" {
+                    "executable" "Gobi-Win64-Test.exe" "type" "option1"
+                    "arguments" "-SaveToUserDir -NOSCREENMESSAGES"
+                    "config" { "oslist" "windows" "ownsdlc" "1142380" }
+                }
+                "8" {
+                    "executable" "Back4Blood.exe" "type" "option1"
+                    "config" { "oslist" "windows" "osarch" "64" }
+                }
+            } }
+        }"#,
+        )
+        .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("Back4Blood.exe"), b"fixture").unwrap();
+        let mut owned = ContentLicenses::default();
+        owned.apps.insert(app.app_id);
+        let launch = |licenses: &ContentLicenses| {
+            crate::launch::plan(&app, licenses, Platform::Windows, None, root.path()).unwrap()
+        };
+        let plan = launch(&owned);
+        assert!(plan.target.executable.ends_with("Back4Blood.exe"));
+        assert!(plan.target.arguments.is_empty());
+
+        std::fs::write(root.path().join("Gobi-Win64-Test.exe"), b"fixture").unwrap();
+        assert_eq!(launch(&owned), plan);
+        owned.apps.insert(1142380);
+        let test = launch(&owned);
+        assert!(test.target.executable.ends_with("Gobi-Win64-Test.exe"));
+        assert_eq!(
+            test.target.arguments,
+            ["-SaveToUserDir", "-NOSCREENMESSAGES"]
+        );
     }
 
     #[test]

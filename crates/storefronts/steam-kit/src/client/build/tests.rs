@@ -291,6 +291,7 @@ fn launch(executable: &str, kind: &str) -> crate::cm::LaunchConfig {
         os_list: Vec::new(),
         os_arch: None,
         beta_key: None,
+        required_dlc: None,
     }
 }
 
