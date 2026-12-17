@@ -8,6 +8,8 @@ import Observation
 final class SteamLibraryArtwork {
     /// A game PICS has not told of yet has none.
     private(set) var games: [UInt32: SteamGameArtwork] = [:]
+    /// Games whose PICS metadata declares Steam Workshop support.
+    private(set) var workshopApps: Set<UInt32> = []
 
     @ObservationIgnored private var loadID: UUID?
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -47,6 +49,10 @@ final class SteamLibraryArtwork {
                     result.compactMap { game in game.artwork.map { (game.appId, $0) } }
                 ) { _, loaded in loaded }
                 if merged != self.games { self.games = merged }
+                let loadedWorkshop = Set(result.filter(\.hasWorkshop).map(\.appId))
+                if !loadedWorkshop.isSubset(of: self.workshopApps) {
+                    self.workshopApps.formUnion(loadedWorkshop)
+                }
             }
         }
     }
@@ -69,5 +75,6 @@ final class SteamLibraryArtwork {
     func reset() {
         cancel()
         games.removeAll()
+        workshopApps.removeAll()
     }
 }

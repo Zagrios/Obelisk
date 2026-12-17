@@ -10,6 +10,40 @@ extension SteamSessionProtocol {
     func acquisitions() async throws -> [UInt32: UInt64] { [:] }
     func versions(appId: UInt32, language: String, platform: GamePlatform) async throws -> [OfferedVersion] { [] }
     func webCookies() async throws -> [SteamWebCookie] { [] }
+    func workshopSubscribed(appId: UInt32, libraryDir: String) async throws -> [WorkshopItemInfo] { [] }
+    func workshopBrowse(
+        appId: UInt32,
+        search: String,
+        sort: WorkshopSortOrder,
+        page: UInt32,
+        libraryDir: String
+    ) async throws -> WorkshopBrowsePage {
+        WorkshopBrowsePage(total: 0, items: [])
+    }
+    func workshopItemDetails(
+        appId: UInt32,
+        publishedFileIds: [UInt64],
+        libraryDir: String
+    ) async throws -> [WorkshopItemInfo] { [] }
+    func workshopSubscribe(
+        appId: UInt32,
+        publishedFileId: UInt64,
+        libraryDir: String
+    ) async throws -> WorkshopItemInfo {
+        throw CocoaError(.featureUnsupported)
+    }
+    func workshopUnsubscribe(appId: UInt32, publishedFileId: UInt64, libraryDir: String) async throws {}
+    func workshopSync(appId: UInt32, libraryDir: String) async throws -> WorkshopSyncSummary {
+        WorkshopSyncSummary(
+            appId: appId,
+            subscribedCount: 0,
+            installedCount: 0,
+            downloadedCount: 0,
+            updatedCount: 0,
+            removedCount: 0,
+            failedCount: 0
+        )
+    }
     #if DEBUG
     func cloudAutocloudMetadata() async throws -> String {
         throw CocoaError(.featureUnsupported)

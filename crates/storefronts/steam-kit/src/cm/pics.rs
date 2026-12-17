@@ -51,8 +51,38 @@ impl AppInfo {
             icon_hash: self.common("icon").unwrap_or_default().to_owned(),
             last_played: 0,
             playtime_minutes: 0,
-            record: serde_json::Value::Null,
+            record: if self.has_workshop() {
+                serde_json::json!({ "has_workshop": true })
+            } else {
+                serde_json::Value::Null
+            },
         })
+    }
+
+    /// Whether PICS declares Steam Workshop support (`category_30` or `workshopdepot`).
+    pub fn has_workshop(&self) -> bool {
+        let root = self.tree.get("appinfo").unwrap_or(&self.tree);
+        let has_cat_30 = root
+            .at(&["common", "category", "category_30"])
+            .and_then(kv::Kv::text)
+            == Some("1");
+        let has_depot = root
+            .at(&["depots", "workshopdepot"])
+            .and_then(kv::Kv::text)
+            .and_then(|s| s.parse::<u32>().ok())
+            .is_some_and(|id| id != 0);
+        has_cat_30 || has_depot
+    }
+
+    /// The depot ID storing Workshop UGC for this app (`depots.workshopdepot`
+    /// when declared, otherwise `app_id` itself).
+    pub fn workshop_depot(&self) -> u32 {
+        let root = self.tree.get("appinfo").unwrap_or(&self.tree);
+        root.at(&["depots", "workshopdepot"])
+            .and_then(kv::Kv::text)
+            .and_then(|s| s.parse::<u32>().ok())
+            .filter(|&id| id != 0)
+            .unwrap_or(self.app_id)
     }
 
     /// Whether its publisher keeps the game out of Family Sharing, which

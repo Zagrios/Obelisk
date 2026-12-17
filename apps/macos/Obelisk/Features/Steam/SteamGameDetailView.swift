@@ -22,7 +22,10 @@ struct SteamGameDetailView: View {
             game: game,
             context: context,
             size: sizeText,
-            showsUnplayed: true
+            showsUnplayed: true,
+            showsWorkshop: model.hasWorkshop(game),
+            primaryTabTitle: L10n.string("ui.game.news"),
+            primaryTabSymbol: "newspaper"
         ) {
             if model.isLoadingDetails {
                 ProgressView(L10n.string("ui.steam.finding_files")).controlSize(.small)
@@ -36,7 +39,9 @@ struct SteamGameDetailView: View {
             }
 
             GameOperationStatus(installations: installations, game: game.appId)
-
+        } workshop: {
+            SteamWorkshopView(model: model, game: game)
+        } content: {
             newsSection
         }
     }

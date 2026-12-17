@@ -195,6 +195,7 @@ mod tests {
             diagnostics: temporary.path().into(),
             steam_api: Some(temporary.path().join("libsteam_api.dylib")),
             wine: None,
+            workshop: None,
             home: temporary.path().into(),
             app_id: 1030300,
         };

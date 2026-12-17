@@ -5,14 +5,21 @@ import SwiftUI
 /// launch row and metrics beside the cover, then what only the storefront shows.
 /// Opened from the library, the page reveals itself around the cover flying
 /// in: the artwork settles, then the header and the content rise.
-struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, Content: View>: View {
+struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, Status: View, Workshop: View, Content: View>: View {
     @Bindable var model: Model
     let game: Model.Game
     let size: String?
     /// Whether a game never played says so, rather than showing no last
     /// played date and no playtime.
     let showsUnplayed: Bool
+    /// Whether the Workshop tab is shown beside the primary section.
+    let showsWorkshop: Bool
+    /// Title & SF Symbol for the primary section when the Workshop switcher is shown.
+    let primaryTabTitle: String
+    let primaryTabSymbol: String
     private let context: GamePageContext<HeroArtwork, Cover>
+    private let status: Status
+    private let workshop: Workshop
     private let content: Content
     @State private var appeared = false
     /// The launch settings sheet of the installed Windows build, while open.
@@ -20,6 +27,7 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
     /// The Versions sheet of the build the page shows, while open.
     @State private var versions: GameVersionsModel?
     @State private var isCompact = false
+    @State private var detailTab: GameDetailTab = .storefront
     @Environment(\.gameTransition) private var transition
     @Environment(\.storefrontBar) private var bar
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -37,6 +45,11 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         context: GamePageContext<HeroArtwork, Cover>,
         size: String?,
         showsUnplayed: Bool = false,
+        showsWorkshop: Bool = false,
+        primaryTabTitle: String = L10n.string("ui.game.about"),
+        primaryTabSymbol: String = "info.circle",
+        @ViewBuilder status: () -> Status,
+        @ViewBuilder workshop: () -> Workshop,
         @ViewBuilder content: () -> Content
     ) {
         self.model = model
@@ -44,9 +57,34 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         self.context = context
         self.size = size
         self.showsUnplayed = showsUnplayed
+        self.showsWorkshop = showsWorkshop
+        self.primaryTabTitle = primaryTabTitle
+        self.primaryTabSymbol = primaryTabSymbol
+        self.status = status()
+        self.workshop = workshop()
         self.content = content()
     }
 
+    init(
+        model: Model,
+        game: Model.Game,
+        context: GamePageContext<HeroArtwork, Cover>,
+        size: String?,
+        showsUnplayed: Bool = false,
+        @ViewBuilder content: () -> Content
+    ) where Status == EmptyView, Workshop == EmptyView {
+        self.init(
+            model: model,
+            game: game,
+            context: context,
+            size: size,
+            showsUnplayed: showsUnplayed,
+            showsWorkshop: false,
+            status: { EmptyView() },
+            workshop: { EmptyView() },
+            content: content
+        )
+    }
     private var installations: GameInstallations<Model.Store> { model.installations }
     private var name: String { game.title }
 
@@ -94,6 +132,9 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         .onAppear {
             appeared = true
             ratings?.refresh()
+        }
+        .onChange(of: game.id) { _, _ in
+            detailTab = .storefront
         }
         .sheet(isPresented: $achievements.isPresented) {
             GameAchievementsView(model: achievements, gameName: name, retry: model.reloadAchievements)
@@ -309,7 +350,25 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
             if let message = model.gameSessionMessage {
                 Text(message).font(.system(size: 12)).foregroundStyle(.secondary)
             }
-            content
+            status
+            if showsWorkshop {
+                VStack(alignment: .leading, spacing: 20) {
+                    GameDetailSectionSwitch(
+                        selection: $detailTab,
+                        primaryTitle: primaryTabTitle,
+                        primarySymbol: primaryTabSymbol
+                    )
+                    switch detailTab {
+                    case .storefront:
+                        content
+                            .environment(\.hidesDetailSectionTitle, true)
+                    case .workshop:
+                        workshop
+                    }
+                }
+            } else {
+                content
+            }
         }
         .padding(.horizontal, ObeliskStyle.contentPadding)
         .padding(.top, 34)
@@ -360,12 +419,15 @@ struct GameOperationStatus<Store: InstallationStorefront>: View {
 struct GamePageSection<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
+    @Environment(\.hidesDetailSectionTitle) private var hidesTitle
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(title)
-                .font(.system(size: 22, weight: .bold))
-                .accessibilityAddTraits(.isHeader)
+            if !hidesTitle {
+                Text(title)
+                    .font(.system(size: 22, weight: .bold))
+                    .accessibilityAddTraits(.isHeader)
+            }
             content
         }
     }

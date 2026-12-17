@@ -27,6 +27,7 @@ pub mod achievements;
 mod cloud;
 mod pics;
 mod social;
+pub mod workshop;
 use pics::parse_app;
 pub(crate) use pics::supports_platform;
 pub use pics::{AppInfo, Branch, BranchManifest, ContentLicenses, DepotInfo, LaunchConfig};
@@ -155,6 +156,16 @@ pub struct OwnedGameInfo {
     pub playtime_minutes: u32,
     /// Every field Steam returned for the game, named as Steam names them.
     pub record: serde_json::Value,
+}
+
+impl OwnedGameInfo {
+    /// Whether Steam reports Workshop support for this game.
+    pub fn has_workshop(&self) -> bool {
+        self.record
+            .get("has_workshop")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    }
 }
 
 /// The library's order: most recently played first, then name.

@@ -32,6 +32,7 @@ fn steam_game(app_id: u32, name: &str) -> SteamGame {
         icon_hash: "hash".into(),
         last_played: 1_790_000_000,
         playtime_minutes: 90,
+        has_workshop: false,
     }
 }
 

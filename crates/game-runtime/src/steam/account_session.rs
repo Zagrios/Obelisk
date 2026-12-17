@@ -524,6 +524,9 @@ impl<T: Transport> Network for AccountSession<T> {
     ) -> Result<(), steam_cloud::Failure> {
         self.current().maintain(config, credentials, control, idle)
     }
+    fn sync_workshop<'a>(&'a self, library: &'a Path, app_id: u32) -> BoxFuture<'a, ()> {
+        Box::pin(async move { self.current().sync_workshop(library, app_id).await })
+    }
 }
 
 impl<T: Transport> Drop for AccountSession<T> {

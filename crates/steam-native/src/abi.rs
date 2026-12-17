@@ -232,6 +232,23 @@ impl Engine {
             image_base: self.interface.image_base,
         }))
     }
+    /// `GetIClientAppManager(user, pipe)`.
+    pub fn app_manager(&self, user: i32, pipe: i32) -> Result<ClientAppManager> {
+        let address = self.interface.method(43, 0xa03be0)?;
+        // SAFETY: pinned Engine005 accessor takes this,user,pipe, as Friends'
+        // slot 13 does, and returns the AppManager proxy (vtable 0x1743340,
+        // constructed by 0xab5648 -> 0x88f958 and stored at +0x90) built in
+        // the same native session.
+        let object = unsafe {
+            let get: unsafe extern "C" fn(Object, i32, i32) -> Object =
+                std::mem::transmute(address);
+            get(self.interface.object.as_ptr(), user, pipe)
+        };
+        Ok(ClientAppManager(Interface {
+            object: NonNull::new(object).ok_or("Client app manager interface unavailable")?,
+            image_base: self.interface.image_base,
+        }))
+    }
     /// `GetIClientUtils(pipe)`: the per-pipe Utils proxy that
     /// `Steam_CreateSteamPipe` registered for `pipe`.
     fn utils(&self, pipe: i32) -> Result<ClientUtils> {
@@ -394,6 +411,31 @@ impl ClientMatchmaking {
         // i32, and returns the reply's CSteamID, or 0 when the call failed.
         // Its server (0xabbab0) reads only the lobbies the user is in.
         Ok(method!(self, 18, 0x8d81ac, (u64, i32) -> u64, lobby, index))
+    }
+}
+
+pub struct ClientAppManager(Interface);
+impl ClientAppManager {
+    /// `SetDownloadingEnabled(enabled)`: enables or pauses Steam's background
+    /// content and Workshop download scheduler.
+    ///
+    /// The pinned proxy `0x8e27ac` (vtable `0x1743340` slot 39; names
+    /// `IClientAppManager` and `SetDownloadingEnabled` at
+    /// `0x8e2860`/`0x8e2868`) serializes one bool byte (`sturb w20`) and
+    /// decodes a one-byte bool result. Its server dispatcher (`0x8397b4`,
+    /// `ldr x8, [x8, #0x138]`) calls `CAppManager::SetDownloadingEnabled`
+    /// (`0x5af534`), which stores `enabled` at `+0xe8`, causing
+    /// `CAppManager::BIsDownloadingEnabled` (slot 40, `0x5af5b8`) inside
+    /// `SchedulerThink` (`0x5b041c`) to return `false` and skip launching
+    /// unwritable Workshop download jobs that otherwise spin-retry forever.
+    pub fn set_downloading_enabled(&self, enabled: bool) -> Result<bool> {
+        Ok(method!(self, 39, 0x8e27ac, (bool) -> bool, enabled))
+    }
+
+    /// `BIsDownloadingEnabled()`: reports whether Steam's download scheduler is
+    /// currently enabled (vtable `0x1743340` slot 40, `0x8e2930`).
+    pub fn is_downloading_enabled(&self) -> Result<bool> {
+        Ok(method!(self, 40, 0x8e2930, () -> bool,))
     }
 }
 

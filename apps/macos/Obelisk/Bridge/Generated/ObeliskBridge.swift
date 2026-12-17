@@ -535,6 +535,22 @@ fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterFloat: FfiConverterPrimitive {
+    typealias FfiType = Float
+    typealias SwiftType = Float
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Float {
+        return try lift(readFloat(&buf))
+    }
+
+    public static func write(_ value: Float, into buf: inout [UInt8]) {
+        writeFloat(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterDouble: FfiConverterPrimitive {
     typealias FfiType = Double
     typealias SwiftType = Double
@@ -3825,6 +3841,42 @@ public protocol SteamSessionProtocol: AnyObject, Sendable {
     func webCookies() async throws  -> [SteamWebCookie]
     
     /**
+     * Browses or searches the Steam Workshop catalog for `app_id`, marking
+     * items the account is already subscribed to or has downloaded locally.
+     */
+    func workshopBrowse(appId: UInt32, search: String, sort: WorkshopSortOrder, page: UInt32, libraryDir: String) async throws  -> WorkshopBrowsePage
+    
+    /**
+     * Fetches full details for specific Workshop item IDs (such as
+     * dependencies of an item).
+     */
+    func workshopItemDetails(appId: UInt32, publishedFileIds: [UInt64], libraryDir: String) async throws  -> [WorkshopItemInfo]
+    
+    /**
+     * Subscribes to `published_file_id` on Steam and immediately downloads it
+     * into Obelisk's Workshop directory so it is ready on next launch.
+     */
+    func workshopSubscribe(appId: UInt32, publishedFileId: UInt64, libraryDir: String) async throws  -> WorkshopItemInfo
+    
+    /**
+     * Lists every Steam Workshop item the signed-in account is subscribed to
+     * for `app_id`, enriched with local install and update status.
+     */
+    func workshopSubscribed(appId: UInt32, libraryDir: String) async throws  -> [WorkshopItemInfo]
+    
+    /**
+     * Downloads any missing or updated subscribed Workshop items for `app_id`
+     * and cleans up items the account is no longer subscribed to.
+     */
+    func workshopSync(appId: UInt32, libraryDir: String) async throws  -> WorkshopSyncSummary
+    
+    /**
+     * Unsubscribes from `published_file_id` on Steam and deletes its local
+     * Workshop files and manifest entry.
+     */
+    func workshopUnsubscribe(appId: UInt32, publishedFileId: UInt64, libraryDir: String) async throws 
+    
+    /**
      * Marks the conversation read up to `timestamp` in every session.
      */
     func ack(friendSteamId: UInt64, timestamp: UInt32) async throws 
@@ -4270,6 +4322,126 @@ open func webCookies()async throws  -> [SteamWebCookie]  {
             completeFunc: ffi_obelisk_bridge_rust_future_complete_rust_buffer,
             freeFunc: ffi_obelisk_bridge_rust_future_free_rust_buffer,
             liftFunc: FfiConverterSequenceTypeSteamWebCookie.lift,
+            errorHandler: FfiConverterTypeSteamError_lift
+        )
+}
+    
+    /**
+     * Browses or searches the Steam Workshop catalog for `app_id`, marking
+     * items the account is already subscribed to or has downloaded locally.
+     */
+open func workshopBrowse(appId: UInt32, search: String, sort: WorkshopSortOrder, page: UInt32, libraryDir: String)async throws  -> WorkshopBrowsePage  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_method_steamsession_workshop_browse(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(appId),FfiConverterString.lower(search),FfiConverterTypeWorkshopSortOrder_lower(sort),FfiConverterUInt32.lower(page),FfiConverterString.lower(libraryDir)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_rust_buffer,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_rust_buffer,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeWorkshopBrowsePage_lift,
+            errorHandler: FfiConverterTypeSteamError_lift
+        )
+}
+    
+    /**
+     * Fetches full details for specific Workshop item IDs (such as
+     * dependencies of an item).
+     */
+open func workshopItemDetails(appId: UInt32, publishedFileIds: [UInt64], libraryDir: String)async throws  -> [WorkshopItemInfo]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_method_steamsession_workshop_item_details(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(appId),FfiConverterSequenceUInt64.lower(publishedFileIds),FfiConverterString.lower(libraryDir)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_rust_buffer,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_rust_buffer,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeWorkshopItemInfo.lift,
+            errorHandler: FfiConverterTypeSteamError_lift
+        )
+}
+    
+    /**
+     * Subscribes to `published_file_id` on Steam and immediately downloads it
+     * into Obelisk's Workshop directory so it is ready on next launch.
+     */
+open func workshopSubscribe(appId: UInt32, publishedFileId: UInt64, libraryDir: String)async throws  -> WorkshopItemInfo  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_method_steamsession_workshop_subscribe(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(appId),FfiConverterUInt64.lower(publishedFileId),FfiConverterString.lower(libraryDir)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_rust_buffer,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_rust_buffer,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeWorkshopItemInfo_lift,
+            errorHandler: FfiConverterTypeSteamError_lift
+        )
+}
+    
+    /**
+     * Lists every Steam Workshop item the signed-in account is subscribed to
+     * for `app_id`, enriched with local install and update status.
+     */
+open func workshopSubscribed(appId: UInt32, libraryDir: String)async throws  -> [WorkshopItemInfo]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_method_steamsession_workshop_subscribed(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(appId),FfiConverterString.lower(libraryDir)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_rust_buffer,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_rust_buffer,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeWorkshopItemInfo.lift,
+            errorHandler: FfiConverterTypeSteamError_lift
+        )
+}
+    
+    /**
+     * Downloads any missing or updated subscribed Workshop items for `app_id`
+     * and cleans up items the account is no longer subscribed to.
+     */
+open func workshopSync(appId: UInt32, libraryDir: String)async throws  -> WorkshopSyncSummary  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_method_steamsession_workshop_sync(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(appId),FfiConverterString.lower(libraryDir)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_rust_buffer,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_rust_buffer,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeWorkshopSyncSummary_lift,
+            errorHandler: FfiConverterTypeSteamError_lift
+        )
+}
+    
+    /**
+     * Unsubscribes from `published_file_id` on Steam and deletes its local
+     * Workshop files and manifest entry.
+     */
+open func workshopUnsubscribe(appId: UInt32, publishedFileId: UInt64, libraryDir: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_method_steamsession_workshop_unsubscribe(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(appId),FfiConverterUInt64.lower(publishedFileId),FfiConverterString.lower(libraryDir)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_void,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_void,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_void,
+            liftFunc: { $0 },
             errorHandler: FfiConverterTypeSteamError_lift
         )
 }
@@ -10444,15 +10616,17 @@ public struct SteamGame: Equatable, Hashable {
     public var iconHash: String
     public var lastPlayed: UInt64
     public var playtimeMinutes: UInt32
+    public var hasWorkshop: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(appId: UInt32, name: String, iconHash: String, lastPlayed: UInt64, playtimeMinutes: UInt32) {
+    public init(appId: UInt32, name: String, iconHash: String, lastPlayed: UInt64, playtimeMinutes: UInt32, hasWorkshop: Bool = false) {
         self.appId = appId
         self.name = name
         self.iconHash = iconHash
         self.lastPlayed = lastPlayed
         self.playtimeMinutes = playtimeMinutes
+        self.hasWorkshop = hasWorkshop
     }
 
     
@@ -10475,7 +10649,8 @@ public struct FfiConverterTypeSteamGame: FfiConverterRustBuffer {
                 name: FfiConverterString.read(from: &buf), 
                 iconHash: FfiConverterString.read(from: &buf), 
                 lastPlayed: FfiConverterUInt64.read(from: &buf), 
-                playtimeMinutes: FfiConverterUInt32.read(from: &buf)
+                playtimeMinutes: FfiConverterUInt32.read(from: &buf), 
+                hasWorkshop: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -10485,6 +10660,7 @@ public struct FfiConverterTypeSteamGame: FfiConverterRustBuffer {
         FfiConverterString.write(value.iconHash, into: &buf)
         FfiConverterUInt64.write(value.lastPlayed, into: &buf)
         FfiConverterUInt32.write(value.playtimeMinutes, into: &buf)
+        FfiConverterBool.write(value.hasWorkshop, into: &buf)
     }
 }
 
@@ -10702,16 +10878,24 @@ public struct SteamGamePlatforms: Equatable, Hashable {
      * Nil when PICS did not return the game.
      */
     public var artwork: SteamGameArtwork?
+    /**
+     * Whether PICS declares Steam Workshop support for this app.
+     */
+    public var hasWorkshop: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(appId: UInt32, platforms: [String], 
         /**
          * Nil when PICS did not return the game.
-         */artwork: SteamGameArtwork? = nil) {
+         */artwork: SteamGameArtwork? = nil, 
+        /**
+         * Whether PICS declares Steam Workshop support for this app.
+         */hasWorkshop: Bool = false) {
         self.appId = appId
         self.platforms = platforms
         self.artwork = artwork
+        self.hasWorkshop = hasWorkshop
     }
 
     
@@ -10732,7 +10916,8 @@ public struct FfiConverterTypeSteamGamePlatforms: FfiConverterRustBuffer {
             try SteamGamePlatforms(
                 appId: FfiConverterUInt32.read(from: &buf), 
                 platforms: FfiConverterSequenceString.read(from: &buf), 
-                artwork: FfiConverterOptionTypeSteamGameArtwork.read(from: &buf)
+                artwork: FfiConverterOptionTypeSteamGameArtwork.read(from: &buf), 
+                hasWorkshop: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -10740,6 +10925,7 @@ public struct FfiConverterTypeSteamGamePlatforms: FfiConverterRustBuffer {
         FfiConverterUInt32.write(value.appId, into: &buf)
         FfiConverterSequenceString.write(value.platforms, into: &buf)
         FfiConverterOptionTypeSteamGameArtwork.write(value.artwork, into: &buf)
+        FfiConverterBool.write(value.hasWorkshop, into: &buf)
     }
 }
 
@@ -11806,6 +11992,277 @@ public func FfiConverterTypeWebGameDetails_lift(_ buf: RustBuffer) throws -> Web
 #endif
 public func FfiConverterTypeWebGameDetails_lower(_ value: WebGameDetails) -> RustBuffer {
     return FfiConverterTypeWebGameDetails.lower(value)
+}
+
+
+/**
+ * One page of Steam Workshop browse results.
+ */
+public struct WorkshopBrowsePage: Equatable, Hashable {
+    public var total: UInt32
+    public var items: [WorkshopItemInfo]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(total: UInt32, items: [WorkshopItemInfo]) {
+        self.total = total
+        self.items = items
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension WorkshopBrowsePage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWorkshopBrowsePage: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WorkshopBrowsePage {
+        return
+            try WorkshopBrowsePage(
+                total: FfiConverterUInt32.read(from: &buf), 
+                items: FfiConverterSequenceTypeWorkshopItemInfo.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: WorkshopBrowsePage, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.total, into: &buf)
+        FfiConverterSequenceTypeWorkshopItemInfo.write(value.items, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWorkshopBrowsePage_lift(_ buf: RustBuffer) throws -> WorkshopBrowsePage {
+    return try FfiConverterTypeWorkshopBrowsePage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWorkshopBrowsePage_lower(_ value: WorkshopBrowsePage) -> RustBuffer {
+    return FfiConverterTypeWorkshopBrowsePage.lower(value)
+}
+
+
+/**
+ * A single Steam Workshop item with catalog metadata and local install state.
+ */
+public struct WorkshopItemInfo: Equatable, Hashable {
+    public var publishedFileId: UInt64
+    public var appId: UInt32
+    public var title: String
+    public var description: String
+    public var shortDescription: String
+    public var previewUrl: String
+    public var fileSize: UInt64
+    public var timeCreated: UInt32
+    public var timeUpdated: UInt32
+    public var subscriptions: UInt32
+    public var favorited: UInt32
+    public var views: UInt32
+    public var voteScore: Float
+    public var votesUp: UInt32
+    public var votesDown: UInt32
+    public var tags: [String]
+    public var dependencies: [UInt64]
+    public var previewImages: [String]
+    public var isSubscribed: Bool
+    public var isInstalled: Bool
+    public var needsUpdate: Bool
+    public var localPath: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(publishedFileId: UInt64, appId: UInt32, title: String, description: String, shortDescription: String, previewUrl: String, fileSize: UInt64, timeCreated: UInt32, timeUpdated: UInt32, subscriptions: UInt32, favorited: UInt32, views: UInt32, voteScore: Float, votesUp: UInt32, votesDown: UInt32, tags: [String], dependencies: [UInt64], previewImages: [String], isSubscribed: Bool, isInstalled: Bool, needsUpdate: Bool, localPath: String?) {
+        self.publishedFileId = publishedFileId
+        self.appId = appId
+        self.title = title
+        self.description = description
+        self.shortDescription = shortDescription
+        self.previewUrl = previewUrl
+        self.fileSize = fileSize
+        self.timeCreated = timeCreated
+        self.timeUpdated = timeUpdated
+        self.subscriptions = subscriptions
+        self.favorited = favorited
+        self.views = views
+        self.voteScore = voteScore
+        self.votesUp = votesUp
+        self.votesDown = votesDown
+        self.tags = tags
+        self.dependencies = dependencies
+        self.previewImages = previewImages
+        self.isSubscribed = isSubscribed
+        self.isInstalled = isInstalled
+        self.needsUpdate = needsUpdate
+        self.localPath = localPath
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension WorkshopItemInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWorkshopItemInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WorkshopItemInfo {
+        return
+            try WorkshopItemInfo(
+                publishedFileId: FfiConverterUInt64.read(from: &buf), 
+                appId: FfiConverterUInt32.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                description: FfiConverterString.read(from: &buf), 
+                shortDescription: FfiConverterString.read(from: &buf), 
+                previewUrl: FfiConverterString.read(from: &buf), 
+                fileSize: FfiConverterUInt64.read(from: &buf), 
+                timeCreated: FfiConverterUInt32.read(from: &buf), 
+                timeUpdated: FfiConverterUInt32.read(from: &buf), 
+                subscriptions: FfiConverterUInt32.read(from: &buf), 
+                favorited: FfiConverterUInt32.read(from: &buf), 
+                views: FfiConverterUInt32.read(from: &buf), 
+                voteScore: FfiConverterFloat.read(from: &buf), 
+                votesUp: FfiConverterUInt32.read(from: &buf), 
+                votesDown: FfiConverterUInt32.read(from: &buf), 
+                tags: FfiConverterSequenceString.read(from: &buf), 
+                dependencies: FfiConverterSequenceUInt64.read(from: &buf), 
+                previewImages: FfiConverterSequenceString.read(from: &buf), 
+                isSubscribed: FfiConverterBool.read(from: &buf), 
+                isInstalled: FfiConverterBool.read(from: &buf), 
+                needsUpdate: FfiConverterBool.read(from: &buf), 
+                localPath: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: WorkshopItemInfo, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.publishedFileId, into: &buf)
+        FfiConverterUInt32.write(value.appId, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.description, into: &buf)
+        FfiConverterString.write(value.shortDescription, into: &buf)
+        FfiConverterString.write(value.previewUrl, into: &buf)
+        FfiConverterUInt64.write(value.fileSize, into: &buf)
+        FfiConverterUInt32.write(value.timeCreated, into: &buf)
+        FfiConverterUInt32.write(value.timeUpdated, into: &buf)
+        FfiConverterUInt32.write(value.subscriptions, into: &buf)
+        FfiConverterUInt32.write(value.favorited, into: &buf)
+        FfiConverterUInt32.write(value.views, into: &buf)
+        FfiConverterFloat.write(value.voteScore, into: &buf)
+        FfiConverterUInt32.write(value.votesUp, into: &buf)
+        FfiConverterUInt32.write(value.votesDown, into: &buf)
+        FfiConverterSequenceString.write(value.tags, into: &buf)
+        FfiConverterSequenceUInt64.write(value.dependencies, into: &buf)
+        FfiConverterSequenceString.write(value.previewImages, into: &buf)
+        FfiConverterBool.write(value.isSubscribed, into: &buf)
+        FfiConverterBool.write(value.isInstalled, into: &buf)
+        FfiConverterBool.write(value.needsUpdate, into: &buf)
+        FfiConverterOptionString.write(value.localPath, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWorkshopItemInfo_lift(_ buf: RustBuffer) throws -> WorkshopItemInfo {
+    return try FfiConverterTypeWorkshopItemInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWorkshopItemInfo_lower(_ value: WorkshopItemInfo) -> RustBuffer {
+    return FfiConverterTypeWorkshopItemInfo.lower(value)
+}
+
+
+/**
+ * Summary returned after syncing a game's subscribed Workshop items.
+ */
+public struct WorkshopSyncSummary: Equatable, Hashable {
+    public var appId: UInt32
+    public var subscribedCount: UInt32
+    public var installedCount: UInt32
+    public var downloadedCount: UInt32
+    public var updatedCount: UInt32
+    public var removedCount: UInt32
+    public var failedCount: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(appId: UInt32, subscribedCount: UInt32, installedCount: UInt32, downloadedCount: UInt32, updatedCount: UInt32, removedCount: UInt32, failedCount: UInt32) {
+        self.appId = appId
+        self.subscribedCount = subscribedCount
+        self.installedCount = installedCount
+        self.downloadedCount = downloadedCount
+        self.updatedCount = updatedCount
+        self.removedCount = removedCount
+        self.failedCount = failedCount
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension WorkshopSyncSummary: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWorkshopSyncSummary: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WorkshopSyncSummary {
+        return
+            try WorkshopSyncSummary(
+                appId: FfiConverterUInt32.read(from: &buf), 
+                subscribedCount: FfiConverterUInt32.read(from: &buf), 
+                installedCount: FfiConverterUInt32.read(from: &buf), 
+                downloadedCount: FfiConverterUInt32.read(from: &buf), 
+                updatedCount: FfiConverterUInt32.read(from: &buf), 
+                removedCount: FfiConverterUInt32.read(from: &buf), 
+                failedCount: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: WorkshopSyncSummary, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.appId, into: &buf)
+        FfiConverterUInt32.write(value.subscribedCount, into: &buf)
+        FfiConverterUInt32.write(value.installedCount, into: &buf)
+        FfiConverterUInt32.write(value.downloadedCount, into: &buf)
+        FfiConverterUInt32.write(value.updatedCount, into: &buf)
+        FfiConverterUInt32.write(value.removedCount, into: &buf)
+        FfiConverterUInt32.write(value.failedCount, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWorkshopSyncSummary_lift(_ buf: RustBuffer) throws -> WorkshopSyncSummary {
+    return try FfiConverterTypeWorkshopSyncSummary.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWorkshopSyncSummary_lower(_ value: WorkshopSyncSummary) -> RustBuffer {
+    return FfiConverterTypeWorkshopSyncSummary.lower(value)
 }
 
 
@@ -15960,6 +16417,89 @@ public func FfiConverterTypeWebAccountGames_lower(_ value: WebAccountGames) -> R
 
 
 /**
+ * Sort order for browsing the Steam Workshop catalog.
+ */
+
+public enum WorkshopSortOrder: Equatable, Hashable {
+    
+    case trending
+    case mostSubscribed
+    case topRated
+    case mostRecent
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension WorkshopSortOrder: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWorkshopSortOrder: FfiConverterRustBuffer {
+    typealias SwiftType = WorkshopSortOrder
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WorkshopSortOrder {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .trending
+        
+        case 2: return .mostSubscribed
+        
+        case 3: return .topRated
+        
+        case 4: return .mostRecent
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: WorkshopSortOrder, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .trending:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .mostSubscribed:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .topRated:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .mostRecent:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWorkshopSortOrder_lift(_ buf: RustBuffer) throws -> WorkshopSortOrder {
+    return try FfiConverterTypeWorkshopSortOrder.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWorkshopSortOrder_lower(_ value: WorkshopSortOrder) -> RustBuffer {
+    return FfiConverterTypeWorkshopSortOrder.lower(value)
+}
+
+
+
+/**
  * What the sign-in window does once its page posted a message.
  */
 
@@ -17002,6 +17542,31 @@ fileprivate struct FfiConverterSequenceUInt32: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceUInt64: FfiConverterRustBuffer {
+    typealias SwiftType = [UInt64]
+
+    public static func write(_ value: [UInt64], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterUInt64.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [UInt64] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [UInt64]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterUInt64.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
     typealias SwiftType = [String]
 
@@ -17744,6 +18309,31 @@ fileprivate struct FfiConverterSequenceTypeVoileReleaseNotes: FfiConverterRustBu
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeVoileReleaseNotes.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeWorkshopItemInfo: FfiConverterRustBuffer {
+    typealias SwiftType = [WorkshopItemInfo]
+
+    public static func write(_ value: [WorkshopItemInfo], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeWorkshopItemInfo.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [WorkshopItemInfo] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [WorkshopItemInfo]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeWorkshopItemInfo.read(from: &buf))
         }
         return seq
     }
@@ -18587,6 +19177,24 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_steamsession_web_cookies() != 46146) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_steamsession_workshop_browse() != 2477) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_steamsession_workshop_item_details() != 4276) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_steamsession_workshop_subscribe() != 44946) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_steamsession_workshop_subscribed() != 2079) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_steamsession_workshop_sync() != 27831) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_steamsession_workshop_unsubscribe() != 5020) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_steamsession_ack() != 61905) {

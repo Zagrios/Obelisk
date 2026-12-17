@@ -144,6 +144,83 @@ struct GameBuildSwitch: View {
     }
 }
 
+/// Switches a game's lower section between the storefront's primary view
+/// (such as News) and Steam Workshop when supported by the game.
+enum GameDetailTab: Hashable {
+    case storefront
+    case workshop
+}
+
+struct GameDetailSectionSwitch: View {
+    @Binding var selection: GameDetailTab
+    let primaryTitle: String
+    let primarySymbol: String
+    @Namespace private var highlight
+
+    var body: some View {
+        HStack(spacing: 2) {
+            segment(
+                tab: .storefront,
+                icon: primarySymbol,
+                title: primaryTitle,
+                identifier: "game-detail-tab-primary"
+            )
+            segment(
+                tab: .workshop,
+                icon: "puzzlepiece.extension.fill",
+                title: L10n.string("ui.game.workshop"),
+                identifier: "game-detail-tab-workshop"
+            )
+        }
+        .padding(3)
+        .frame(height: 38)
+        .modifier(StorefrontControlGlass(interactive: false))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("game-detail-section-switch")
+    }
+
+    private func segment(tab: GameDetailTab, icon: String, title: String, identifier: String) -> some View {
+        let isChosen = selection == tab
+        return Button {
+            withAnimation(.snappy(duration: 0.2)) { selection = tab }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .foregroundStyle(isChosen ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor))
+                : AnyShapeStyle(.secondary))
+            .padding(.horizontal, 14)
+            .frame(maxHeight: .infinity)
+            .background {
+                if isChosen {
+                    Capsule().fill(Color(nsColor: .labelColor).opacity(0.92))
+                        .matchedGeometryEffect(id: "detail-section-chosen", in: highlight)
+                }
+            }
+            .contentShape(.capsule)
+        }
+        .obeliskButtonStyle(.plain)
+        .pointerCursor()
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+private struct HidesDetailSectionTitleKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var hidesDetailSectionTitle: Bool {
+        get { self[HidesDetailSectionTitleKey.self] }
+        set { self[HidesDetailSectionTitleKey.self] = newValue }
+    }
+}
+
 extension View {
     /// Asks before `removal` deletes `gameName`'s files.
     func removalConfirmation(_ removal: GameRemoval, _ gameName: String, isPresented: Binding<Bool>,

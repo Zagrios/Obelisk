@@ -99,6 +99,7 @@ fn config(directory: &Path) -> Config {
         diagnostics: directory.join("diagnostics"),
         steam_api: Some(directory.join("libsteam_api.dylib")),
         wine: None,
+        workshop: None,
         home: directory.into(),
         app_id: 42,
         cloud_save_roots: vec![],

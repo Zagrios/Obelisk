@@ -141,8 +141,18 @@ impl LibraryCache {
     pub fn steam_library(&self, steam_id: u64, language: String) -> Vec<CachedSteamGame> {
         // Each field on its own: reading the entry flattened would copy its PICS.
         self.inner.library(STEAM, &steam_id.to_string(), |entry| {
+            let mut game = SteamGame::deserialize(entry).ok()?;
+            if !game.has_workshop {
+                let record_ws = entry
+                    .get("record")
+                    .and_then(|record| record.get("has_workshop"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let pics_ws = entry.get("pics").is_some_and(crate::steam::pics_has_workshop);
+                game.has_workshop = record_ws || pics_ws;
+            }
             Some(CachedSteamGame {
-                game: SteamGame::deserialize(entry).ok()?,
+                game,
                 platforms: entry
                     .get("platforms")
                     .and_then(|platforms| Vec::deserialize(platforms).ok()),

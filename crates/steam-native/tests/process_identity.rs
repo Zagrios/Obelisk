@@ -66,6 +66,7 @@ fn native_supervisor_acknowledges_and_reports_preparation_failure_without_valve(
             config: Config {
                 cloud_save_roots: vec![],
                 installed: None,
+                workshop: None,
                 app_id: 42,
                 helpers: helper.parent().unwrap().into(),
                 package: root.0.join("missing.zip"),
