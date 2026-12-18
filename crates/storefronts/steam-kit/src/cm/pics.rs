@@ -12,8 +12,14 @@ use crate::kv;
 pub struct AppInfo {
     pub app_id: u32,
     pub name: String,
-    /// Declared application platforms. Empty means Steam supplied no declaration.
+    /// The store page's platforms: what its page and its public version
+    /// offer. Empty means Steam supplied no declaration, which means every
+    /// platform.
     pub os_list: Vec<String>,
+    /// The platforms Steam's extended list adds to the page's, which only a
+    /// version its player chose may offer, such as a beta. Empty when the
+    /// page names no platform, which the extended list must not narrow.
+    pub extended_os_list: Vec<String>,
     pub free_to_download: bool,
     pub depots: Vec<DepotInfo>,
     /// Its branches, `public` among them, as `depots.branches` lists them.
@@ -64,6 +70,32 @@ impl AppInfo {
     /// Whether the Steam store has a page for the app.
     pub(crate) fn on_store(&self) -> bool {
         self.common("store_asset_mtime").is_some()
+    }
+
+    /// Whether the app serves `platform`: its page's platforms always, and
+    /// the extended list's only for a branch its player chose, `None` for
+    /// `public`, when that branch holds a depot of the platform that is no
+    /// stub.
+    pub(crate) fn serves(&self, platform: Platform, branch: Option<&str>) -> bool {
+        if supports_platform(&self.os_list, platform) {
+            return true;
+        }
+        let Some(branch) = branch else {
+            return false;
+        };
+        let name = PLATFORM.name(platform);
+        if !self.extended_os_list.iter().any(|os| os == name) {
+            return false;
+        }
+        self.depots.iter().any(|depot| {
+            depot.os_list.iter().any(|os| os == name)
+                && match depot.manifest_on(Some(branch)) {
+                    Some((_, size)) => size.is_none_or(|bytes| bytes >= STUB_MAX_BYTES),
+                    // A shared depot takes its manifest from its source app, so
+                    // its size is not here.
+                    None => depot.shared_from_app.is_some(),
+                }
+        })
     }
 
     fn common(&self, field: &str) -> Option<&str> {
@@ -204,6 +236,12 @@ impl Branch {
     }
 }
 
+/// A platform depot smaller than this is a placeholder Steam publishes to
+/// name the platform, not a build a player could run. Counter-Strike 2's
+/// public Mac depots weigh 8 and 9,276 bytes, its patch branches 7 to 8
+/// bytes, while its `csgo_legacy` Mac build weighs 276 MB.
+const STUB_MAX_BYTES: u64 = 64 * 1024;
+
 /// Steam `oslist` semantics: an empty list means no platform restriction.
 pub(crate) fn supports_platform(os_list: &[String], platform: Platform) -> bool {
     os_list.is_empty() || os_list.iter().any(|os| os == PLATFORM.name(platform))
@@ -334,6 +372,20 @@ pub(super) fn parse_app(app_id: u32, bytes: &[u8]) -> Result<AppInfo, CmError> {
         }
     }
     let mut declared_os = os_list(root, &["common", "oslist"]);
+    // An app may hide a platform its depots serve from the store page's list,
+    // as Garry's Mod hides macOS. Its extended list names such a platform, but
+    // only a version its player chose may offer it: the public page keeps the
+    // page's list. An empty page list means every platform, so the extended
+    // list must not narrow it or replace the launch options' platforms. The
+    // depots still decide whether a build exists.
+    let extended_os: Vec<String> = if declared_os.is_empty() {
+        Vec::new()
+    } else {
+        os_list(root, &["extended", "validoslist"])
+            .into_iter()
+            .filter(|platform| !declared_os.contains(platform))
+            .collect()
+    };
     if declared_os.is_empty() {
         declared_os = launch_configs
             .iter()
@@ -346,6 +398,7 @@ pub(super) fn parse_app(app_id: u32, bytes: &[u8]) -> Result<AppInfo, CmError> {
         app_id,
         name: string_at(root, &["common", "name"]),
         os_list: declared_os,
+        extended_os_list: extended_os,
         free_to_download: matches!(
             string_at(root, &["common", "freetodownload"]).as_str(),
             "1" | "true"
@@ -598,5 +651,50 @@ mod tests {
         assert!(unknown.os_list.is_empty());
         let with_launch = parse_app(1, br#""appinfo" { "config" { "launch" { "0" { "executable" "game.exe" "config" { "oslist" "Windows" } } } } }"#).unwrap();
         assert_eq!(with_launch.os_list, ["windows"]);
+    }
+
+    #[test]
+    fn an_extended_platform_list_serves_only_a_chosen_branch_and_never_narrows_an_unlisted_page() {
+        // Garry's Mod's appinfo: the page names Windows and Linux, while its
+        // extended list adds macOS, which only a chosen branch may offer.
+        let gmod = parse_app(
+            4000,
+            br#""appinfo" {
+            "appid" "4000"
+            "common" { "name" "Garry's Mod" "oslist" "windows,linux" }
+            "extended" { "validoslist" "macos,windows" }
+            "depots" { "4004" { "config" { "oslist" "macos" } "manifests" {
+                "public" { "gid" "1" "size" "8" }
+                "x86-64" { "gid" "2" "size" "260252697" }
+                "patch" { "gid" "3" "size" "7" }
+            } } }
+        }"#,
+        )
+        .unwrap();
+        assert_eq!(gmod.os_list, ["windows", "linux"]);
+        assert_eq!(gmod.extended_os_list, ["macos"]);
+        assert!(gmod.serves(Platform::Mac, Some("x86-64")));
+        // A branch whose Mac manifest is only a stub or the public one offers
+        // no Mac build.
+        assert!(!gmod.serves(Platform::Mac, Some("patch")));
+        assert!(!gmod.serves(Platform::Mac, Some("other")));
+        assert!(!gmod.serves(Platform::Mac, None));
+        assert!(gmod.serves(Platform::Windows, None));
+        // An empty page list means every platform: the extended list must not
+        // narrow it, nor replace the platforms of the launch options.
+        let unlisted = parse_app(
+            1,
+            br#""appinfo" { "appid" "1" "extended" { "validoslist" "windows" } }"#,
+        )
+        .unwrap();
+        assert!(unlisted.os_list.is_empty());
+        assert!(unlisted.extended_os_list.is_empty());
+        let launched = parse_app(
+            1,
+            br#""appinfo" { "appid" "1" "extended" { "validoslist" "windows" } "config" { "launch" { "0" { "executable" "game" "config" { "oslist" "macos" } } } } }"#,
+        )
+        .unwrap();
+        assert_eq!(launched.os_list, ["macos"]);
+        assert!(launched.extended_os_list.is_empty());
     }
 }

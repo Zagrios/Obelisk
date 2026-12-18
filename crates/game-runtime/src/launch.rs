@@ -8,8 +8,7 @@
 /// and `Unavailable` with its own keys, as it does `supervisor::Error`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
-    /// A Mac build without an arm64 slice, installed before Obelisk
-    /// installed such a game's Windows build instead.
+    /// A Mac build that holds no slice this Mac runs, such as a 32-bit one.
     #[error("backend.runtime.macBuildNotNative")]
     IncompatibleArchitecture,
     #[error("backend.runtime.invalidApplication")]

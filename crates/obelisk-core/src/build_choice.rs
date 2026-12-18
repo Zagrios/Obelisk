@@ -3,9 +3,11 @@
 //! its Transfer starts, once per build; the page shows the Mac build until
 //! one found that its game does not run natively. Each storefront answers
 //! for its builds through a [`GameBuilds`] adapter: it says what a Mac build
-//! lists and what a launch of it starts. Whether that runs natively, and what
-//! a build its storefront refuses or fails to give does to the pick, is told
-//! here.
+//! lists and what a launch of it starts. Whether that runs natively, through
+//! Rosetta, or not at all, and what a build its storefront refuses or fails
+//! to give does to the pick, is told here. A native Mac build installs over
+//! the Windows build; one that runs through Rosetta installs only when its
+//! player chose it, or when the game has no Windows build.
 use std::{
     collections::HashMap,
     future::Future,
@@ -15,15 +17,15 @@ use std::{
 
 use crate::{
     Platform,
-    mac_build::{self, Listing},
+    mac_build::{self, Listing, Run},
     transfer::{CancelToken, Cancelled},
 };
 
 #[cfg(test)]
 mod tests;
 
-/// The message key of a Mac-only game that does not run natively, the same
-/// on every storefront.
+/// The message key of a Mac-only game whose build holds no slice this Mac
+/// runs, the same on every storefront.
 pub const NOT_NATIVE: &str = "backend.install.macBuildNotNative";
 
 /// The message key of a Mac build its player chose that the pick refuses,
@@ -56,11 +58,10 @@ pub struct Launch<'a> {
     pub libraries: &'a [&'a str],
 }
 
-/// Whether a Mac build's game runs natively on Apple silicon, as its files
-/// told.
+/// How a Mac build's game runs on Apple silicon, as its files told.
 #[derive(Debug)]
 #[must_use]
-pub struct Verdict(bool);
+pub struct Verdict(Option<Run>);
 
 impl Verdict {
     /// Judges the build whose files are in `listing` and whose launch starts
@@ -78,36 +79,45 @@ impl Verdict {
     where
         Read: Future<Output = Result<Vec<u8>, E>>,
     {
-        mac_build::runs_natively(listing, launch.executable, launch.libraries, read)
+        mac_build::runs(listing, launch.executable, launch.libraries, read)
             .await
             .map(Self)
     }
 
-    /// With what the build's download starts from, which `kept` makes only
-    /// for a game that runs natively.
+    /// With what the build's download starts from, which `kept` makes for a
+    /// game that runs at all, natively or through Rosetta.
     pub fn keeping<V>(self, kept: impl FnOnce() -> V) -> Inspection<V> {
-        Inspection(self.0.then(kept))
+        Inspection {
+            run: self.0,
+            kept: self.0.map(|_| kept()),
+        }
     }
 }
 
-/// What reading a Mac build's files told: whether its game runs natively,
-/// and then what the build's download starts from.
+/// What reading a Mac build's files told: how its game runs, if it does, and
+/// what the build's download starts from.
 #[derive(Debug)]
 #[must_use]
-pub struct Inspection<V>(Option<V>);
+pub struct Inspection<V> {
+    run: Option<Run>,
+    kept: Option<V>,
+}
 
 impl<V> Inspection<V> {
-    /// Of a build that names no program for a launch to start: its game does
-    /// not run natively.
+    /// Of a build that names no program for a launch to start, or whose
+    /// program holds no slice this Mac runs: its game does not run.
     pub fn no_program() -> Self {
-        Self(None)
+        Self {
+            run: None,
+            kept: None,
+        }
     }
 
     /// What the build's download starts from; none when its game does not
-    /// run natively. For a storefront's tests of its own `inspect`.
+    /// run. For a storefront's tests of its own `inspect`.
     #[cfg(any(test, feature = "testing"))]
     pub fn into_kept(self) -> Option<V> {
-        self.0
+        self.kept
     }
 }
 
@@ -117,10 +127,10 @@ impl<V> Inspection<V> {
 pub enum Unavailable {
     /// The storefront offers the account neither build.
     NoBuild,
-    /// Only a Mac build, whose game does not run natively.
+    /// Only a Mac build, whose game holds no slice this Mac runs.
     NotNative,
     /// The Mac build its player chose, which the pick does not take: its
-    /// game does not run natively, or its storefront refuses it.
+    /// game holds no slice this Mac runs, or its storefront refuses it.
     MacRefused,
 }
 
@@ -130,7 +140,7 @@ pub trait GameBuilds: Sync {
     type Build: Send + Sync;
     /// Names one immutable Mac build; its verdict is kept by it.
     type Key: Clone + Eq + Hash + Send;
-    /// What the download of a native Mac build starts from.
+    /// What the download of a Mac build that runs starts from.
     type Kept: Send;
     type Error: From<Unavailable> + From<Cancelled> + Send;
     /// Why reading a Mac build stopped: the storefront's error, with where
@@ -163,10 +173,10 @@ pub trait GameBuilds: Sync {
 }
 
 /// One storefront client's build choice for the session: each Mac build's
-/// verdict, what the last pick read of a native build, and the pick a
+/// verdict, what the last pick read of a build that runs, and the pick a
 /// cancellation stops.
 pub struct BuildChoice<K, V> {
-    verdicts: Mutex<HashMap<K, bool>>,
+    verdicts: Mutex<HashMap<K, Option<Run>>>,
     kept: Mutex<Option<(K, V)>>,
     picking: Mutex<Option<CancelToken>>,
 }
@@ -213,9 +223,10 @@ impl<K: Clone + Eq + Hash, V> BuildChoice<K, V> {
         // Only with both builds can a verdict change the answer, and a key
         // may cost the storefront a request.
         let not_native = match (&offered.mac, &offered.windows) {
-            (Some(mac), Some(_)) => {
-                matches!(game.key(mac).await, Ok(Some(key)) if self.verdict(&key) == Some(false))
-            }
+            (Some(mac), Some(_)) => matches!(game.key(mac).await, Ok(Some(key))
+                if self
+                    .verdict(&key)
+                    .is_some_and(|run| run != Some(Run::Native))),
             _ => false,
         };
         match (offered.mac, offered.windows) {
@@ -243,11 +254,13 @@ impl<K: Clone + Eq + Hash, V> BuildChoice<K, V> {
         self.lock_kept().take();
     }
 
-    fn verdict(&self, build: &K) -> Option<bool> {
+    /// How the build runs, once a pick read it; the outer `None` when no
+    /// pick has, and the inner one when its game does not run.
+    fn verdict(&self, build: &K) -> Option<Option<Run>> {
         self.lock_verdicts().get(build).copied()
     }
 
-    fn lock_verdicts(&self) -> MutexGuard<'_, HashMap<K, bool>> {
+    fn lock_verdicts(&self) -> MutexGuard<'_, HashMap<K, Option<Run>>> {
         self.verdicts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -267,20 +280,24 @@ pub struct Pick<'a, K, V> {
 }
 
 impl<K: Clone + Eq + Hash, V> Pick<'_, K, V> {
-    /// The Mac build when its game runs natively, else the Windows build.
-    /// A Mac build is read once per key.
+    /// The Mac build when its game runs natively, else the Windows build;
+    /// the Mac build of a game that has no Windows build when it runs under
+    /// Rosetta. A Mac build is read once per key.
     pub async fn of<G: GameBuilds<Key = K, Kept = V>>(
         &self,
         game: &G,
     ) -> Result<Platform, G::Error> {
         let offered = game.builds().await?;
-        if let Some(mac) = &offered.mac
-            && self.runs_natively(game, mac).await?
-        {
+        let run = match &offered.mac {
+            Some(mac) => self.runs(game, mac).await?,
+            None => None,
+        };
+        if run == Some(Run::Native) {
             return Ok(Platform::Mac);
         }
         match (offered.mac, offered.windows) {
             (_, Some(_)) => Ok(Platform::Windows),
+            (Some(_), None) if run == Some(Run::Rosetta) => Ok(Platform::Mac),
             (Some(_), None) => Err(Unavailable::NotNative.into()),
             (None, None) => Err(Unavailable::NoBuild.into()),
         }
@@ -288,8 +305,9 @@ impl<K: Clone + Eq + Hash, V> Pick<'_, K, V> {
 
     /// The build its player chose, else the pick of [`of`](Self::of). The
     /// Windows build is taken without reading the Mac build. The Mac build
-    /// is read as `of` reads it, and never gives way to the Windows build:
-    /// one the pick would not take is refused.
+    /// is read as `of` reads it, and runs under Rosetta when its player chose
+    /// it; never gives way to the Windows build: one the pick would not take
+    /// is refused.
     pub async fn of_choice<G: GameBuilds<Key = K, Kept = V>>(
         &self,
         game: &G,
@@ -301,7 +319,7 @@ impl<K: Clone + Eq + Hash, V> Pick<'_, K, V> {
         let offered = game.builds().await?;
         match (chosen, offered.mac, offered.windows) {
             (Platform::Windows, _, Some(_)) => Ok(Platform::Windows),
-            (Platform::Mac, Some(mac), _) if self.runs_natively(game, &mac).await? => {
+            (Platform::Mac, Some(mac), _) if self.runs(game, &mac).await?.is_some() => {
                 Ok(Platform::Mac)
             }
             (Platform::Mac, Some(_), _) => Err(Unavailable::MacRefused.into()),
@@ -309,37 +327,37 @@ impl<K: Clone + Eq + Hash, V> Pick<'_, K, V> {
         }
     }
 
-    /// Whether the game of `mac` runs natively, from its verdict when one is
-    /// kept, else from its files. A build its storefront refuses does not,
-    /// and keeps that verdict: it gives way to the Windows build. Any other
-    /// failure fails the pick and keeps no verdict, since falling back on it
-    /// could install the Windows build of a game that runs natively. What a
-    /// native build's read is kept for its download, in place of any other
+    /// How the game of `mac` runs, from its verdict when one is kept, else
+    /// from its files. A build its storefront refuses does not run, and keeps
+    /// that verdict: it gives way to the Windows build. Any other failure
+    /// fails the pick and keeps no verdict, since falling back on it could
+    /// install the Windows build of a game that runs natively. What a build
+    /// that runs read is kept for its download, in place of any other
     /// build's.
-    async fn runs_natively<G: GameBuilds<Key = K, Kept = V>>(
+    async fn runs<G: GameBuilds<Key = K, Kept = V>>(
         &self,
         game: &G,
         mac: &G::Build,
-    ) -> Result<bool, G::Error> {
+    ) -> Result<Option<Run>, G::Error> {
         let key = game.key(mac).await?;
-        if let Some(native) = key.as_ref().and_then(|key| self.choice.verdict(key)) {
-            return Ok(native);
+        if let Some(run) = key.as_ref().and_then(|key| self.choice.verdict(key)) {
+            return Ok(run);
         }
-        let kept = match game.inspect(mac, &self.cancel).await {
-            Ok(Inspection(kept)) => kept,
+        let inspection = match game.inspect(mac, &self.cancel).await {
+            Ok(inspection) => inspection,
             Err(failure) if G::is_refusal(&failure) => {
                 // A pick being stopped ends cancelled, whatever its
                 // storefront answered meanwhile.
                 self.cancel.check()?;
-                None
+                Inspection::no_program()
             }
             Err(failure) => return Err(failure.into()),
         };
-        let native = kept.is_some();
+        let run = inspection.run;
         if let Some(key) = key {
-            self.choice.lock_verdicts().insert(key.clone(), native);
-            *self.choice.lock_kept() = kept.map(|kept| (key, kept));
+            self.choice.lock_verdicts().insert(key.clone(), run);
+            *self.choice.lock_kept() = inspection.kept.map(|kept| (key, kept));
         }
-        Ok(native)
+        Ok(run)
     }
 }

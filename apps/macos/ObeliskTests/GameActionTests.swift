@@ -169,8 +169,8 @@ final class GameActionTests: XCTestCase {
         installations.chooseBuild(.mac)
         XCTAssertEqual(installations.selectedAction?.kind, .download(.resume))
 
-        // The Mac build the pick refused fails its Transfer: the page reads the game's details again,
-        // which then show the Windows build alone, as for a Mac build that does not run natively.
+        // The Mac build the pick refused fails its Transfer: the page goes back to the
+        // Windows build the details then show.
         fixture.backend.publish {
             $0.resumable = nil
             $0.resumableBuild = nil
@@ -181,7 +181,7 @@ final class GameActionTests: XCTestCase {
         }
         try await eventually { fixture.failedTransfers == [620] }
         both.platform = .windows
-        XCTAssertNil(installations.selectedBuildChoice)
+        XCTAssertEqual(installations.selectedBuildChoice?.chosen, .windows, "The refused Mac choice is gone")
         XCTAssertEqual(installations.selectedAction?.kind, .download(.install))
     }
 

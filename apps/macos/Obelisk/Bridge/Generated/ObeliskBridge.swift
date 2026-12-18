@@ -8365,6 +8365,16 @@ public struct OfferedVersion: Equatable, Hashable {
      * What it installs, when the storefront tells.
      */
     public var sizeBytes: UInt64?
+    /**
+     * What its Windows build weighs on this version; none when the
+     * storefront offers none of it there.
+     */
+    public var windowsBytes: UInt64?
+    /**
+     * What its Mac build weighs on this version; none when the storefront
+     * offers none of it there.
+     */
+    public var macosBytes: UInt64?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8387,13 +8397,23 @@ public struct OfferedVersion: Equatable, Hashable {
          */updatedAt: UInt64?, 
         /**
          * What it installs, when the storefront tells.
-         */sizeBytes: UInt64?) {
+         */sizeBytes: UInt64?, 
+        /**
+         * What its Windows build weighs on this version; none when the
+         * storefront offers none of it there.
+         */windowsBytes: UInt64? = nil, 
+        /**
+         * What its Mac build weighs on this version; none when the storefront
+         * offers none of it there.
+         */macosBytes: UInt64? = nil) {
         self.version = version
         self.buildName = buildName
         self.description = description
         self.buildId = buildId
         self.updatedAt = updatedAt
         self.sizeBytes = sizeBytes
+        self.windowsBytes = windowsBytes
+        self.macosBytes = macosBytes
     }
 
     
@@ -8417,7 +8437,9 @@ public struct FfiConverterTypeOfferedVersion: FfiConverterRustBuffer {
                 description: FfiConverterOptionString.read(from: &buf), 
                 buildId: FfiConverterOptionString.read(from: &buf), 
                 updatedAt: FfiConverterOptionUInt64.read(from: &buf), 
-                sizeBytes: FfiConverterOptionUInt64.read(from: &buf)
+                sizeBytes: FfiConverterOptionUInt64.read(from: &buf), 
+                windowsBytes: FfiConverterOptionUInt64.read(from: &buf), 
+                macosBytes: FfiConverterOptionUInt64.read(from: &buf)
         )
     }
 
@@ -8428,6 +8450,8 @@ public struct FfiConverterTypeOfferedVersion: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.buildId, into: &buf)
         FfiConverterOptionUInt64.write(value.updatedAt, into: &buf)
         FfiConverterOptionUInt64.write(value.sizeBytes, into: &buf)
+        FfiConverterOptionUInt64.write(value.windowsBytes, into: &buf)
+        FfiConverterOptionUInt64.write(value.macosBytes, into: &buf)
     }
 }
 

@@ -119,6 +119,7 @@ pub(crate) struct AppSpec {
     id: u32,
     name: String,
     platforms: String,
+    extended_platforms: String,
     free_to_download: bool,
     launches: Vec<(String, String)>,
     depots: Vec<DepotSpec>,
@@ -132,6 +133,7 @@ impl AppSpec {
             id,
             name: name.into(),
             platforms: String::new(),
+            extended_platforms: String::new(),
             free_to_download: false,
             launches: Vec::new(),
             depots: Vec::new(),
@@ -155,6 +157,12 @@ impl AppSpec {
     /// Its declared `oslist`, such as `windows,macos`.
     pub(crate) fn platforms(mut self, platforms: &str) -> Self {
         self.platforms = platforms.into();
+        self
+    }
+
+    /// Its `extended.validoslist`, which may name a platform its page hides.
+    pub(crate) fn extended_platforms(mut self, platforms: &str) -> Self {
+        self.extended_platforms = platforms.into();
         self
     }
 
@@ -183,6 +191,14 @@ impl AppSpec {
             self.platforms,
             u8::from(self.free_to_download)
         );
+        if !self.extended_platforms.is_empty() {
+            write!(
+                text,
+                r#" "extended" {{ "validoslist" "{}" }}"#,
+                self.extended_platforms
+            )
+            .unwrap();
+        }
         text.push_str(r#" "config" { "launch" {"#);
         for (index, (executable, oslist)) in self.launches.iter().enumerate() {
             write!(

@@ -1,9 +1,10 @@
-//! Whether a Mac build's game runs natively on Apple silicon, told from the
-//! build's own files before it is installed. A storefront lists the files its
-//! manifest names and reads the first bytes of the few asked for; nothing here
-//! reaches the network or the disk. Obelisk installs a Mac build only when it
-//! does: an Intel or 32-bit one goes through Wine as its Windows build. The
-//! build choice asks it of each storefront's Mac build.
+//! Whether a Mac build's game runs on Apple silicon, told from the build's
+//! own files before it is installed: natively, through Rosetta, or not at
+//! all. A storefront lists the files its manifest names and reads the first
+//! bytes of the few asked for; nothing here reaches the network or the disk.
+//! The build choice asks it of each storefront's Mac build: a native one
+//! installs over the Windows build, an Intel one when its player chose it or
+//! the game has no Windows build, and a 32-bit one never.
 use std::{
     collections::{BTreeMap, HashMap},
     future::Future,
@@ -14,11 +15,31 @@ use std::{
 pub const PROGRAM_HEAD: u64 = 4096;
 /// An Info.plist larger than this names no executable.
 const MAX_INFO_PLIST: u64 = 1024 * 1024;
+/// A shell-script launcher larger than this names no application bundle.
+pub(crate) const MAX_SCRIPT: u64 = 64 * 1024;
 /// Links followed to reach one file.
 const MAX_LINKS: usize = 8;
 const CPU_TYPE_ARM64: u32 = 0x0100_000c;
+const CPU_TYPE_X86_64: u32 = 0x0100_0007;
 /// A universal binary listing more slices is refused at launch.
 const MAX_SLICES: u32 = 32;
+
+/// How a Mac build's game runs on Apple silicon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Run {
+    /// Its program and the library a launch pairs with it hold an arm64
+    /// slice.
+    Native,
+    /// They share only a 64-bit Intel slice: Rosetta translates them.
+    Rosetta,
+}
+
+/// The 64-bit slices a program starting with some bytes holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Slices {
+    arm64: bool,
+    intel: bool,
+}
 
 enum Entry<F> {
     File {
@@ -137,37 +158,95 @@ impl<F: Copy> Listing<F> {
         }
         None
     }
+
+    /// The top-level application bundles the build lists, by their name.
+    fn application_bundles(&self) -> Vec<String> {
+        let mut bundles = Vec::new();
+        for (path, entry) in self.entries.values() {
+            let parts: Vec<&str> = path.split('/').collect();
+            if parts.len() != 3
+                || !parts[0].to_lowercase().ends_with(".app")
+                || !parts[1].eq_ignore_ascii_case("Contents")
+                || !parts[2].eq_ignore_ascii_case("Info.plist")
+                || !matches!(entry, Entry::File { .. })
+            {
+                continue;
+            }
+            bundles.push(parts[0].to_owned());
+        }
+        bundles
+    }
 }
 
-/// Whether the game a Mac build starts from `executable`, a path from the
-/// installation's root, runs natively on Apple silicon: its program holds an
-/// arm64 slice, and so does the first library named like one of `libraries`
-/// in the folder a launch searches, which must hold one. An application
-/// bundle starts the executable its Info.plist names. `read` gives a file's
-/// first bytes, never more than its size.
-pub(crate) async fn runs_natively<F: Copy, E, Read>(
+/// The application bundle a shell-script launcher `script` starts, from the
+/// `bundles` the build lists: the one its text names, when it names one alone.
+pub(crate) fn script_bundle<'a>(script: &[u8], bundles: &'a [String]) -> Option<&'a str> {
+    let text = std::str::from_utf8(script).ok()?;
+    let mut named = bundles.iter().filter(|bundle| names(text, bundle.as_str()));
+    let bundle = named.next()?;
+    named.next().is_none().then_some(bundle.as_str())
+}
+
+/// Whether `text` contains `name` as a whole name, not inside a longer one.
+fn names(text: &str, name: &str) -> bool {
+    let boundary = |character: Option<char>| {
+        !character.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    };
+    text.match_indices(name).any(|(start, _)| {
+        boundary(text[..start].chars().next_back())
+            && boundary(text[start + name.len()..].chars().next())
+    })
+}
+
+/// How the game a Mac build starts from `executable`, a path from the
+/// installation's root, runs on Apple silicon: natively when its program and
+/// the first library named like one of `libraries` in the folder a launch
+/// searches hold an arm64 slice, through Rosetta when they share only a
+/// 64-bit Intel one. An application bundle starts the executable its
+/// Info.plist names. A shell script starts the application bundle it names,
+/// read the same way; the script is never run. `read` gives a file's first
+/// bytes, never more than its size.
+pub(crate) async fn runs<F: Copy, E, Read>(
     listing: &Listing<F>,
     executable: &str,
     libraries: &[&str],
     read: impl Fn(F, u64) -> Read,
-) -> Result<bool, E>
+) -> Result<Option<Run>, E>
 where
     Read: Future<Output = Result<Vec<u8>, E>>,
 {
-    let executable = normalized(executable);
-    let bundle = executable.to_lowercase().ends_with(".app");
+    let is_bundle = |path: &str| path.to_lowercase().ends_with(".app");
+    let mut executable = normalized(executable);
+    let mut read_head_bytes = None;
+    if !is_bundle(&executable)
+        && let Some((file, size)) = listing.find(&executable)
+        && size <= MAX_SCRIPT
+    {
+        let head = read_head((file, size), &read).await?;
+        if head.starts_with(b"#!") {
+            let script = read(file, size).await?;
+            let bundles = listing.application_bundles();
+            let Some(bundle) = script_bundle(&script, &bundles) else {
+                return Ok(None);
+            };
+            executable = bundle.to_owned();
+        } else {
+            read_head_bytes = Some(head);
+        }
+    }
+    let bundle = is_bundle(&executable);
     let (program, searched) = if bundle {
         if !listing.is_folder(&executable) {
-            return Ok(false);
+            return Ok(None);
         }
         let Some((plist, size)) = listing.find(&format!("{executable}/Contents/Info.plist")) else {
-            return Ok(false);
+            return Ok(None);
         };
         if size > MAX_INFO_PLIST {
-            return Ok(false);
+            return Ok(None);
         }
         let Some(name) = bundle_executable(&read(plist, size).await?) else {
-            return Ok(false);
+            return Ok(None);
         };
         (
             format!("{executable}/Contents/MacOS/{name}"),
@@ -181,17 +260,33 @@ where
         (executable, parent)
     };
     let Some(program) = listing.find(&program) else {
-        return Ok(false);
+        return Ok(None);
     };
-    if !has_arm64(&read_head(program, &read).await?) {
-        return Ok(false);
+    let head = match read_head_bytes {
+        Some(head) => head,
+        None => read_head(program, &read).await?,
+    };
+    let program = slices(&head);
+    if !program.arm64 && !program.intel {
+        return Ok(None);
     }
+    let run = |library: Slices| match (program, library) {
+        (Slices { arm64: true, .. }, Slices { arm64: true, .. }) => Some(Run::Native),
+        (Slices { intel: true, .. }, Slices { intel: true, .. }) => Some(Run::Rosetta),
+        _ => None,
+    };
     if libraries.is_empty() {
-        return Ok(true);
+        return Ok(Some(match program.arm64 {
+            true => Run::Native,
+            false => Run::Rosetta,
+        }));
     }
     match listing.first_named(&searched, libraries) {
-        Some(library) => Ok(has_arm64(&read_head(library, &read).await?)),
-        None => Ok(false),
+        Some(library) => {
+            let library_head = read_head(library, &read).await?;
+            Ok(run(slices(&library_head)))
+        }
+        None => Ok(None),
     }
 }
 
@@ -202,6 +297,17 @@ fn read_head<F, Read>((file, size): (F, u64), read: impl Fn(F, u64) -> Read) -> 
 /// Whether a program starting with `head` holds an arm64 slice: a 64-bit
 /// Mach-O for arm64, or a universal binary listing one.
 pub fn has_arm64(head: &[u8]) -> bool {
+    slices(head).arm64
+}
+
+/// Whether a program starting with `head` holds a 64-bit Intel slice.
+#[cfg(test)]
+fn has_intel(head: &[u8]) -> bool {
+    slices(head).intel
+}
+
+/// The 64-bit slices of a Mach-O starting with `head`, thin or universal.
+fn slices(head: &[u8]) -> Slices {
     let word = |offset: usize, little: bool| -> Option<u32> {
         let bytes = head.get(offset..offset.checked_add(4)?)?.try_into().ok()?;
         Some(match little {
@@ -209,23 +315,30 @@ pub fn has_arm64(head: &[u8]) -> bool {
             false => u32::from_be_bytes(bytes),
         })
     };
+    let mut found = Slices::default();
+    let mut add = |cpu: Option<u32>| match cpu {
+        Some(CPU_TYPE_ARM64) => found.arm64 = true,
+        Some(CPU_TYPE_X86_64) => found.intel = true,
+        _ => {}
+    };
     match head {
-        [0xcf, 0xfa, 0xed, 0xfe, ..] => word(4, true) == Some(CPU_TYPE_ARM64),
-        [0xfe, 0xed, 0xfa, 0xcf, ..] => word(4, false) == Some(CPU_TYPE_ARM64),
+        [0xcf, 0xfa, 0xed, 0xfe, ..] => add(word(4, true)),
+        [0xfe, 0xed, 0xfa, 0xcf, ..] => add(word(4, false)),
         [0xca, 0xfe, 0xba, magic @ (0xbe | 0xbf), ..]
         | [magic @ (0xbe | 0xbf), 0xba, 0xfe, 0xca, ..] => {
             let little = head[0] != 0xca;
             let entry = if *magic == 0xbf { 32 } else { 20 };
             // A Java class file starts the same way, with its version where
             // the slice count would be.
-            word(4, little).is_some_and(|count| {
-                (1..=MAX_SLICES).contains(&count)
-                    && (0..count as usize)
-                        .any(|index| word(8 + index * entry, little) == Some(CPU_TYPE_ARM64))
-            })
+            if let Some(count) = word(4, little).filter(|count| (1..=MAX_SLICES).contains(count)) {
+                for index in 0..count as usize {
+                    add(word(8 + index * entry, little));
+                }
+            }
         }
-        _ => false,
+        _ => {}
     }
+    found
 }
 
 /// The executable an application bundle's Info.plist names, in XML or binary

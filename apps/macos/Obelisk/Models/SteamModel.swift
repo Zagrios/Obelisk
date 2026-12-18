@@ -41,6 +41,8 @@ final class SteamModel {
         didSet { if selectedGame?.appId != oldValue?.appId { achievements.reset() } }
     }
     private(set) var details: SteamGameDetails?
+    /// What each version loaded for the game on screen offers, by build.
+    private(set) var versionBytes: [GameVersion: [GamePlatform: UInt64]] = [:]
     /// The games whose details last told Steam offers both builds: their
     /// page keeps its switch while the details load again.
     @ObservationIgnored private var bothBuildGames: Set<SteamGames.GameID> = []
@@ -225,7 +227,8 @@ final class SteamModel {
         let details = details?.appId == game.appId && !isLoadingDetails ? details : nil
         let offer = details.flatMap { $0.offer(for: game, language: language) }
         return InstallationSelection(game: game.appId, platform: platform, offer: offer,
-                                     bothBuilds: details?.bothBuilds ?? bothBuildGames.contains(game.appId))
+                                     bothBuilds: details?.bothBuilds ?? bothBuildGames.contains(game.appId),
+                                     versionBytes: versionBytes)
     }
 
     /// The active session when it belongs to the game on screen.
@@ -910,6 +913,7 @@ final class SteamModel {
         guard transport != nil else { return }
         selectedGame = game
         details = nil
+        versionBytes = [:]
         news = []
         detailsError = nil
         newsError = nil
@@ -990,7 +994,18 @@ final class SteamModel {
     /// `public` first, with the depots of the account's language.
     func versions(of game: SteamGame, platform: GamePlatform) async throws -> [OfferedVersion] {
         guard let session else { throw SteamError.Failure(reason: "backend.steam.runtime.invalidSession") }
-        return try await session.versions(appId: game.appId, language: language, platform: platform)
+        let versions = try await session.versions(appId: game.appId, language: language, platform: platform)
+        guard selectedGame?.appId == game.appId else { return versions }
+        var loaded: [GameVersion: [GamePlatform: UInt64]] = [:]
+        for offered in versions {
+            var builds: [GamePlatform: UInt64] = [:]
+            if let bytes = offered.windowsBytes { builds[.windows] = bytes }
+            if let bytes = offered.macosBytes { builds[.mac] = bytes }
+            if builds.isEmpty, let size = offered.sizeBytes { builds[platform] = size }
+            loaded[offered.version] = builds
+        }
+        versionBytes.merge(loaded) { current, new in current.merging(new) { $1 } }
+        return versions
     }
 
     /// The library downloads a game without opening its page: Steam picks the
@@ -1005,6 +1020,7 @@ final class SteamModel {
         detailGeneration += 1
         selectedGame = nil
         details = nil
+        versionBytes = [:]
         news = []
     }
 
