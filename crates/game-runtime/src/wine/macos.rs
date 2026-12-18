@@ -90,6 +90,11 @@ const ROSETTA: Facts = Facts {
             "CX_APPLEGPTK_LIBD3DSHARED_PATH",
             "D3DMETAL_FRAMEWORK_PATH",
             "WINEDLLPATH_PREPEND",
+            process::RULES,
+            process::AGILITY,
+            process::EPIC_APP,
+            process::EPIC_SIGNAL,
+            process::EPIC_UPDATER,
             "WINEDLLPATH",
             "USER",
             "CX_ACTIVE_GRAPHICS_BACKEND",
@@ -190,6 +195,7 @@ impl Adapter for MacWine {
         if bridge && !mach9::has_bridge(&config.runtime) {
             return Err(Error::WineUnavailable);
         }
+        process::support(config)?;
         boot(config, &locations.home)?;
         storefront.furnish_prefix(config)?;
         if bridge {
@@ -222,9 +228,28 @@ impl Adapter for MacWine {
         shared: Option<&super::Shared<'_>>,
     ) -> Result<Target, Error> {
         let mut arguments: Vec<String> = additions.helper.map(str::to_owned).into_iter().collect();
+        let mut environment = environment;
+        environment.extend(self::environment(config));
+        if config.settings.hide_avx {
+            environment.remove("ROSETTA_ADVERTISE_AVX");
+        }
         let program = match program {
             Program::Executable(program) => {
-                arguments.push(program.to_string_lossy().into_owned());
+                let parent = match self {
+                    Self::Rosetta => {
+                        process::apply(config, game.install, &program, &mut environment)?
+                    }
+                    Self::Arm64 => None,
+                };
+                if let Some(parent) = parent {
+                    if !arguments.is_empty() {
+                        return Err(Error::NotExecutable);
+                    }
+                    arguments.push(parent.to_string_lossy().into_owned());
+                    arguments.push(super::windows_path(&program));
+                } else {
+                    arguments.push(program.to_string_lossy().into_owned());
+                }
                 program
             }
             // Windows Installer installs it, reading it through the Z:
@@ -239,8 +264,6 @@ impl Adapter for MacWine {
             }
         };
         arguments.extend(launched.arguments.iter().cloned());
-        let mut environment = environment;
-        environment.extend(self::environment(config));
         let name = super::app_name(game.title, &launched.executable);
         if matches!(self, Self::Rosetta)
             && let Some(bundle) = game_bundle(config, &name)
@@ -919,6 +942,7 @@ fn wineserver(runtime: &Path, prefix: &Path, argument: &str) -> Result<(), Error
 }
 
 pub(super) mod mach9;
+pub(super) mod process;
 
 #[cfg(test)]
 mod tests;

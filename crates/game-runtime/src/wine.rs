@@ -23,6 +23,8 @@ pub(crate) mod linux_engine;
 mod macos;
 mod prerequisites;
 
+pub(crate) use macos::process::EpicRelaunch;
+
 /// The Windows account every engine uses for its saves.
 const USER: &str = "crossover";
 /// A command that ends a game is stopped after this long: the Wine server it
@@ -733,8 +735,8 @@ impl Installation {
         target: &LaunchTarget,
         storefront: &S,
     ) -> Result<Config, Error> {
-        let config = self.runtime(locations)?;
-        let target = self.settings.started(&self.install, target);
+        let mut config = self.runtime(locations)?;
+        let target = config.settings.prepare(&self.install, target);
         prepare(&config, locations, &self.install, &target, storefront)?;
         Ok(config)
     }

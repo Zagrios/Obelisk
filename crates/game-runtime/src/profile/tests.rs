@@ -433,3 +433,202 @@ fn the_engine_alone_is_the_profile_s_and_only_an_untabled_installation_is_search
         of(fallout_4, &protected).engine
     );
 }
+
+#[test]
+fn process_rules_require_store_identity_and_safe_fields() {
+    let entry = |processes: serde_json::Value| {
+        serde_json::json!({
+            "name":"Test", "note":"fixture", "steam": 42, "processes": processes
+        })
+    };
+    let rule = |path: &str, flag: &str| {
+        entry(serde_json::json!({
+            "rules":[{"path_suffix":path, "arguments":[flag]}]
+        }))
+    };
+    let mut valid = rule("Vendor/App.exe", "--use-gl=angle");
+    assert!(checked(valid.clone()).is_some());
+    valid["path"] = "App.exe".into();
+    assert!(checked(valid).is_none());
+    for path in [
+        "",
+        "x",
+        "Vendor/.exe",
+        "../Game.exe",
+        "/Game.exe",
+        "C:/Game.exe",
+        "x\ty.exe",
+        "x\nGame.exe",
+    ] {
+        assert!(checked(rule(path, "--test")).is_none(), "{path:?}");
+    }
+    for flag in ["", "bad", "-x\t", "--foo bar", "-x\nNew.exe", "--x=\""] {
+        assert!(checked(rule("App.exe", flag)).is_none(), "{flag:?}");
+    }
+    for invalid in [
+        serde_json::json!({}),
+        serde_json::json!({"epic_parent":"Test.exe"}),
+        serde_json::json!({"epic_updater":"Vendor/Launcher.exe"}),
+        serde_json::json!({"agility_sdk":"../Test.exe"}),
+        serde_json::json!({"rules":[{"path_suffix":"App.exe","graphics":"D3DMetal"}]}),
+        serde_json::json!({"rules":[{"path_suffix":"App.exe","graphics":"Dxmt"},
+                                    {"path_suffix":"app.exe","graphics":"WineD3D"}]}),
+    ] {
+        assert!(checked(entry(invalid)).is_none());
+    }
+    for key in [
+        "WINE_OBELISK_PROCESSES",
+        "WINE_OBELISK_AGILITY",
+        "WINE_OBELISK_EPIC_APP",
+        "WINE_OBELISK_EPIC_SIGNAL",
+        "WINE_OBELISK_EPIC_UPDATER",
+    ] {
+        assert!(!variable_allowed(key));
+    }
+}
+
+#[test]
+fn gta_v_enhanced_shares_the_game_rules_but_only_epic_manages_its_parent_and_updater() {
+    let steam = by_id(Game::Steam { app_id: 3240220 }).processes.unwrap();
+    let epic = by_id(Game::Epic {
+        namespace: "b0cd075465c44f87be3b505ac04a2e46",
+        app_name: "8769e24080ea413b8ebca3f1b8c50951",
+    })
+    .processes
+    .unwrap();
+    assert_eq!(
+        steam.table(Rendering::PerProcess),
+        epic.table(Rendering::PerProcess)
+    );
+    assert_eq!(steam.agility_sdk, epic.agility_sdk);
+    assert!(steam.epic_parent.is_none());
+    assert!(steam.epic_updater().is_none());
+    assert_eq!(epic.epic_parent.as_deref(), Some(Path::new("PlayGTAV.exe")));
+    assert_eq!(
+        epic.epic_updater().as_deref(),
+        Some(r"\Rockstar Games\Launcher\Launcher.exe")
+    );
+}
+
+#[test]
+fn gta_v_enhanced_rules_are_not_selected_by_filename_or_other_ids() {
+    let install = tempfile::tempdir().unwrap();
+    for file in ["PlayGTAV.exe", "Launcher.exe", "GTA5_Enhanced.exe"] {
+        std::fs::write(install.path().join(file), "").unwrap();
+    }
+    for game in [
+        Game::Steam { app_id: 271590 },
+        Game::Steam { app_id: 42 },
+        Game::Epic {
+            namespace: "0584d2013f0149a791e7b9bad0eec102",
+            app_name: "9d2d0eb64d5c44529cece33fe2a46482",
+        },
+        Game::Epic {
+            namespace: "wrong",
+            app_name: "8769e24080ea413b8ebca3f1b8c50951",
+        },
+        Game::Epic {
+            namespace: "b0cd075465c44f87be3b505ac04a2e46",
+            app_name: "wrong",
+        },
+        Game::Added { id: "local" },
+        ROCKET_LEAGUE,
+    ] {
+        assert!(of(game, install.path()).processes.is_none(), "{game:?}");
+    }
+}
+
+#[test]
+fn rockstar_games_share_the_launcher_but_not_the_game_switches_or_sdk() {
+    let rdr = by_id(Game::Steam { app_id: 1174180 }).processes.unwrap();
+    let gta = by_id(Game::Steam { app_id: 3240220 }).processes.unwrap();
+    let rdr_table = rdr
+        .table(Rendering::PerProcess)
+        .expect("RDR2 process rules");
+    let gta_table = gta.table(Rendering::PerProcess).expect("GTA process rules");
+    assert!(rdr_table.lines().take(2).eq(gta_table.lines().take(2)));
+    assert!(rdr_table.ends_with("\\RDR2.exe\t\t-sgadriver=d3d12"));
+    assert!(!rdr.requires_support());
+    assert!(!gta_table.contains("sgadriver"));
+    let compatible = rdr
+        .table(Rendering::Compatibility)
+        .expect("switches still apply");
+    assert!(!compatible.contains("wined3d"));
+    assert!(compatible.contains("-sgadriver=d3d12"));
+}
+
+#[test]
+fn steam_defaults_do_not_match_another_store_or_a_similarly_named_program() {
+    let install = tempfile::tempdir().unwrap();
+    for file in [
+        "Launcher.exe",
+        "RDR2.exe",
+        "OuterWilds.exe",
+        "Tower Wizard.exe",
+        "wwm.exe",
+    ] {
+        std::fs::write(install.path().join(file), "").unwrap();
+    }
+    for game in [
+        Game::Steam { app_id: 42 },
+        Game::Gog {
+            product_id: "1174180",
+        },
+        Game::Added { id: "local" },
+    ] {
+        assert_eq!(of(game, install.path()), Profile::default());
+    }
+    for app_id in [753640, 3564740, 281990, 505460, 298110] {
+        assert_eq!(
+            by_id(Game::Steam { app_id }),
+            Profile {
+                graphics: Graphics::Dxmt,
+                ..Profile::default()
+            }
+        );
+    }
+    for app_id in [2694490, 238960, 244210, 374320, 2622380, 1888160, 976730] {
+        assert_eq!(
+            by_id(Game::Steam { app_id }),
+            Profile::default(),
+            "{app_id}"
+        );
+    }
+}
+
+#[test]
+fn cyberpunk_limits_wine_on_both_stores_but_leaves_the_bonus_content_alone() {
+    let epic = |app_name| Game::Epic {
+        namespace: "77f2b98e2cef40c8a7437518bf420e47",
+        app_name,
+    };
+    let steam = by_id(Game::Steam { app_id: 1091500 });
+    assert_eq!(steam.variables["WINENCPU"], "10");
+    assert_eq!(by_id(epic("Ginger")), steam);
+    assert_eq!(
+        by_id(epic("81ed1e946da54050af4b3be7774ea038")),
+        Profile::default()
+    );
+}
+
+#[test]
+fn conditional_settings_require_a_matching_action_and_safe_paths() {
+    use serde_json::json;
+    for (key, value) in [
+        ("replace_only", json!("../launcher.exe")),
+        ("arguments_unless", json!(["-dx11 -dx12"])),
+        ("arguments_unless", json!([""])),
+        ("hide_avx", json!(true)), // the fixture selects Linux
+    ] {
+        assert!(entry_with(key, Some(value)).is_none());
+    }
+    for (field, value) in [
+        ("replace_only", json!("Launcher.exe")),
+        ("arguments_unless", json!(["-dx11"])),
+    ] {
+        let mut entry = json!({"name":"Example", "steam":42, "note":"fixture"});
+        entry[field] = value;
+        assert!(checked(entry).is_none());
+    }
+    assert!(!variable_allowed("ROSETTA_ADVERTISE_AVX"));
+}

@@ -64,6 +64,75 @@ fn publisher(executable: &str, arguments: &[&str]) -> LaunchTarget {
 }
 
 #[test]
+fn renderer_defaults_yield_to_the_store_and_the_player_without_dropping_other_options() {
+    let launch = |app_id, store: &[&str], custom: &str| {
+        let choices = Choices {
+            arguments: Some(custom.into()),
+            ..Choices::default()
+        };
+        chosen(Game::Steam { app_id }, choices)
+            .settings
+            .started(nowhere(), &publisher("/game/game.exe", store))
+            .arguments
+    };
+    assert_eq!(launch(227300, &[], ""), ["-rdevice", "dx11", "-64bit"]);
+    assert_eq!(
+        launch(227300, &["-rdevice", "gl"], "-foo"),
+        ["-rdevice", "gl", "-foo"]
+    );
+    assert_eq!(launch(227300, &["-safe"], ""), ["-safe"]);
+    assert_eq!(
+        launch(916440, &["-uplay_steam_mode"], ""),
+        ["-uplay_steam_mode", "/devicetype", "DX12"]
+    );
+    assert_eq!(
+        launch(916440, &[], "/DeviceType DX11"),
+        ["/DeviceType", "DX11"]
+    );
+    assert_eq!(launch(3450310, &["-dx12"], ""), ["-dx12"]);
+    assert_eq!(
+        launch(3450310, &["-graphic_preset=low"], ""),
+        ["-graphic_preset=low", "-dx12"]
+    );
+    for app_id in [1631270, 2634950] {
+        assert_eq!(launch(app_id, &[], ""), ["-dx11"]);
+        assert_eq!(launch(app_id, &[], "-DX12 -log"), ["-DX12", "-log"]);
+        assert_eq!(launch(app_id, &["-d3d11"], ""), ["-d3d11"]);
+        assert_eq!(launch(app_id, &[], "-dx12debug"), ["-dx11", "-dx12debug"]);
+    }
+}
+
+#[test]
+fn only_the_larian_launcher_can_give_way_to_an_installed_direct3d_build() {
+    let directory = tempfile::tempdir().unwrap();
+    let install = directory.path().canonicalize().unwrap();
+    let settings = chosen(Game::Steam { app_id: 1086940 }, Choices::default()).settings;
+    let launch = |path: &str| publisher(install.join(path).to_str().unwrap(), &["two words"]);
+    let publisher = launch("Launcher/LariLauncher.exe");
+    let alternative = install.join("bin/bg3_dx11.exe");
+    fs::create_dir(install.join("bin")).unwrap();
+    assert_eq!(settings.started(&install, &publisher), publisher);
+    fs::write(&alternative, b"unfinished").unwrap();
+    assert_eq!(settings.started(&install, &publisher), publisher);
+    let other = launch("bin/bg3.exe");
+    fs::write(
+        &other.executable,
+        crate::pe::tests::Fixture::default().bytes(),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&other.executable, install.join("bin/link.exe")).unwrap();
+    fs::rename(install.join("bin/link.exe"), &alternative).unwrap();
+    assert_eq!(settings.started(&install, &publisher), publisher);
+    fs::remove_file(&alternative).unwrap();
+    fs::copy(&other.executable, &alternative).unwrap();
+    assert_eq!(settings.started(&install, &other), other);
+    assert_eq!(
+        settings.started(&install, &publisher),
+        launch("bin/bg3_dx11.exe")
+    );
+}
+
+#[test]
 fn a_game_without_choices_runs_as_its_profile_says() {
     let directory = tempfile::tempdir().unwrap();
     let library = directory.path();

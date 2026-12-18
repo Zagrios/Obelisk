@@ -589,6 +589,55 @@ fn a_private_file_is_read_through_the_z_drive_on_rosetta_and_from_the_c_drive_on
 }
 
 #[test]
+fn a_store_renderer_choice_keeps_unused_defaults_out_of_the_session() {
+    let (_directory, root) = installation();
+    let locations = locations(&root);
+    record_calls(&locations.voile.join("current"));
+    let (install, mut target) = game(&root);
+    let windows = windows_of(
+        &locations,
+        crate::profile::Game::Steam { app_id: 227300 },
+        &install,
+    );
+    target.arguments = vec!["-rdevice".into(), "gl".into(), "private-store-data".into()];
+    let config = windows
+        .ready(&locations, &target, &Plain::default())
+        .unwrap();
+    assert_eq!(config.settings.started(&install, &target), target);
+    assert!(config.settings.rating_profile_arguments().is_empty());
+    assert!(config.settings.rating_custom_arguments().is_empty());
+    assert!(
+        !serde_json::to_string(&config.settings)
+            .unwrap()
+            .contains("private-store-data")
+    );
+    target.arguments.clear();
+    let next = windows
+        .ready(&locations, &target, &Plain::default())
+        .unwrap();
+    assert_eq!(
+        next.settings.profile_arguments,
+        ["-rdevice", "dx11", "-64bit"]
+    );
+}
+
+#[test]
+fn plain_image_rules_can_prepare_a_prefix_without_the_optional_runtime_support() {
+    let (_directory, root) = installation();
+    let locations = locations(&root);
+    record_calls(&locations.voile.join("current"));
+    let (install, target) = game(&root);
+    let rdr = windows_of(
+        &locations,
+        crate::profile::Game::Steam { app_id: 1174180 },
+        &install,
+    );
+    let config = rdr.ready(&locations, &target, &Plain::default()).unwrap();
+    assert!(config.prefix.is_dir());
+    assert!(!environment(&config).contains_key("WINE_OBELISK_PROCESSES"));
+}
+
+#[test]
 fn each_storefront_s_game_is_readied_in_its_prefix_and_logs_into_its_store_s_diagnostics_folder() {
     use crate::profile::Game::{Epic, Gog, Steam};
     use crate::queue::Storefront;
@@ -916,7 +965,7 @@ fn d3dmetal_is_selected_only_when_the_runtime_carries_it() {
 }
 
 /// Lays in `config`'s runtime D3DMetal, its DLLs beside Wine's, and DXMT's.
-fn backends_runtime(config: &Config) {
+pub(crate) fn backends_runtime(config: &Config) {
     for folder in [
         "lib/d3dmetal/x86_64-windows",
         "lib/dxmt/i386-windows",
@@ -1473,6 +1522,48 @@ fn every_wine_command_syncs_through_mach_and_gives_32_bit_games_4_gb() {
 }
 
 #[test]
+fn game_specific_cpu_graphics_and_library_defaults_are_separate_launch_environments() {
+    let (_directory, root) = installation();
+    let (install, _) = game(&root);
+    let mut config = config(&root);
+    let mut launch = |app_id| {
+        config.settings = windows_of(
+            &locations(&root),
+            crate::profile::Game::Steam { app_id },
+            &install,
+        )
+        .settings;
+        environment(&config)
+    };
+    let standard = launch(42);
+    assert_eq!(standard["ROSETTA_ADVERTISE_AVX"], "1");
+    assert!(!standard.contains_key("WINENCPU"));
+    let hidden = launch(1904480);
+    assert!(!hidden.contains_key("ROSETTA_ADVERTISE_AVX"));
+    assert_eq!(launch(1091500)["WINENCPU"], "10");
+    assert_eq!(launch(2767030)["QMLSCENE_DEVICE"], "softwarecontext");
+    assert_eq!(launch(686060)["CX_FWD_COMPAT_GL_CTX"], "1");
+    for (app_id, overrides) in [
+        (2634950, "msvcp140_2=n,b;vcruntime140_1=n,b"),
+        (2131630, "d3dcompiler_47=n,b"),
+        (1486920, "ucrtbase=n,b"),
+        (
+            242920,
+            "x3daudio1_6=n,b;x3daudio1_7=n,b;xaudio2_6=n,b;xaudio2_7=n,b",
+        ),
+    ] {
+        let env = launch(app_id);
+        assert_eq!(
+            env["WINEDLLOVERRIDES"],
+            format!("{};{overrides}", standard["WINEDLLOVERRIDES"])
+        );
+        assert!(!env.contains_key("QMLSCENE_DEVICE"));
+        assert!(!env.contains_key("WINENCPU"));
+    }
+    assert_eq!(launch(42), standard);
+}
+
+#[test]
 fn a_profile_replaces_obelisk_s_own_variables_on_rosetta_s_wine_and_opens_the_log() {
     let (_directory, root) = installation();
     let config = Config {
@@ -1843,8 +1934,12 @@ fn a_configuration_reaches_its_game_session_whole() {
             options: GraphicsOptions::default(),
             compatibility: true,
             executable: Some("Binaries/Game.exe".into()),
+            replace_only: None,
             bootstrapper: Some("Binaries/start_protected_game.exe".into()),
+            processes: None,
             profile_arguments: vec!["-windowed".into()],
+            arguments_unless: vec![],
+            hide_avx: false,
             arguments: vec!["-dx11".into(), "+exec auto exec.cfg".into()],
             variables: BTreeMap::from([("SteamDeck".to_owned(), "1".to_owned())]),
             dll_overrides: BTreeMap::from([("xaudio2_7".to_owned(), "n,b".to_owned())]),
@@ -2466,4 +2561,89 @@ fn mach9_starts_in_the_cloud_profile_with_the_bridge_outside_the_signed_wine() {
         config.adapter().libraries(&config),
         config.runtime.join("lib/wine/aarch64-windows")
     );
+}
+
+#[test]
+fn epic_parent_preserves_the_checked_program_and_its_arguments_and_directory() {
+    let (_directory, root) = installation();
+    let (install, other) = game(&root);
+    let locations = locations(&root);
+    let enhanced = crate::profile::Game::Epic {
+        namespace: "b0cd075465c44f87be3b505ac04a2e46",
+        app_name: "8769e24080ea413b8ebca3f1b8c50951",
+    };
+    let mut config = config(&root);
+    backends_runtime(&config);
+    config.settings = windows_of(&locations, enhanced, &install).settings;
+    let program = install.join("PlayGTAV.exe");
+    let game_exe = install.join("GTA5_Enhanced.exe");
+    fs::write(&program, pe()).unwrap();
+    fs::write(&game_exe, pe()).unwrap();
+    let launch = target(&program, &["-test", "two words"]);
+    assert!(matches!(
+        prepare(&config, &locations, &install, &launch, &Plain::default()),
+        Err(Error::WineUnavailable)
+    ));
+    assert!(!config.prefix.exists());
+    let parent = config
+        .runtime
+        .join("lib/obelisk/process-v1/EpicGamesLauncher.exe");
+    fs::create_dir_all(parent.parent().unwrap()).unwrap();
+    fs::write(&parent, pe()).unwrap();
+    let start = |config: &Config, launch| {
+        super::target::<Plain>(config, &plain(&install), launch, HashMap::new(), None)
+    };
+    let sdk = install.join("D3D12-REDIST/D3D12Core.dll");
+    let sdk_selected = || {
+        start(&config, &launch)
+            .unwrap()
+            .environment
+            .contains_key("WINE_OBELISK_AGILITY")
+    };
+    assert!(!sdk_selected());
+    fs::create_dir(sdk.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&program, &sdk).unwrap();
+    assert!(!sdk_selected());
+    fs::remove_file(&sdk).unwrap();
+    let mut truncated = pe();
+    truncated.truncate(truncated.len() - 1);
+    fs::write(&sdk, &truncated).expect("write incomplete Agility library");
+    assert!(
+        !sdk_selected(),
+        "a partial download must not be loaded as the SDK"
+    );
+    fs::write(&sdk, pe()).unwrap();
+    let started = start(&config, &launch).unwrap();
+    assert_eq!(started.working_directory, install);
+    assert_eq!(started.program, Some(program.clone()));
+    assert_eq!(
+        started.arguments,
+        [
+            parent.to_string_lossy().into_owned(),
+            windows_path(&program),
+            "-test".into(),
+            "two words".into()
+        ]
+    );
+    assert_eq!(
+        started.environment["WINE_OBELISK_AGILITY"],
+        windows_path(&game_exe)
+    );
+    let rules = &started.environment["WINE_OBELISK_PROCESSES"];
+    assert!(rules.contains("\\Rockstar Games\\Launcher\\Launcher.exe\twined3d\t\n"));
+    assert!(rules.contains("\\PlayGTAV.exe\t\t-nobattleye"));
+    assert!(rules.contains("--in-process-gpu"));
+    assert!(matches!(start(&config, &other), Err(Error::NotExecutable)));
+    config.settings.graphics = Graphics::Dxmt;
+    assert!(
+        !start(&config, &launch)
+            .unwrap()
+            .environment
+            .contains_key("WINE_OBELISK_AGILITY")
+    );
+    config.settings = Settings::default();
+    let unchanged = start(&config, &launch).unwrap();
+    assert_eq!(unchanged.arguments[0], program.to_string_lossy());
+    assert!(!unchanged.environment.contains_key("WINE_OBELISK_PROCESSES"));
+    assert!(!unchanged.environment.contains_key("WINE_OBELISK_AGILITY"));
 }

@@ -2,8 +2,11 @@
 //! supervisor process hosts exactly one Game session, from the client's
 //! handoff until the game has really exited and its Cloud saves are settled.
 //! A storefront supplies its `Launch`; the order of the steps is the core's.
-use super::*;
-use crate::supervisor::architecture::Architecture;
+use super::{
+    Command, Error, FailureReason, Identity, OwnerLock, Phase, Played, Provider, Record,
+    RosettaRequest, SessionAlive, StartingGame, Target, architecture::Architecture, exec, journal,
+    ownership, quit, storage,
+};
 use obelisk_core::{OnlineStatus, transfer::CancelToken};
 use std::{
     io::{Read, Write},
@@ -11,10 +14,10 @@ use std::{
         fs::PermissionsExt,
         net::{UnixListener, UnixStream},
     },
-    path::Path,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::{
-        Arc, Condvar, Mutex, OnceLock,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
@@ -197,6 +200,10 @@ pub(crate) trait Launch: Sized + 'static {
     ) -> Option<std::thread::JoinHandle<()>> {
         None
     }
+    /// A self-updating launcher may ask the storefront for one fresh plan.
+    fn relaunch_requested(&self, _host: &Self::Host) -> bool {
+        false
+    }
     fn stopped(&self, host: &Self::Host, exit: Option<i32>);
     /// Ends the launch's own network connections, whatever the outcome.
     async fn close(&mut self) {}
@@ -303,6 +310,8 @@ struct State<P: Provider> {
     spawned: bool,
     /// The spawned helper that becomes the game, until it is reaped.
     game: Option<u32>,
+    /// Keep the latest installation and environment through the final sweep.
+    launched: Option<Arc<quit::Game>>,
     begun: bool,
     revoked: bool,
     /// A journal write failed before spawn: the launch fails closed.
@@ -322,10 +331,8 @@ pub(crate) struct Session<P: Provider> {
     rosetta: crate::supervisor::rosetta::Gate,
     /// The session's Cloud sync publishes into the record through it.
     cloud: Arc<crate::cloud::Control>,
-    interrupt: OnceLock<Box<dyn Fn() + Send + Sync>>,
-    wine: OnceLock<Option<crate::wine::Config>>,
-    /// Set before spawn, for the player's Quit and Force Quit.
-    launched: OnceLock<super::quit::Game>,
+    interrupt: Box<dyn Fn() + Send + Sync>,
+    wine: Option<crate::wine::Config>,
     /// A Quit, or a Force Quit, is underway: the same request again adds
     /// nothing to it.
     quitting: AtomicBool,
@@ -345,13 +352,24 @@ impl<P: Provider> Session<P> {
     /// and the Windows processes left frozen without their server go too; the
     /// session then settles its Cloud saves.
     fn terminated(&self) {
-        if !self.state.lock().unwrap().spawned {
+        let admission = self
+            .admission
+            .lock()
+            .expect("session admission lock poisoned");
+        if !self
+            .state
+            .lock()
+            .expect("session state lock poisoned")
+            .spawned
+        {
             self.stop_preparation();
             self.notify();
             return;
         }
+        self.ended_by_obelisk.store(true, Ordering::Release);
+        drop(admission);
         self.stop_game();
-        if let Some(wine) = self.wine.get().cloned().flatten() {
+        if let Some(wine) = self.wine.as_ref() {
             crate::wine::end_orphans(&wine.runtime);
         }
     }
@@ -363,10 +381,8 @@ impl<P: Provider> Session<P> {
         let Some(pid) = self.state.lock().unwrap().game else {
             return;
         };
-        self.ended_by_obelisk.store(true, Ordering::Release);
-        let wine = self.wine.get().cloned().flatten();
         self.signal(pid, "-TERM");
-        if let Some(wine) = &wine {
+        if let Some(wine) = self.wine.as_ref() {
             crate::wine::stop(wine);
         }
         self.wait_reaped(pid, STOP_GRACE);
@@ -378,13 +394,15 @@ impl<P: Provider> Session<P> {
     /// through Wine; a Mac game gets SIGTERM, which it may handle to quit
     /// cleanly, the closest the supervisor has to the app's own Quit.
     fn quit_game(&self) {
-        let Some(pid) = self.state.lock().unwrap().game else {
+        let state = self.state.lock().expect("session state lock poisoned");
+        let Some(pid) = state.game else {
             return;
         };
-        self.ended_by_obelisk.store(true, Ordering::Release);
-        match (self.wine.get().cloned().flatten(), self.launched.get()) {
+        let launched = state.launched.as_ref().map(Arc::clone);
+        drop(state);
+        match (self.wine.as_ref(), launched) {
             (Some(wine), Some(game)) => {
-                crate::wine::quit(&wine, &game.environment, game.program.as_deref(), pid)
+                crate::wine::quit(wine, &game.environment, game.program.as_deref(), pid)
             }
             _ => self.signal(pid, "-TERM"),
         }
@@ -394,26 +412,28 @@ impl<P: Provider> Session<P> {
     /// once, then whatever still runs for its installation or its prefix.
     /// The session then ends as after any exit, Cloud saves included.
     fn force_quit_game(&self) {
-        let wine = self.wine.get().cloned().flatten();
-        let pid = self.state.lock().unwrap().game;
-        self.ended_by_obelisk.store(true, Ordering::Release);
+        let wine = self.wine.as_ref();
+        let state = self.state.lock().expect("session state lock poisoned");
+        let pid = state.game;
+        let launched = state.launched.as_ref().map(Arc::clone);
+        drop(state);
         if let Some(pid) = pid {
             // An engine's launcher stops its window, render and input servers
             // itself: they are not frozen with the game, and SIGTERM lets the
             // input server give each gamepad back its own behaviour.
-            if let Some(grace) = wine.as_ref().and_then(crate::wine::Config::launcher_grace) {
+            if let Some(grace) = wine.and_then(crate::wine::Config::launcher_grace) {
                 self.signal(pid, "-TERM");
                 self.wait_reaped(pid, grace);
             }
-            let started = super::quit::started_by(pid);
+            let started = quit::started_by(pid);
             self.signal(pid, "-KILL");
-            super::quit::kill(&started);
+            quit::kill(&started);
         }
-        if let Some(wine) = &wine {
+        if let Some(wine) = wine {
             crate::wine::kill(wine);
         }
-        if let (Some(game), Ok(own)) = (self.launched.get(), std::env::current_exe()) {
-            super::quit::sweep(&super::quit::Scope::of(game, wine.as_ref(), pid, &own));
+        if let (Some(game), Ok(own)) = (launched, std::env::current_exe()) {
+            quit::sweep(&quit::Scope::of(&game, wine, pid, &own));
         }
     }
 
@@ -438,8 +458,11 @@ impl<P: Provider> Session<P> {
     }
 
     /// Whether a Force Quit, or else a Quit, is underway.
-    fn underway(&self, force: bool) -> &AtomicBool {
-        if force { &self.forcing } else { &self.quitting }
+    fn underway(&self, quit: Quit) -> &AtomicBool {
+        match quit {
+            Quit::Graceful => &self.quitting,
+            Quit::Forced => &self.forcing,
+        }
     }
 
     /// Signals the game's helper while the supervisor has not reaped it.
@@ -480,6 +503,29 @@ impl<P: Provider> Session<P> {
         self.notify();
         written
     }
+
+    /// Re-enter preparation under the same lock as Stop, Quit and Revoke.
+    /// From here on, cancelling the session prevents the next spawn.
+    fn begin_relaunch(&self) -> Result<Next, Error> {
+        let _admission = self
+            .admission
+            .lock()
+            .expect("session admission lock poisoned");
+        if self.ended_by_obelisk.load(Ordering::Acquire) || self.cloud.check().is_err() {
+            return Ok(Next::Finish);
+        }
+        self.state
+            .lock()
+            .expect("session state lock poisoned")
+            .spawned = false;
+        self.update(|r| {
+            r.phase = Phase::Preparing;
+            r.game = None;
+            r.starting = None;
+        })?;
+        Ok(Next::Relaunch)
+    }
+
     /// Whether preparation may go on.
     pub(crate) fn check(&self) -> Result<(), Error> {
         let state = self.state.lock().unwrap();
@@ -529,9 +575,7 @@ impl<P: Provider> Session<P> {
     /// Stops preparation before spawn: the core, the storefront and Cloud.
     fn stop_preparation(&self) {
         self.cancel.cancel();
-        if let Some(interrupt) = self.interrupt.get() {
-            interrupt();
-        }
+        (self.interrupt)();
         self.cloud.cancel();
     }
 }
@@ -589,6 +633,7 @@ pub(crate) fn serve<L: Launch>(
             record,
             spawned: false,
             game: None,
+            launched: None,
             begun: !L::BEGIN,
             revoked: false,
             unsaved: false,
@@ -613,17 +658,14 @@ pub(crate) fn serve<L: Launch>(
                 }
             }
         })),
-        interrupt: OnceLock::new(),
-        wine: OnceLock::new(),
-        launched: OnceLock::new(),
+        interrupt: launch.interrupt(),
+        wine: launch.wine(),
         quitting: AtomicBool::new(false),
         forcing: AtomicBool::new(false),
         ended_by_obelisk: AtomicBool::new(false),
         control: Mutex::new(None),
         forced: Mutex::new(None),
     });
-    let _ = session.interrupt.set(launch.interrupt());
-    let _ = session.wine.set(launch.wine());
     let finished = Arc::new(AtomicBool::new(false));
     let listening = {
         let session = session.clone();
@@ -713,8 +755,6 @@ async fn run<L: Launch>(
     inspect: Inspect,
     alive: &SessionAlive<'_>,
 ) -> Result<(), Failure<L>> {
-    use exec::Execution;
-
     if L::BEGIN {
         session.begun().await?;
     }
@@ -722,6 +762,33 @@ async fn run<L: Launch>(
     if let Some(opened) = launch.cloud(session).await? {
         cloud.insert(opened).prepare(alive).await?;
     }
+    if run_game(launch, cloud, session, inspect, Attempt::Initial).await? == Next::Relaunch {
+        run_game(launch, cloud, session, inspect, Attempt::Relaunch).await?;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Attempt {
+    Initial,
+    Relaunch,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Next {
+    Finish,
+    Relaunch,
+}
+
+/// Keep one session, Cloud guard and presence across a storefront handoff.
+async fn run_game<L: Launch>(
+    launch: &mut L,
+    cloud: &mut Option<L::Cloud>,
+    session: &Arc<Session<L::P>>,
+    inspect: Inspect,
+    attempt: Attempt,
+) -> Result<Next, Failure<L>> {
+    use exec::Execution;
     session.check()?;
     let mut refreshed = false;
     let target = loop {
@@ -745,11 +812,10 @@ async fn run<L: Launch>(
     let mut prepared = launch
         .prepare_host(session, &target, cloud.as_ref())
         .await?;
-    let wine = launch.wine();
+    let wine = session.wine.as_ref();
     // A game in Wine for macOS reads the Mac's gamepads through the input
     // service while it runs.
     let input = wine
-        .as_ref()
         .and_then(crate::input::Service::start)
         .map(|(service, socket)| {
             prepared.environment.insert(
@@ -758,37 +824,32 @@ async fn run<L: Launch>(
             );
             service
         });
-    if wine
-        .as_ref()
-        .is_some_and(|wine| wine.settings.performance_hud)
-    {
+    if wine.is_some_and(|wine| wine.settings.performance_hud) {
         prepared.environment.extend(
             crate::metal_hud::environment()
                 .map(|(name, value)| (name.to_owned(), value.to_owned())),
         );
     }
-    let _ = session.launched.set(super::quit::Game {
-        environment: target.environment.clone(),
-        installation: target.installation.clone(),
-        program: target.program.clone(),
-    });
     let host = Arc::new(prepared.host);
-    let log_header = session
-        .wine
-        .get()
-        .and_then(Option::as_ref)
-        .map(crate::wine::Config::log_header);
+    let log_header = wine.map(crate::wine::Config::log_header);
     let helper = exec::Helper::new(
         &prepared.helper,
         &prepared.environment,
         exec::Admission::of(&target, log_header),
     )?;
+    let launched = Arc::new(quit::Game {
+        environment: target.environment,
+        installation: target.installation,
+        program: target.program,
+    });
     let (mut game, admitted) = {
         // Cancellation and spawn have one linearization point. Cancellation
         // after it never ends a game, including sign-out and UI loss.
         let _admission = session.admission.lock().unwrap();
         session.check()?;
-        if let Some(cloud) = cloud.as_mut() {
+        if attempt == Attempt::Initial
+            && let Some(cloud) = cloud.as_mut()
+        {
             cloud.started()?;
         }
         let mut game = helper.spawn()?;
@@ -796,6 +857,7 @@ async fn run<L: Launch>(
             let mut state = session.state.lock().unwrap();
             state.spawned = true;
             state.game = game.pid();
+            state.launched = Some(launched);
         }
         let admitted = game.admit(inspect, |starting| {
             session.update(|r| r.starting = Some(starting))
@@ -847,13 +909,42 @@ async fn run<L: Launch>(
     drop(input);
     session.control.lock().unwrap().take();
     session.state.lock().unwrap().game = None;
-    session.presence.stop();
+    let next = if started
+        && attempt == Attempt::Initial
+        && status.success()
+        && launch.relaunch_requested(&host)
+    {
+        session.begin_relaunch()
+    } else {
+        Ok(Next::Finish)
+    };
+    if !matches!(next, Ok(Next::Relaunch)) {
+        session.presence.stop();
+    }
     launch.stopped(&host, Some(exit));
     if let Some(watching) = watching {
         let _ = watching.join();
     }
-    // What a Force Quit kills after the game is gone before its saves are
-    // read.
+    // Even a failed journal write must release the host and join its watcher.
+    let next = next?;
+    if next == Next::Finish {
+        finalize::<L>(session, cloud.as_mut(), status, seconds, execution).await;
+    }
+    Ok(next)
+}
+
+/// Only the final attempt contributes a play report and settles the Cloud sync.
+async fn finalize<L: Launch>(
+    session: &Session<L::P>,
+    cloud: Option<&mut L::Cloud>,
+    status: std::process::ExitStatus,
+    seconds: u64,
+    execution: exec::Execution,
+) {
+    let wine = session.wine.as_ref();
+    let started = execution == exec::Execution::Started;
+    let exit = status.code().unwrap_or(-1);
+    // Wait for Force Quit to finish cleaning up before reading the saves.
     session.forced().await;
     let played = started.then(|| Played {
         seconds,
@@ -861,21 +952,16 @@ async fn run<L: Launch>(
         exit_signal: std::os::unix::process::ExitStatusExt::signal(&status),
         ended_by_obelisk: session.ended_by_obelisk.load(Ordering::Acquire),
         launch_options: Some(
-            wine.as_ref()
-                .map(|config| config.settings.rating_options())
+            wine.map(|config| config.settings.rating_options())
                 .unwrap_or_default(),
         ),
         profile_arguments: wine
-            .as_ref()
             .map(|config| config.settings.rating_profile_arguments())
             .unwrap_or_default(),
         custom_arguments: wine
-            .as_ref()
             .map(|config| config.settings.rating_custom_arguments())
             .unwrap_or_default(),
-        voile: wine
-            .as_ref()
-            .and_then(|config| crate::voile::release_of(&config.runtime)),
+        voile: wine.and_then(|config| crate::voile::release_of(&config.runtime)),
     });
     // After exit every write is best effort: finalization always runs, and a
     // success never turns into a failure.
@@ -886,7 +972,7 @@ async fn run<L: Launch>(
         r.game = None;
         r.starting = None;
     });
-    if let Some(cloud) = cloud.as_mut() {
+    if let Some(cloud) = cloud {
         cloud.finished(started).await;
     }
     let _ = session.update(|r| {
@@ -902,7 +988,6 @@ async fn run<L: Launch>(
         }
         L::terminal(r);
     });
-    Ok(())
 }
 
 fn listen<L: Launch>(
@@ -990,6 +1075,8 @@ fn respond<L: Launch>(mut stream: UnixStream, session: &Arc<Session<L::P>>) -> R
             let spawned = state.spawned;
             drop(state);
             if spawned {
+                // Fence a handoff before the asynchronous stop can race the exit.
+                session.ended_by_obelisk.store(true, Ordering::Release);
                 // The reply does not wait for the game to go.
                 let session = session.clone();
                 std::thread::spawn(move || session.stop_game());
@@ -998,8 +1085,8 @@ fn respond<L: Launch>(mut stream: UnixStream, session: &Arc<Session<L::P>>) -> R
                 session.notify();
             }
         }
-        Command::Quit { id } => end(session, &id, false)?,
-        Command::ForceQuit { id } => end(session, &id, true)?,
+        Command::Quit { id } => end(session, &id, Quit::Graceful)?,
+        Command::ForceQuit { id } => end(session, &id, Quit::Forced)?,
         Command::Status {
             id,
             account_id,
@@ -1088,10 +1175,16 @@ fn respond<L: Launch>(mut stream: UnixStream, session: &Arc<Session<L::P>>) -> R
     storage::send(&mut stream, &record)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Quit {
+    Graceful,
+    Forced,
+}
+
 /// The player's Quit, or Force Quit. Before spawn either one cancels
 /// preparation. After it, the work runs apart: the reply never waits for the
 /// game, and a repeated request joins the one underway.
-fn end<P: Provider>(session: &Arc<Session<P>>, id: &str, force: bool) -> Result<(), Error> {
+fn end<P: Provider>(session: &Arc<Session<P>>, id: &str, quit: Quit) -> Result<(), Error> {
     let _admission = session.admission.lock().unwrap();
     let state = session.state.lock().unwrap();
     if state.record.id != id {
@@ -1104,20 +1197,23 @@ fn end<P: Provider>(session: &Arc<Session<P>>, id: &str, force: bool) -> Result<
         session.notify();
         return Ok(());
     }
-    if !session.underway(force).swap(true, Ordering::AcqRel) {
+    if !session.underway(quit).swap(true, Ordering::AcqRel) {
+        // Block a handoff now. The helper may exit before the worker sees its PID.
+        session.ended_by_obelisk.store(true, Ordering::Release);
         // Held from spawn on: the session waits for a Force Quit only once
         // it can find it.
         let mut forced = session.forced.lock().unwrap();
-        let ending = session.clone();
+        let ending = Arc::clone(session);
         let thread = std::thread::spawn(move || {
-            if force {
-                ending.force_quit_game();
-            } else {
-                ending.quit_game();
+            match quit {
+                Quit::Graceful => ending.quit_game(),
+                Quit::Forced => ending.force_quit_game(),
             }
-            ending.underway(force).store(false, Ordering::Release);
+            ending.underway(quit).store(false, Ordering::Release);
         });
-        if force && let Some(previous) = forced.replace(thread) {
+        if quit == Quit::Forced
+            && let Some(previous) = forced.replace(thread)
+        {
             // A previous Force Quit is over, or about to be.
             let _ = previous.join();
         }

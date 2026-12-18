@@ -2,6 +2,18 @@
   "format": 1,
   "games": [
     {
+      "name": "Grand Theft Auto V Enhanced",
+      "steam": 3240220,
+      "epic": {
+        "namespace": "b0cd075465c44f87be3b505ac04a2e46",
+        "app_name": "8769e24080ea413b8ebca3f1b8c50951"
+      },
+      "text": {
+        "en": "Obelisk configures Story Mode with BattlEye disabled. GTA Online requires BattlEye. The first launch requires an internet connection to install the Rockstar Games Launcher and sign in.",
+        "fr": "Obelisk configure le mode Histoire avec BattlEye désactivé. GTA Online nécessite BattlEye. Le premier lancement demande une connexion Internet pour installer le Rockstar Games Launcher et se connecter."
+      }
+    },
+    {
       "name": "Team Fortress 2",
       "steam": 440,
       "text": {

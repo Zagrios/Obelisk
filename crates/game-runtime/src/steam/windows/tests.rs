@@ -1,7 +1,7 @@
 use super::*;
 use crate::installations::Receipt;
 use crate::wine::tests::{
-    config, engine_runtime, installation, locations, pe, record_calls, target,
+    backends_runtime, config, engine_runtime, installation, locations, pe, record_calls, target,
 };
 use std::path::PathBuf;
 
@@ -64,6 +64,102 @@ fn a_windows_game_starts_behind_steam_exe_even_without_the_steam_api() {
             "0",
         ]
     );
+}
+
+fn process_support(config: &wine::Config) {
+    let support = config
+        .runtime
+        .join("lib/obelisk/process-v1/EpicGamesLauncher.exe");
+    fs::create_dir_all(support.parent().unwrap()).unwrap();
+    fs::write(support, pe()).unwrap();
+}
+
+fn steam_config(root: &Path, install: &Path, app_id: u32) -> wine::Config {
+    let mut config = config(root);
+    backends_runtime(&config);
+    config.settings = crate::launch_settings::of(
+        &locations(root).library,
+        crate::profile::Game::Steam { app_id },
+        wine::Install::new(install),
+        None,
+        None,
+    )
+    .settings;
+    config
+}
+
+#[test]
+fn gta_v_enhanced_keeps_steam_exe_and_applies_the_rockstar_rules() {
+    let (_directory, root) = installation();
+    let install = root.join("Grand Theft Auto V Enhanced");
+    fs::create_dir_all(install.join("D3D12-REDIST")).unwrap();
+    let program = install.join("PlayGTAV.exe");
+    let image = install.join("GTA5_Enhanced.exe");
+    for file in [
+        &program,
+        &image,
+        &install.join("D3D12-REDIST/D3D12Core.dll"),
+    ] {
+        fs::write(file, pe()).unwrap();
+    }
+    let config = steam_config(&root, &install, 3240220);
+    process_support(&config);
+    let launch = super::target(
+        &config,
+        &game(&install),
+        &target(&program, &["-test"]),
+        &root,
+    )
+    .unwrap();
+
+    assert_eq!(
+        launch.arguments,
+        [HELPER, &program.to_string_lossy(), "-test"]
+    );
+    assert_eq!(
+        launch.environment["WINE_OBELISK_AGILITY"],
+        wine::windows_path(&image)
+    );
+    let rules = &launch.environment["WINE_OBELISK_PROCESSES"];
+    assert!(rules.contains("\\Rockstar Games\\Launcher\\Launcher.exe\twined3d\t"));
+    assert!(rules.contains("\\PlayGTAV.exe\t\t-nobattleye"));
+    assert!(
+        !launch
+            .environment
+            .keys()
+            .any(|key| key.starts_with("WINE_OBELISK_EPIC_"))
+    );
+}
+
+#[test]
+fn red_dead_keeps_the_steam_launch_intact_even_on_a_runtime_without_process_rules() {
+    let (_directory, root) = installation();
+    let install = steam_game(&root);
+    let program = install.join("PlayRDR2.exe");
+    fs::write(&program, pe()).unwrap();
+    let config = steam_config(&root, &install, 1174180);
+    let start = || {
+        super::target(
+            &config,
+            &game(&install),
+            &target(&program, &["-test"]),
+            &root,
+        )
+        .unwrap()
+    };
+    let previous = start();
+    assert!(!previous.environment.contains_key("WINE_OBELISK_PROCESSES"));
+    process_support(&config);
+    let launched = start();
+    assert_eq!(launched.arguments, previous.arguments);
+    assert_eq!(
+        launched.arguments,
+        [HELPER, &program.to_string_lossy(), "-test"]
+    );
+    assert!(!launched.environment.contains_key("WINE_OBELISK_AGILITY"));
+    let rules = &launched.environment["WINE_OBELISK_PROCESSES"];
+    assert!(rules.contains("\\RDR2.exe\t\t-sgadriver=d3d12"));
+    assert!(!rules.contains("GTAV") && !rules.contains("battleye"));
 }
 
 #[test]

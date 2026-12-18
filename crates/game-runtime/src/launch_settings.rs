@@ -52,12 +52,20 @@ pub struct Settings {
     /// The program its profile starts instead of its publisher's, relative
     /// to the installation.
     pub executable: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) replace_only: Option<PathBuf>,
     /// Its installation's Easy Anti-Cheat bootstrapper, relative to it, which
     /// starts instead of a publisher's program the engine cannot run.
     pub bootstrapper: Option<String>,
     /// What its profile adds to the storefront's arguments, then the
     /// player's language for a game that reads it from its command line.
     pub profile_arguments: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) arguments_unless: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) hide_avx: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) processes: Option<profile::Processes>,
     /// What its player adds after those, split as typed. The game's log
     /// shows only these.
     pub arguments: Vec<String>,
@@ -183,16 +191,56 @@ impl Settings {
                 .is_some_and(|offer| offer.options.contains(&option))
     }
 
-    /// What starts for `target` inside `install`: `target`, or the program
-    /// the profile names instead, or the installation's Easy Anti-Cheat
-    /// bootstrapper when the engine cannot run `target`, with the same
-    /// arguments, in that program's folder; then the profile's arguments,
-    /// then the player's.
+    /// Resolve defaults for the session without retaining storefront arguments.
+    /// The report and the game receive the same group of profile switches.
+    pub(crate) fn prepare(&mut self, install: &Path, target: &LaunchTarget) -> LaunchTarget {
+        let defaults = self.defaults_for(target);
+        let prepared = self.launch(install, target, defaults);
+        if defaults.is_empty() {
+            self.profile_arguments.clear();
+        }
+        prepared
+    }
+
+    /// A storefront can issue a fresh target after preparation.
     pub(crate) fn started(&self, install: &Path, target: &LaunchTarget) -> LaunchTarget {
-        let instead = self.executable.as_ref().or_else(|| {
+        self.launch(install, target, self.defaults_for(target))
+    }
+
+    fn defaults_for(&self, target: &LaunchTarget) -> &[String] {
+        for switch in &self.arguments_unless {
+            if target.arguments.iter().chain(&self.arguments).any(|arg| {
+                let key = arg.split_once('=').map_or(arg.as_str(), |(key, _)| key);
+                key.eq_ignore_ascii_case(switch)
+            }) {
+                return &[];
+            }
+        }
+        &self.profile_arguments
+    }
+
+    fn replacement(&self, install: &Path, original: &Path) -> Option<&Path> {
+        let alternative = Path::new(self.executable.as_ref()?);
+        if let Some(expected) = &self.replace_only {
+            let root = install.canonicalize().ok()?;
+            if root.join(expected) != original
+                || !crate::pe::Program::installed(&root, alternative)?
+                    .machine()
+                    .runs_in_wine()
+            {
+                return None;
+            }
+        }
+        Some(alternative)
+    }
+
+    fn launch(&self, install: &Path, target: &LaunchTarget, defaults: &[String]) -> LaunchTarget {
+        let original = Path::new(&target.executable);
+        let instead = self.replacement(install, original).or_else(|| {
             self.bootstrapper
-                .as_ref()
-                .filter(|_| !self.engine.runs(Path::new(&target.executable)))
+                .as_deref()
+                .map(Path::new)
+                .filter(|_| !self.engine.runs(original))
         });
         let mut started = match instead {
             None => target.clone(),
@@ -210,10 +258,8 @@ impl Settings {
                 }
             }
         };
-        started
-            .arguments
-            .extend(self.profile_arguments.iter().cloned());
-        started.arguments.extend(self.arguments.iter().cloned());
+        started.arguments.extend_from_slice(defaults);
+        started.arguments.extend_from_slice(&self.arguments);
         started
     }
 }
@@ -577,8 +623,15 @@ impl Choices {
                 .filter(|percent| SCROLL_PERCENTS.contains(percent))
                 .unwrap_or(NORMAL_SCROLL_PERCENT),
             executable: profile.executable.map(str::to_owned),
+            replace_only: profile.replace_only.map(PathBuf::from),
             bootstrapper: profile.bootstrapper.clone(),
             profile_arguments: profile.arguments.to_vec(),
+            arguments_unless: profile.arguments_unless.to_vec(),
+            hide_avx: profile.hide_avx && engine == Engine::Rosetta,
+            processes: profile
+                .processes
+                .filter(|_| engine == Engine::Rosetta)
+                .cloned(),
             arguments: crate::wine::command_line(self.arguments.as_deref().unwrap_or_default()),
             variables: profile.variables.clone(),
             dll_overrides: profile.dll_overrides.clone(),
