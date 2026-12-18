@@ -121,7 +121,7 @@ final class SteamModel {
     @ObservationIgnored private var connections: ConnectionObservation?
     /// Only these interrupted reads may resume after an outage. Passwords
     /// and Steam Guard submissions are never replayed.
-    private enum Interrupted { case restoration, qr, session, library }
+    private enum Interrupted { case restoration, qr, poll, session, library }
     @ObservationIgnored private var route = 0
     @ObservationIgnored private var interrupted: (read: Interrupted, route: Int)?
     @ObservationIgnored private var libraryError: String?
@@ -358,7 +358,7 @@ final class SteamModel {
                 let request = try await beginLogin(.qr)
                 guard current == generation && !Task.isCancelled else { return }
                 login = request
-                await poll(request, generation: current)
+                startPolling(request)
             } catch {
                 guard current == generation && !Task.isCancelled else { return }
                 qrError = Self.message(error)
@@ -381,7 +381,7 @@ final class SteamModel {
                 guard current == generation && !Task.isCancelled else { return }
                 login = request
                 isSubmittingCredentials = false
-                await poll(request, generation: current)
+                startPolling(request)
             } catch {
                 guard current == generation && !Task.isCancelled else { return }
                 isSubmittingCredentials = false
@@ -404,7 +404,7 @@ final class SteamModel {
                 guard current == generation && !isConnected else { return }
                 isSubmittingGuard = false
                 // Keep an in-flight poll: it may already be receiving the tokens.
-                if !pollingActive { loginTask = Task { await poll(login, generation: current) } }
+                startPolling(login)
             } catch {
                 guard current == generation && !isConnected else { return }
                 isSubmittingGuard = false
@@ -413,28 +413,43 @@ final class SteamModel {
         }
     }
 
-    private func poll(_ request: any SteamLoginProtocol, generation current: Int) async {
+    private func startPolling(_ request: any SteamLoginProtocol) {
+        guard !pollingActive else { return }
+        if interrupted?.read == .poll { interrupted = nil }
         pollingActive = true
+        loginTask = Task { [generation] in await poll(request, generation: generation) }
+    }
+
+    private func poll(_ request: any SteamLoginProtocol, generation current: Int) async {
         var polledOn = route
         defer { if current == generation { pollingActive = false } }
         do {
-            var initial = true
+            var lostPoll = false
             while current == generation && !Task.isCancelled {
                 let snapshot = await request.challenge()
                 guard current == generation && !Task.isCancelled else { return }
-                challenge = snapshot
-                if initial {
+                if challenge == nil {
                     let methods = snapshot.confirmations.map(\.kind)
                     guardKind = methods.contains(.deviceConfirmation) ? .deviceConfirmation
                         : methods.contains(.deviceCode) ? .deviceCode
                         : methods.contains(.emailCode) ? .emailCode
                         : methods.contains(.emailConfirmation) ? .emailConfirmation : .none
-                    initial = false
                 }
+                challenge = snapshot
                 try await Task.sleep(for: .milliseconds(max(snapshot.pollIntervalMs, 1000)))
                 guard current == generation && !Task.isCancelled else { return }
                 polledOn = route
-                if let credentials = try await request.poll() {
+                // A lost status reply does not invalidate Steam's challenge.
+                // Retry once at the usual interval, even if the Mac stayed online.
+                let credentials: SteamCredentials?
+                do {
+                    credentials = try await request.poll()
+                    lostPoll = false
+                } catch where !lostPoll && Self.interruptedByNetwork(error) {
+                    lostPoll = true
+                    continue
+                }
+                if let credentials {
                     guard current == generation && !Task.isCancelled else { return }
                     await connect(credentials, generation: current, persist: rememberSession)
                     if current == generation && !isConnected && !Task.isCancelled { beginQR() }
@@ -446,10 +461,10 @@ final class SteamModel {
         } catch {
             guard current == generation && !Task.isCancelled else { return }
             if isCredentialChallenge { errorMessage = Self.message(error) }
-            else {
-                qrError = Self.message(error)
-                retryAfterOutage(.qr, on: polledOn, error: error)
-            }
+            else { qrError = Self.message(error) }
+            // The phone can approve a QR code while this Mac is offline,
+            // before a poll has reported any interaction.
+            retryAfterOutage(.poll, on: polledOn, error: error)
         }
     }
 
@@ -778,10 +793,12 @@ final class SteamModel {
 
     /// The network may already have returned when the old call times out.
     /// Let the call finish before retrying. Prefer the saved session over
-    /// the QR code offered while the Keychain session was offline.
+    /// the fallback QR code until the player has scanned it.
     private func retryAfterOutage(_ read: Interrupted, on previous: Int, error: Error) {
         guard Self.interruptedByNetwork(error) else { return }
-        if interrupted == nil { interrupted = (read, previous) }
+        if interrupted == nil || (read == .poll && challenge?.remoteInteraction == true) {
+            interrupted = (read, previous)
+        }
         if previous != route {
             Task { [weak self] in self?.resumeInterruptedRead() }
         }
@@ -790,8 +807,9 @@ final class SteamModel {
     /// A path coming back must not interrupt a working session, an ongoing
     /// reconnect, or a new sign-in. Consume each recovery once.
     private func resumeInterruptedRead() {
-        guard !retired, !isRestoring, !isConnecting, !isCredentialChallenge,
-              let retry = interrupted, retry.route != route else { return }
+        guard !retired, !isRestoring, !isConnecting,
+              let retry = interrupted, retry.route != route,
+              !isCredentialChallenge || retry.read == .poll else { return }
         interrupted = nil
         switch retry.read {
         case .restoration:
@@ -806,6 +824,11 @@ final class SteamModel {
                 Task { await start() }
             }
         case .qr: beginQR()
+        case .poll:
+            guard !isConnected, let login else { return }
+            if isCredentialChallenge { errorMessage = nil }
+            else { qrError = nil }
+            startPolling(login)
         case .session: retryFriends()
         case .library: refresh()
         }

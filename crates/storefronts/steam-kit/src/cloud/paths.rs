@@ -275,6 +275,78 @@ pub struct LocalCloudFile {
     pub platforms: u32,
 }
 
+/// A Windows game can replace slot.sav with Slot.sav on a case-insensitive
+/// volume. Prefer Steam's spelling only when both paths identify the same
+/// single-link file. Two remote keys must never be merged.
+pub(super) struct LocalFileIndex {
+    mask: u32,
+    files: Vec<LocalCloudFile>,
+    identities: BTreeMap<(u64, u64), usize>,
+}
+
+impl LocalFileIndex {
+    pub(super) fn build(
+        mask: u32,
+        candidates: impl IntoIterator<Item = LocalCloudFile>,
+        known: impl Fn(&LocalCloudFile) -> bool,
+    ) -> Result<Self, CloudError> {
+        let mut index = Self {
+            mask,
+            files: Vec::new(),
+            identities: BTreeMap::new(),
+        };
+        for file in candidates {
+            if plain_path(&file.path)? {
+                let metadata = fs::symlink_metadata(&file.path).map_err(|_| CloudError::Storage)?;
+                let identity = Self::identity(&metadata)?;
+                if let Some(&slot) = index.identities.get(&identity) {
+                    let previous = &index.files[slot];
+                    let from_steam = known(&file);
+                    if !index.matches(slot, &file.path) || known(previous) == from_steam {
+                        return Err(CloudError::Invalid("ambiguous Cloud file alias"));
+                    }
+                    if from_steam {
+                        index.files[slot] = file;
+                    }
+                    continue;
+                }
+                index.identities.insert(identity, index.files.len());
+            }
+            index.files.push(file);
+        }
+        Ok(index)
+    }
+
+    fn identity(metadata: &fs::Metadata) -> Result<(u64, u64), CloudError> {
+        if !metadata.is_file() || metadata.nlink() != 1 {
+            return Err(CloudError::Invalid("Cloud file alias"));
+        }
+        Ok((metadata.dev(), metadata.ino()))
+    }
+
+    fn matches(&self, slot: usize, path: &Path) -> bool {
+        let indexed = &self.files[slot].path;
+        indexed == path
+            || (self.mask == CloudPlatform::WINDOWS
+                && indexed.as_os_str().eq_ignore_ascii_case(path.as_os_str()))
+    }
+
+    pub(super) fn contains(
+        &self,
+        path: &Path,
+        metadata: &fs::Metadata,
+    ) -> Result<bool, CloudError> {
+        Ok(self
+            .identities
+            .get(&Self::identity(metadata)?)
+            .is_some_and(|&slot| self.matches(slot, path)))
+    }
+
+    pub(super) fn into_files(self) -> Vec<LocalCloudFile> {
+        self.files
+    }
+}
+
 /// Steam's `siblings` field lists other extensions of files to take beside a
 /// rule's own matches, separated by semicolons, as Quake 4's "txt;tga".
 fn sibling_extensions(save: &CloudMetadata) -> Result<Vec<String>, CloudError> {
@@ -745,22 +817,13 @@ impl AutoCloudPaths {
             }
         }
         let mut names = BTreeSet::new();
-        let mut identities = BTreeSet::new();
-        for file in selected.values() {
-            if !names.insert(&file.name) {
-                return Err(CloudError::Invalid("ambiguous Auto-Cloud remote name"));
-            }
-            if plain_path(&file.path)? {
-                let metadata = fs::symlink_metadata(&file.path).map_err(|_| CloudError::Storage)?;
-                if !metadata.is_file()
-                    || metadata.nlink() != 1
-                    || !identities.insert((metadata.dev(), metadata.ino()))
-                {
-                    return Err(CloudError::Invalid("Auto-Cloud file alias"));
-                }
-            }
+        if selected.values().any(|file| !names.insert(&file.name)) {
+            return Err(CloudError::Invalid("ambiguous Auto-Cloud remote name"));
         }
-        Ok(selected.into_values().collect())
+        let index = LocalFileIndex::build(self.mask, selected.into_values(), |file| {
+            known_paths.contains(&file.path)
+        })?;
+        Ok(index.into_files())
     }
 }
 
@@ -897,6 +960,15 @@ mod tests {
         assert!(
             resolver
                 .local_files(&[historical, file("%GameInstall%Id1/config.cfg")])
+                .is_err()
+        );
+        // A second key from Steam is never just a directory-scan spelling.
+        assert!(
+            resolver
+                .local_files(&[
+                    file("%GameInstall%Id1/config.cfg"),
+                    file("%GameInstall%Id1/Config.cfg"),
+                ])
                 .is_err()
         );
     }

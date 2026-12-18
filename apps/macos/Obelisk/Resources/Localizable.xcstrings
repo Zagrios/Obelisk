@@ -3817,6 +3817,59 @@
         }
       }
     },
+    "backend.steam.client.depotKeyNotFound": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steam hat den Schlüssel für Depot %1$@ in App %2$@ nicht gefunden (Ergebnis 9)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steam could not find the key for depot %1$@ in app %2$@ (result 9)."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steam no encontró la clave del depósito %1$@ en la aplicación %2$@ (resultado 9)."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steam n’a pas trouvé la clé du dépôt %1$@ pour l’application %2$@ (résultat 9)."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steam non ha trovato la chiave del depot %1$@ per l’applicazione %2$@ (risultato 9)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steam でアプリ %2$@ のデポ %1$@ のキーが見つかりませんでした（結果 9）。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Steam não encontrou a chave do depósito %1$@ no aplicativo %2$@ (resultado 9)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steam 未能在应用 %2$@ 中找到 Depot %1$@ 的密钥（结果 9）。"
+          }
+        }
+      }
+    },
     "backend.steam.client.downloadInProgress": {
       "extractionState": "manual",
       "localizations": {

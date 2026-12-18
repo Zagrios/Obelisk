@@ -50,6 +50,8 @@ pub(crate) struct World {
     pub(crate) cdn_host: String,
     /// The hosts it lists after, each for the apps named only, in this order.
     pub(crate) restricted_hosts: Vec<(String, Vec<u32>)>,
+    /// Steam's error for a key requested under a particular (depot, app).
+    pub(crate) key_errors: HashMap<(u32, u32), i32>,
     /// The depots whose manifests Steam refuses a request code for.
     pub(crate) refused_manifests: Vec<u32>,
 }
@@ -61,6 +63,7 @@ impl World {
             packages,
             cdn_host: NO_CDN_ADDRESS.into(),
             restricted_hosts: Vec::new(),
+            key_errors: HashMap::new(),
             refused_manifests: Vec::new(),
         }
     }
@@ -534,8 +537,12 @@ impl Steam {
                         depot: request.depot_id,
                         app: request.app_id,
                     });
+                    let result = self
+                        .world
+                        .key_errors
+                        .get(&(request.depot_id, request.app_id));
                     let response = proto::DepotKeyResponse {
-                        result: Some(1),
+                        result: Some(result.copied().unwrap_or(1)),
                         depot_id: request.depot_id,
                         key: depot_key(request.depot_id, request.app_id).to_vec(),
                     };

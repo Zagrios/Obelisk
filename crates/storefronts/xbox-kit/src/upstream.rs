@@ -1084,28 +1084,35 @@ pub(crate) fn tickets_payload(tickets: SignInTickets) -> Result<Vec<u8>, XboxErr
 }
 
 #[cfg(test)]
+pub(crate) use tests::delegation_ticket;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     fn sendable<T: Send>(_: T) {}
 
-    #[test]
-    fn a_delegation_ticket_keeps_its_xbox_live_form_outside_the_store() {
+    pub(crate) fn delegation_ticket() -> String {
         let response: soap::RequestSecurityTokenResponse = quick_xml::de::from_str(
             r#"<RequestSecurityTokenResponse>
                 <TokenType>urn:passport:delegationcompact</TokenType>
                 <AppliesTo><EndpointReference><Address>www.microsoft.com</Address></EndpointReference></AppliesTo>
                 <Lifetime><Created>2026-12-01T10:00:00Z</Created><Expires>2026-12-01T11:00:00Z</Expires></Lifetime>
                 <RequestedSecurityToken>
-                    <BinarySecurityToken Id="Compact0">opaque+/==</BinarySecurityToken>
+                    <BinarySecurityToken Id="Compact0">user+/==</BinarySecurityToken>
                 </RequestedSecurityToken>
             </RequestSecurityTokenResponse>"#,
         )
         .unwrap();
-        let live = compact(response.into()).unwrap();
+        compact(response.into()).unwrap()
+    }
+
+    #[test]
+    fn a_delegation_ticket_keeps_its_xbox_live_form_outside_the_store() {
+        let live = delegation_ticket();
         let store = StoreTickets::new("t=device&p=".into(), live.clone(), "account".into());
-        assert_eq!(live, "d=opaque+/==");
-        assert_eq!(store.user, "t=opaque+/==");
+        assert_eq!(live, "d=user+/==");
+        assert_eq!(store.user, "t=user+/==");
         assert_eq!(store.device, "t=device&p=");
     }
 

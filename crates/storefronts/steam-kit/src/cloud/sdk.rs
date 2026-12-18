@@ -1,5 +1,5 @@
 //! Root-0 RemoteStorage projection. Only use while the native host is stopped.
-use super::{CloudError, CloudFile, CloudPlatform, LocalCloudFile};
+use super::{CloudError, CloudFile, CloudPlatform, LocalCloudFile, paths::LocalFileIndex};
 use crate::kv::{self, Kv};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -148,21 +148,9 @@ impl SdkCloudPaths {
                 );
             }
         }
-        let mut identities = BTreeSet::new();
-        for file in files.values() {
-            match fs::symlink_metadata(&file.path) {
-                Ok(m)
-                    if !m.is_file() || m.nlink() != 1 || !identities.insert((m.dev(), m.ino())) =>
-                {
-                    return Err(CloudError::Invalid("SDK file alias"));
-                }
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(CloudError::Storage);
-                }
-                _ => (),
-            }
-        }
-        let expected: BTreeSet<_> = files.values().map(|file| file.path.clone()).collect();
+        let index = LocalFileIndex::build(self.mask, files.into_values(), |file| {
+            remote.contains_key(CloudPlatform::local_name(self.mask, &file.name).as_ref())
+        })?;
         let mut pending = vec![(self.directory.join("remote"), 0)];
         let mut count = 0;
         while let Some((directory, depth)) = pending.pop() {
@@ -184,12 +172,12 @@ impl SdkCloudPaths {
                 }
                 if metadata.is_dir() {
                     pending.push((path, depth + 1));
-                } else if !expected.contains(&path) {
+                } else if !index.contains(&path, &metadata)? {
                     return Err(CloudError::Invalid("unindexed SDK save"));
                 }
             }
         }
-        Ok(files.into_values().collect())
+        Ok(index.into_files())
     }
     /// Replace the index before a fresh native generation, never while loaded.
     pub fn prepare_index(&self, files: &[LocalCloudFile]) -> Result<(), CloudError> {

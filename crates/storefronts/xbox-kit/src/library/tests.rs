@@ -163,9 +163,12 @@ fn a_languages_region_is_its_market() {
     }
 }
 
+// The Store replied InvalidMsaTicketFormat after Xbox Live
+// accepted the account. Exercise the XML conversion through the HTTP body.
 #[tokio::test]
 async fn collections_accepts_a_delegated_user_ticket() {
-    library_with_tickets("t=device&p=", "d=user+/==").await;
+    let live = crate::upstream::delegation_ticket();
+    library_with_tickets("t=device&p=", &live).await;
 }
 
 #[tokio::test]
@@ -252,6 +255,116 @@ async fn collections_reissues_both_tickets_when_the_store_rejects_the_device() {
     .unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].title, "No Man's Sky");
+}
+
+#[tokio::test]
+async fn a_rejected_device_on_the_pass_query_alone_recovers_subscription_games() {
+    let listed = after_pass_refusal(PassRecovery::Accepted).await;
+    assert_eq!(listed.len(), 2);
+    assert!(
+        listed
+            .iter()
+            .any(|game| game.access == Access::Subscription)
+    );
+}
+
+#[tokio::test]
+async fn a_second_refusal_on_the_pass_query_alone_keeps_the_owned_games() {
+    let listed = after_pass_refusal(PassRecovery::Rejected).await;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].access, Access::Owned);
+}
+
+#[tokio::test]
+async fn a_failed_pass_renewal_keeps_the_owned_games() {
+    let listed = after_pass_refusal(PassRecovery::Offline).await;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].access, Access::Owned);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PassRecovery {
+    Accepted,
+    Rejected,
+    Offline,
+}
+
+async fn after_pass_refusal(recovery: PassRecovery) -> Vec<Game> {
+    let services = Services::responding(move |request| {
+        if request.target().starts_with("/sigls?") {
+            return Reply::ok("/sigls", json!([{"id": "9NNM7PKZN3JF"}]));
+        }
+        if request.target().starts_with("/products?") {
+            return Reply::ok(
+                "/products",
+                json!({"Products": [
+                    product("BQVQTL3PCH05", "No Man's Sky", DESKTOP, MSIXVC),
+                    product("9NNM7PKZN3JF", "9 Kings", DESKTOP, MSIXVC)
+                ]}),
+            );
+        }
+        let query: Value = serde_json::from_str(&request.body).unwrap();
+        if query["productKinds"][0] == "Game" {
+            return Reply::ok(
+                "/collections",
+                json!({"items": [
+                    {"productId": "BQVQTL3PCH05", "productKind": "Game", "status": "Active", "orderId": "order-1"}
+                ]}),
+            );
+        }
+        if recovery == PassRecovery::Accepted
+            && query["beneficiaries"][0]["identityValue"] == "t=user"
+        {
+            return Reply::ok(
+                "/collections",
+                json!({"items": [
+                    {"productId": "CFQ7TTC0KGQ8", "productKind": "Pass", "status": "Active"}
+                ]}),
+            );
+        }
+        Reply {
+            path: "/collections",
+            status: 401,
+            body: json!({"innererror": {"code": "InvalidDeviceToken"}}),
+        }
+    });
+    let http = reqwest::Client::new();
+    let renew = async {
+        if recovery == PassRecovery::Offline {
+            return Err(XboxError::Network);
+        }
+        Ok(StoreTickets {
+            user: "t=user".into(),
+            device: "t=fresh".into(),
+            ..tickets()
+        })
+    };
+    let listed = games(&http, &stores(&services), &tickets(), "en-US", renew)
+        .await
+        .unwrap();
+    let queries: Vec<_> = services
+        .requests()
+        .into_iter()
+        .filter(|request| request.target().starts_with("/collections"))
+        .map(|request| serde_json::from_str::<Value>(&request.body).expect("collections query"))
+        .collect();
+    let count = |kind: &str| {
+        queries
+            .iter()
+            .filter(|query| query["productKinds"][0] == kind)
+            .count()
+    };
+    assert_eq!(count("Game"), 1, "preserve the successful games query");
+    assert_eq!(
+        count("Pass"),
+        if recovery == PassRecovery::Offline {
+            1
+        } else {
+            2
+        },
+        "{recovery:?}"
+    );
+    listed
 }
 
 #[tokio::test]

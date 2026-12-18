@@ -203,15 +203,7 @@ pub(crate) async fn games(
     renew: impl Future<Output = Result<StoreTickets, XboxError>>,
 ) -> Result<Vec<Game>, XboxError> {
     let market = market(language);
-    // Restart at page one with one fresh pair. Other refusals and a
-    // repeated rejection reach the player with the Store's status.
-    let (held, passes) = match collections(http, stores, tickets, market).await {
-        Err(XboxError::Refused(refusal)) if refusal.invalid_device_token() => {
-            let fresh = renew.await?;
-            collections(http, stores, &fresh, market).await?
-        }
-        result => result?,
-    };
+    let (held, passes) = collections(http, stores, tickets, market, renew).await?;
     let mut holdings: Vec<Holding> = Vec::new();
     for holding in held {
         match holdings
@@ -247,21 +239,37 @@ pub(crate) async fn games(
     described(http, stores, &holdings, language).await
 }
 
+/// A device refusal can trigger one renewal. Keep a successful games
+/// query even when the optional Game Pass lookup cannot be recovered.
 async fn collections(
     http: &reqwest::Client,
     stores: &Stores,
     tickets: &StoreTickets,
     market: &str,
+    renew: impl Future<Output = Result<StoreTickets, XboxError>>,
 ) -> Result<(Vec<Holding>, Vec<Holding>), XboxError> {
-    tokio::try_join!(
-        holdings(http, stores, tickets, market, "Game"),
-        // A collection that names no subscription leaves the games held.
-        async {
-            Ok(holdings(http, stores, tickets, market, "Pass")
-                .await
-                .unwrap_or_default())
-        },
-    )
+    // Fail fast on a refused games query, but keep the optional result
+    // intact so a rejected device on Pass alone can still be renewed.
+    let query = async |tickets: &StoreTickets| {
+        tokio::try_join!(holdings(http, stores, tickets, market, "Game"), async {
+            Ok(holdings(http, stores, tickets, market, "Pass").await)
+        },)
+    };
+    let (games, mut passes) = match query(tickets).await {
+        Err(XboxError::Refused(refusal)) if refusal.invalid_device_token() => {
+            let fresh = renew.await?;
+            let (games, passes) = query(&fresh).await?;
+            return Ok((games, passes.unwrap_or_default()));
+        }
+        result => result?,
+    };
+    if let Err(XboxError::Refused(refusal)) = &passes
+        && refusal.invalid_device_token()
+        && let Ok(fresh) = renew.await
+    {
+        passes = holdings(http, stores, &fresh, market, "Pass").await;
+    }
+    Ok((games, passes.unwrap_or_default()))
 }
 
 /// The games Obelisk can install among `holdings`, as the catalog describes

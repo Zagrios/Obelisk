@@ -1052,6 +1052,57 @@ final class SteamPresentationTests: XCTestCase {
     }
 
     @MainActor
+    func testOneLostPollDoesNotLoseSteamGuardApprovalOrReplayTheCode() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = FixtureSteamSession(games: fixtureGames, details: FixtureResponses<DetailsRequest, SteamGameDetails>())
+        let starts = FixtureLoginStarts()
+        let login = FixtureLogin(confirmations: [SteamGuardMethod(kind: .deviceCode, message: "Fixture")],
+                                 credentials: SteamCredentials(accountName: "Guard", steamId: 42, refreshToken: "fixture"),
+                                 guardRequired: true, networkFailures: 1)
+        let model = SteamModel(directory: root, keychain: FixtureCredentialStore(value: nil),
+                               connect: { _ in session }, news: { _ in [] },
+                               beginLogin: { start in await starts.record(start); return login })
+
+        model.signIn(account: "account", password: "fixture")
+        try await eventually { model.challenge != nil }
+        model.submitGuard("12345")
+        try await eventually(timeout: .seconds(6)) { model.isConnected || model.errorMessage != nil }
+        XCTAssertTrue(model.isConnected)
+        XCTAssertNil(model.errorMessage)
+        XCTAssertEqual(login.submittedKinds, [.deviceCode])
+        let recorded = await starts.all
+        XCTAssertEqual(recorded, [.credentials(account: "account", password: "fixture")])
+        model.signOut()
+        model.retire()
+    }
+
+    @MainActor
+    func testReturningNetworkResumesPollingTheQRCodeScannedWhileOffline() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = FixtureSteamSession(games: fixtureGames, details: FixtureResponses<DetailsRequest, SteamGameDetails>())
+        let starts = FixtureLoginStarts()
+        let login = FixtureLogin(qrUrl: "https://s.team/q/fixture",
+                                 credentials: SteamCredentials(accountName: "Scanned", steamId: 42, refreshToken: "fixture"),
+                                 remoteInteraction: false, networkFailures: 2)
+        let model = SteamModel(directory: root, keychain: FixtureCredentialStore(value: nil),
+                               connect: { _ in session }, news: { _ in [] },
+                               beginLogin: { start in await starts.record(start); return login })
+
+        await model.start()
+        try await eventually(timeout: .seconds(6)) { model.qrError != nil }
+        NotificationCenter.default.post(name: NetworkPath.restored, object: nil)
+        try await eventually(timeout: .seconds(6)) { await starts.all.count > 1 || model.isConnected }
+        XCTAssertTrue(model.isConnected)
+        XCTAssertNil(model.qrError)
+        let recorded = await starts.all
+        XCTAssertEqual(recorded, [.qr])
+        model.signOut()
+        model.retire()
+    }
+
+    @MainActor
     func testCredentialSignInSubmitsSteamGuardAndConnects() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let details = FixtureResponses<DetailsRequest, SteamGameDetails>()
@@ -1273,25 +1324,33 @@ private final class FixtureLogin: SteamLoginProtocol, @unchecked Sendable {
     private let credentials: SteamCredentials?
     private let guardRequired: Bool
     private let failsPolling: Bool
+    private var networkFailures: Int
     private let state = NSLock()
     private var guardAccepted = false
     private var submissions: [SteamGuardKind] = []
 
     init(qrUrl: String? = nil, confirmations: [SteamGuardMethod] = [], credentials: SteamCredentials? = nil,
          guardRequired: Bool = false, failsPolling: Bool = false, pollIntervalMs: UInt32 = 1,
-         remoteInteraction: Bool = false) {
+         remoteInteraction: Bool = false, networkFailures: Int = 0) {
         snapshot = SteamChallenge(qrUrl: qrUrl, confirmations: confirmations, pollIntervalMs: pollIntervalMs,
                                   remoteInteraction: remoteInteraction)
         self.credentials = credentials
         self.guardRequired = guardRequired
         self.failsPolling = failsPolling
+        self.networkFailures = networkFailures
     }
 
     func challenge() async -> SteamChallenge { snapshot }
 
     func poll() async throws -> SteamCredentials? {
         if failsPolling { throw SteamError.Failure(reason: "Fixture: offline") }
-        return state.withLock { guardRequired && !guardAccepted ? nil : credentials }
+        return try state.withLock {
+            if networkFailures > 0 {
+                networkFailures -= 1
+                throw SteamError.Failure(reason: "backend.steam.auth.network")
+            }
+            return guardRequired && !guardAccepted ? nil : credentials
+        }
     }
 
     func submitGuard(code: String, kind: SteamGuardKind) async throws {

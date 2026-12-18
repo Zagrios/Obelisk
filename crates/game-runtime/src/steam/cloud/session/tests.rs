@@ -447,6 +447,65 @@ fn windows_aliases() -> [(CloudMetadata, &'static str, &'static str); 3] {
 }
 
 #[tokio::test]
+async fn a_windows_save_rewritten_in_another_case_keeps_its_cloud_key() {
+    for (metadata, name, local, index_name) in [
+        (
+            local_low_rules(
+                "semiwork/Repo",
+                Some("semiwork/Repo/Cache/Icons/CosmeticsPresets"),
+            ),
+            r"%WinAppDataLocalLow%semiwork\Repo\Save\slot.es3",
+            "Slot.es3",
+            None,
+        ),
+        (
+            rules(&[("quota", "128000000"), ("maxnumfiles", "220")]),
+            r"saves\slot.sav",
+            "Slot.sav",
+            None,
+        ),
+        (
+            rules(&[("quota", "128000000"), ("maxnumfiles", "220")]),
+            r"saves\slot.sav",
+            "Slot.sav",
+            Some("saves/Slot.sav"),
+        ),
+    ] {
+        let mut game = SteamGame::game();
+        game.config.prefix = Some(game.config.root.with_file_name("prefix"));
+        game.cloud.set_metadata(Some(metadata));
+        game.cloud.publish_for(name, b"elsewhere", 1);
+        let mut sync = game.open();
+        prepared_without_a_question(&mut sync).await;
+        let storage = sync.store().native_storage().unwrap().unwrap();
+        let path = sync.store().context().unwrap().bindings[name].path.clone();
+        let rewritten = path.with_file_name(local);
+        // A case-sensitive volume would have two independent names.
+        if !rewritten.exists() {
+            continue;
+        }
+        sync.started().unwrap();
+        fs::rename(path, &rewritten).unwrap();
+        fs::write(&rewritten, b"here").unwrap();
+        if let Some(index_name) = index_name {
+            let cache = storage.cache_directory().join("remotecache.vdf");
+            let index = fs::read_to_string(&cache).expect("native SDK index");
+            assert!(
+                index.contains("saves/slot.sav"),
+                "missing SDK save in {index}"
+            );
+            fs::write(cache, index.replace("saves/slot.sav", index_name))
+                .expect("rewrite SDK index");
+        }
+        crate::steam::host::native_cache_files(storage.cache_directory(), 42, 1).unwrap();
+        sync.finished(true).await;
+        assert_eq!(game.control.status().phase, Phase::Synced);
+        assert_eq!(game.cloud.file(name).unwrap(), b"here");
+        assert_eq!(game.cloud.uploads(), 1);
+    }
+}
+
+#[tokio::test]
 async fn windows_separators_never_turn_two_cloud_keys_into_one_local_save() {
     for (metadata, first, second) in windows_aliases() {
         let mut game = SteamGame::game();

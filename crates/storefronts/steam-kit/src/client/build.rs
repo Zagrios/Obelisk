@@ -212,6 +212,9 @@ impl<'a> Selection<'a> {
                 } else {
                     app.app_id
                 },
+                dlc_app: depot
+                    .dlc_app_id
+                    .filter(|&id| id != app.app_id && id != 0 && depot.shared_from_app.is_none()),
                 authorizing_app: content_authorizing_app(app, depot),
                 estimated_bytes: size_bytes.unwrap_or(0),
             });
@@ -311,8 +314,10 @@ pub(super) struct Depot {
     /// The branch the manifest is of, when not the public one.
     branch: Option<String>,
     /// Whose key Steam gives: the Common Redistributables' for their depots,
-    /// else the game's.
+    /// else the game's first.
     key_app: u32,
+    /// An owned DLC named by this depot, never a shared depot's source.
+    dlc_app: Option<u32>,
     /// Whom Steam authorizes the manifest request code and the CDN tokens
     /// through: the game when it is free to download, else the app the depot
     /// is shared from, else the game.
@@ -328,17 +333,39 @@ impl Depot {
         cm: &SteamConnection,
         cancel: &CancelToken,
     ) -> Result<PreparedDepot, ClientError> {
-        cancel.check()?;
-        let key: [u8; 32] = cm
-            .depot_key(self.depot_id, self.key_app)
-            .await?
+        // A separately published DLC can hold its own key. Only Steam's
+        // EResult::FileNotFound permits one retry under that license.
+        const FILE_NOT_FOUND: i32 = 9;
+        let mut key_app = self.key_app;
+        let mut authorizing_app = self.authorizing_app;
+        let mut alternate = self.dlc_app;
+        let key = loop {
+            cancel.check()?;
+            match cm.depot_key(self.depot_id, key_app).await {
+                Err(CmError::Rejected {
+                    result: FILE_NOT_FOUND,
+                    ..
+                }) => {
+                    let Some(dlc) = alternate.take() else {
+                        return Err(ClientError::Failure(crate::message::format(
+                            "backend.steam.client.depotKeyNotFound",
+                            &[self.depot_id.to_string(), key_app.to_string()],
+                        )));
+                    };
+                    key_app = dlc;
+                    authorizing_app = dlc;
+                }
+                result => break result?,
+            }
+        };
+        let key: [u8; 32] = key
             .try_into()
             .map_err(|_| ClientError::Failure("backend.steam.client.invalidDepotKey".into()))?;
         Ok(PreparedDepot {
             depot_id: self.depot_id,
             manifest_id: self.manifest_id,
             branch: self.branch.clone(),
-            authorizing_app: self.authorizing_app,
+            authorizing_app,
             key,
             estimated_bytes: self.estimated_bytes,
             picked: None,

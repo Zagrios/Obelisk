@@ -1306,6 +1306,121 @@ mod download {
     }
 
     #[tokio::test]
+    async fn buying_an_expansion_updates_the_existing_installation_and_its_steam_manifest() {
+        // Nightreign lists the expansion's primary depot on the game.
+        // A license-only bonus has no depot to download or fabricate.
+        let depots = [Held::data(101, 1001, GAME), Held::data(DLC, 1002, GAME)];
+        let cdn = holding(&depots);
+        let mut world = World::new(
+            vec![
+                windows_game(GAME, "Game")
+                    .branch("public", 30, 1700)
+                    .depot(windows_depot(101).manifest(1001))
+                    .depot(windows_depot(DLC).dlc(DLC).manifest(1002)),
+            ],
+            vec![PackageSpec::new(1, &[GAME], &[101])],
+        );
+        world.cdn_host = cdn.host().into();
+        let (client, mut steam) = Steam::account_reaching(world, reaching(&[&cdn])).await;
+        let parent = tempfile::tempdir().unwrap();
+        let windows = Platform::Windows;
+        let base = download(&client, &mut steam, GAME, windows, parent.path())
+            .await
+            .unwrap();
+        assert_eq!(recorded(&base), [(101, 1001)]);
+        let path = Path::new(&base.directory);
+        steam
+            .world
+            .packages
+            .push(PackageSpec::new(2, &[DLC, 200], &[]));
+        steam.push_licenses(&client.cm).await;
+        assert!(
+            update_available(&client, &mut steam, GAME, windows, ENGLISH, path)
+                .await
+                .unwrap()
+        );
+        let updated = download(&client, &mut steam, GAME, windows, parent.path())
+            .await
+            .unwrap();
+        assert_eq!(updated.directory, base.directory);
+        assert_eq!(recorded(&updated), [(101, 1001), (DLC, 1002)]);
+        assert_installed(path, &[&depots[0], &depots[1]]);
+        let installed = steam
+            .during(client.installed_app(GAME, windows, path))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(installed.build_id, Some(30));
+        assert_eq!(installed.depots.len(), 2);
+        assert_eq!(installed.depots[1].dlc_app_id, Some(DLC));
+        assert!(
+            !update_available(&client, &mut steam, GAME, windows, ENGLISH, path)
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_separate_dlc_can_hold_its_key_and_authorize_its_manifest_itself() {
+        // Sea of Thieves lists the guide in listofdlc. Only the guide's
+        // app info lists its Windows depot, with the same ID as the DLC.
+        let depots = [Held::data(101, 1001, GAME), Held::data(DLC, 1002, DLC)];
+        let cdn = holding(&depots);
+        let mut world = World::new(
+            vec![
+                windows_game(GAME, "Game")
+                    .depot(windows_depot(101).manifest(1001))
+                    .depots_in_dlc(&[DLC]),
+                AppSpec::new(DLC, "Guide")
+                    .dlc_of(GAME)
+                    .depot(windows_depot(DLC).dlc(DLC).manifest(1002)),
+            ],
+            vec![PackageSpec::new(1, &[GAME, DLC], &[101])],
+        );
+        world.cdn_host = cdn.host().into();
+        world.key_errors.insert((DLC, GAME), 9);
+        let (client, mut steam) = Steam::account_reaching(world, reaching(&[&cdn])).await;
+        let parent = tempfile::tempdir().unwrap();
+        let receipt = download(&client, &mut steam, GAME, Platform::Windows, parent.path())
+            .await
+            .unwrap();
+        assert_eq!(steam.depot_keys(), [(101, GAME), (DLC, GAME), (DLC, DLC)]);
+        assert_eq!(
+            steam.manifest_codes(),
+            [(101, GAME, 1001), (DLC, DLC, 1002)]
+        );
+        assert_eq!(recorded(&receipt), [(101, 1001), (DLC, 1002)]);
+        assert_installed(Path::new(&receipt.directory), &[&depots[0], &depots[1]]);
+
+        // An access denial is final, even for an owned DLC.
+        steam.forget_requests();
+        steam.world.key_errors.insert((DLC, GAME), 15);
+        let error = download(&client, &mut steam, GAME, Platform::Windows, parent.path())
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ClientError::Refused(_)));
+        assert_eq!(steam.depot_keys(), [(101, GAME), (DLC, GAME)]);
+        assert!(steam.manifest_codes().is_empty());
+
+        // If neither app has the key, report the exact depot and last app.
+        steam.forget_requests();
+        steam.world.key_errors.insert((DLC, GAME), 9);
+        steam.world.key_errors.insert((DLC, DLC), 9);
+        let error = download(&client, &mut steam, GAME, Platform::Windows, parent.path())
+            .await
+            .unwrap_err();
+        assert_eq!(steam.depot_keys(), [(101, GAME), (DLC, GAME), (DLC, DLC)]);
+        assert_eq!(
+            message(error),
+            crate::message::format(
+                "backend.steam.client.depotKeyNotFound",
+                &[DLC.to_string(), DLC.to_string()]
+            )
+        );
+        assert!(steam.manifest_codes().is_empty());
+    }
+
+    #[tokio::test]
     async fn a_dlc_can_list_its_primary_depot_only_in_its_own_app_info() {
         let depots = [Held::data(101, 1001, GAME), Held::data(DLC, 1002, GAME)];
         let cdn = holding(&depots);
