@@ -507,6 +507,36 @@ final class SteamChatIntegrationTests: XCTestCase {
     }
 
     @MainActor
+    func testOpenGamePageReadsItsAchievementsAgainWhenItsGameSessionEnds() async throws {
+        let portal = SteamGame(appId: 620, name: "Portal 2", iconHash: "", lastPlayed: 0, playtimeMinutes: 0)
+        let session = ChatBridgeTestSession(games: [portal])
+        let sessions = SteamGameSessions()
+        let model = friendsTestModel(connect: { _ in session }, gameSessions: sessions)
+        await model.start()
+        defer { model.signOut() }
+        try await eventually { model.isConnected }
+        model.open(portal)
+        try await eventually { session.achievementRequests == [.init(appId: 620, fresh: false)] }
+
+        sessions.fake.show(.steam(appID: 400, accountID: FriendsWireFixture.accountID))
+        try await eventually { sessions.active != nil }
+        sessions.fake.show(nil)
+        try await eventually { sessions.active == nil }
+        sessions.fake.show(.steam(appID: 620, accountID: FriendsWireFixture.accountID + 1))
+        try await eventually { sessions.active != nil }
+        sessions.fake.show(nil)
+        try await eventually { sessions.active == nil }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(session.achievementRequests.count, 1, "Another game, or another account's, leaves the page alone")
+
+        sessions.fake.show(.steam(appID: 620, accountID: FriendsWireFixture.accountID))
+        try await eventually { sessions.active != nil }
+        sessions.fake.show(nil)
+        try await eventually { session.achievementRequests.last == .init(appId: 620, fresh: true) }
+        XCTAssertEqual(model.achievements.countText, "0/0")
+    }
+
+    @MainActor
     func testPickingAStatusShowsItThroughTheSessionAndTheGames() async throws {
         let session = ChatBridgeTestSession()
         let sessions = SteamGameSessions()
@@ -784,6 +814,7 @@ final class ChatBridgeTestSession: SteamSessionProtocol, @unchecked Sendable {
     struct Ack: Equatable { let friend: UInt64; let timestamp: UInt32 }
     struct Invite: Equatable { let friend: UInt64; let appId: UInt32 }
     struct ReportedInvite: Equatable { let friend: UInt64; let appId: UInt32; let invite: SteamGameInvite }
+    struct AchievementRequest: Equatable { let appId: UInt32; let fresh: Bool }
     static let friendID: UInt64 = 0x0110000100000001
 
     let friends: SteamFriendsFixture
@@ -799,6 +830,7 @@ final class ChatBridgeTestSession: SteamSessionProtocol, @unchecked Sendable {
     private var _reportedInvites: [ReportedInvite] = []
     private var _sent: [String] = []
     private var _statusRequests: [OnlineStatus] = []
+    private var _achievementRequests: [AchievementRequest] = []
     private var _historyRequests = 0
     private var _sessionRequests = 0
     private var _sessions: [SteamChatSession] = []
@@ -814,6 +846,7 @@ final class ChatBridgeTestSession: SteamSessionProtocol, @unchecked Sendable {
     var reportedInvites: [ReportedInvite] { lock.withLock { _reportedInvites } }
     var sent: [String] { lock.withLock { _sent } }
     var statusRequests: [OnlineStatus] { lock.withLock { _statusRequests } }
+    var achievementRequests: [AchievementRequest] { lock.withLock { _achievementRequests } }
     var historyRequests: Int { lock.withLock { _historyRequests } }
     var sessionRequests: Int { lock.withLock { _sessionRequests } }
     var sessions: [SteamChatSession] {
@@ -853,6 +886,10 @@ final class ChatBridgeTestSession: SteamSessionProtocol, @unchecked Sendable {
     func details(appId: UInt32, language: String) async throws -> SteamGameDetails { throw FriendsTestFailure.unexpected }
 
     func setStatus(status: OnlineStatus) async throws { lock.withLock { _statusRequests.append(status) } }
+    func achievements(appId: UInt32, language: String, fresh: Bool) async throws -> [LibraryAchievement] {
+        lock.withLock { _achievementRequests.append(AchievementRequest(appId: appId, fresh: fresh)) }
+        return []
+    }
     func nextChat(afterSequence: UInt64) async -> SteamChatEvents {
         await gate.pass()
         return await chat.nextChat(afterSequence: afterSequence)
