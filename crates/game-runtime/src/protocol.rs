@@ -315,7 +315,7 @@ impl InviteTarget {
 pub enum OverlayDialog {
     /// `ActivateGameOverlay(dialog)`: "friends", "community", "players",
     /// "settings", "officialgamegroup", "stats", "achievements",
-    /// "chatroomgroup/<id>", …
+    /// `chatroomgroup/<id>`, …
     Dialog { dialog: String },
     /// `ActivateGameOverlayToUser(dialog, steam_id)`: "steamid", "chat",
     /// "jointrade", "stats", "achievements", "friendadd", …
@@ -336,7 +336,7 @@ pub enum OverlayDialog {
     RemotePlayTogether {},
 }
 impl OverlayDialog {
-    /// Longest dialog name Obelisk accepts, such as "chatroomgroup/<id>".
+    /// Longest dialog name Obelisk accepts, such as `chatroomgroup/<id>`.
     pub const MAX_DIALOG: usize = 128;
     /// Longest web page URL Obelisk accepts: the event stays far below the
     /// host's line limit.

@@ -1,5 +1,5 @@
 //! Host BCP-47 locale to Steam depot language code.
-//! https://partner.steamgames.com/doc/store/localization/languages
+//! <https://partner.steamgames.com/doc/store/localization/languages>
 
 const SIMPLE: &[(&str, &str)] = &[
     ("ar", "arabic"),

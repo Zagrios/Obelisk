@@ -469,7 +469,7 @@ pub enum SteamStoreFlag {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum SteamOverlayKind {
     /// `ActivateGameOverlay`: "friends", "community", "players", "settings",
-    /// "officialgamegroup", "stats", "achievements", "chatroomgroup/<id>", …
+    /// "officialgamegroup", "stats", "achievements", `chatroomgroup/<id>`, …
     Dialog { dialog: String },
     /// `ActivateGameOverlayToUser`: "steamid", "chat", "jointrade", "stats",
     /// "achievements", "friendadd", … about `steam_id`.
