@@ -60,10 +60,13 @@ struct OverlayApplication: Equatable, Sendable {
 }
 
 /// The applications of the running game, as each engine runs it: the Linux
-/// engine's windows belong to its `wsd` app, Rosetta Wine's to a Wine process
-/// of Voile, and a Mac game is its own app in its installation.
+/// engine's windows belong to its `wsd` app, Rosetta Wine's to the game's
+/// bundle in its prefix, whose loader is a copy of Voile's, else to a Wine
+/// process of Voile, and a Mac game is its own app in its installation.
 struct GameApplicationMatch: Equatable {
     static let linuxEngineBundlePrefix = "com.zagrios.obelisk.game."
+    /// The game's bundle that Rosetta Wine starts it again from.
+    static let rosettaBundlePrefix = "com.zagrios.obelisk.rosetta."
     /// Every folder whose executables are the game's, resolved, ending in "/".
     let folders: [String]
 
@@ -80,7 +83,10 @@ struct GameApplicationMatch: Equatable {
     }
 
     func contains(_ application: OverlayApplication) -> Bool {
-        if application.bundleIdentifier?.hasPrefix(Self.linuxEngineBundlePrefix) == true { return true }
+        if let bundle = application.bundleIdentifier,
+           [Self.linuxEngineBundlePrefix, Self.rosettaBundlePrefix].contains(where: bundle.hasPrefix) {
+            return true
+        }
         guard let executable = application.executable?.resolvingSymlinksInPath().path else { return false }
         return folders.contains { executable.hasPrefix($0) }
     }
