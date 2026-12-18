@@ -28,7 +28,7 @@ pub fn plan(
     branch: Option<&str>,
     directory: &Path,
 ) -> Result<LaunchPlan, LaunchError> {
-    if !supports_platform(&app.os_list, platform) {
+    if !app.serves(platform, branch) {
         return Err(LaunchError(
             "backend.steam.launch.platformUnavailable".into(),
         ));
@@ -151,6 +151,7 @@ fn launch_rank(config: &LaunchConfig) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cm::{BranchManifest, DepotInfo};
 
     // Unless a case grants a DLC, only the base game is available.
     fn plan(
@@ -177,6 +178,7 @@ mod tests {
             app_id: 42,
             name: "Fixture".into(),
             os_list: vec!["macos".into(), "windows".into()],
+            extended_os_list: Vec::new(),
             free_to_download: false,
             branches: Vec::new(),
             depots: vec![],
@@ -446,6 +448,49 @@ mod tests {
                 .executable
                 .ends_with("/Contents/MacOS/My Game")
         );
+    }
+
+    #[test]
+    fn launches_an_extended_platform_on_its_branch_alone() {
+        // Garry's Mod's appinfo: the page names Windows, the extended list
+        // adds macOS, and only the `x86-64` branch holds that build.
+        let root = tempfile::tempdir().unwrap();
+        file(root.path(), "hl2_osx");
+        let mut game = app(vec![
+            config("hl2_osx", "macos", "default"),
+            config("hl2.exe", "windows", "default"),
+        ]);
+        game.os_list = vec!["windows".into()];
+        game.extended_os_list = vec!["macos".into()];
+        game.depots = vec![DepotInfo {
+            depot_id: 4_004,
+            os_list: vec!["macos".into()],
+            public_manifest: Some(1),
+            size_bytes: Some(8),
+            branch_manifests: [(
+                "x86-64".to_owned(),
+                BranchManifest {
+                    manifest_id: 2,
+                    size_bytes: Some(260_252_697),
+                },
+            )]
+            .into(),
+            ..Default::default()
+        }];
+        let launched = plan(&game, Platform::Mac, Some("x86-64"), root.path()).unwrap();
+        assert_eq!(launched.platform, Platform::Mac);
+        assert!(launched.target.executable.ends_with("hl2_osx"));
+        // The public version hides macOS: it keeps to the page's list.
+        assert_eq!(
+            plan(&game, Platform::Mac, None, root.path())
+                .unwrap_err()
+                .to_string(),
+            "backend.steam.launch.platformUnavailable"
+        );
+        // The public Windows build still starts.
+        assert!(plan(&game, Platform::Windows, None, root.path()).is_err());
+        file(root.path(), "hl2.exe");
+        assert!(plan(&game, Platform::Windows, None, root.path()).is_ok());
     }
 
     #[test]

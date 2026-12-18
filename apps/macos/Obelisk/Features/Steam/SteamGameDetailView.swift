@@ -8,7 +8,11 @@ struct SteamGameDetailView: View {
     private var installations: SteamInstallations { model.installations }
 
     private var estimatedBytes: UInt64 {
-        let platform = installations.selectedBuildChoice?.chosen ?? model.platform
+        let selection = installations.shownSelection()
+        let platform = selection?.platform ?? model.platform
+        if let version = selection?.version, let bytes = selection?.versionBytes[version]?[platform], bytes > 0 {
+            return bytes
+        }
         return platform == .mac ? model.details?.macosBytes ?? 0 : model.details?.windowsBytes ?? 0
     }
 
