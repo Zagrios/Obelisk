@@ -22,6 +22,7 @@ use std::{
 use futures_util::{FutureExt, future::BoxFuture};
 use msixvc::xvd::{SegmentFile, XvdFile};
 use obelisk_core::watch::Revisions;
+use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncSeek, AsyncWrite};
 use xal::{DeviceType, XalAppParameters, XalAuthenticator, XalClientParameters};
 use xodus::{
@@ -76,6 +77,21 @@ const MAX_RECORD_BYTES: usize = 256 * 1024;
 const MAX_RECORD_ENTRIES: usize = 16;
 /// A device token this close to its end is renewed first.
 const DEVICE_TOKEN_MARGIN: u64 = 300;
+/// The address Xbox Live's user authentication answers.
+const USER_AUTH_URL: &str = "https://user.auth.xboxlive.com/user/authenticate";
+/// The address Xbox Live's services authorize at.
+const XSTS_URL: &str = "https://xsts.auth.xboxlive.com/xsts/authorize";
+/// The relying party of Xbox Live's user authentication.
+const USER_AUTH_RELYING_PARTY: &str = "http://auth.xboxlive.com";
+/// The relying party the Store's collections authorize for.
+const STORE_LIVE: &str = "http://mp.microsoft.com/";
+/// The record's OAuth tokens and the user token they issued.
+const OAUTH_TOKENS: &str = "oauth-tokens";
+const OAUTH_USER: &str = "oauth-user";
+/// An authentication answer is a few kilobytes.
+const MAX_AUTH_ANSWER_BYTES: usize = 32 * 1024;
+/// A user token this close to its end is renewed first.
+const USER_TOKEN_MARGIN: i64 = 300;
 
 /// Runs a call into Xodus, whose panic becomes `XboxError::Upstream`. The
 /// call is boxed: what Xodus keeps across its waits stays out of the types
@@ -220,6 +236,13 @@ impl StoreTickets {
     }
 }
 
+/// What the Store's collections take: the Store's own tickets, or the
+/// account's Xbox Live authorization when the device code flow signed it in.
+pub(crate) enum CollectionsTickets {
+    Store(StoreTickets),
+    Live(Authorization),
+}
+
 /// An Xbox Live authorization, and the player it names.
 #[derive(Clone)]
 pub(crate) struct Authorization {
@@ -240,6 +263,100 @@ pub(crate) struct SignInTickets {
     pub user_expiry: i64,
     pub device: String,
     pub device_expiry: i64,
+}
+
+/// What Xbox Live's user authentication and authorization answer: a token
+/// and the player it names.
+#[derive(Deserialize)]
+struct UserTokenAnswer {
+    #[serde(rename = "Token")]
+    token: String,
+    #[serde(rename = "NotAfter")]
+    not_after: Option<String>,
+    #[serde(rename = "DisplayClaims")]
+    display_claims: Option<DisplayClaims>,
+}
+
+#[derive(Deserialize)]
+struct DisplayClaims {
+    #[serde(default)]
+    xui: Vec<Claim>,
+}
+
+#[derive(Deserialize)]
+struct Claim {
+    #[serde(default)]
+    uhs: String,
+    #[serde(default)]
+    xid: String,
+    #[serde(default)]
+    gtg: String,
+}
+
+#[derive(Serialize)]
+struct RpsRequest<'a> {
+    #[serde(rename = "RelyingParty")]
+    relying_party: &'a str,
+    #[serde(rename = "TokenType")]
+    token_type: &'a str,
+    #[serde(rename = "Properties")]
+    properties: RpsProperties<'a>,
+}
+
+#[derive(Serialize)]
+struct RpsProperties<'a> {
+    #[serde(rename = "AuthMethod")]
+    auth_method: &'a str,
+    #[serde(rename = "SiteName")]
+    site_name: &'a str,
+    #[serde(rename = "RpsTicket")]
+    rps_ticket: &'a str,
+}
+
+#[derive(Serialize)]
+struct XstsRequest<'a> {
+    #[serde(rename = "RelyingParty")]
+    relying_party: &'a str,
+    #[serde(rename = "TokenType")]
+    token_type: &'a str,
+    #[serde(rename = "Properties")]
+    properties: XstsProperties<'a>,
+}
+
+#[derive(Serialize)]
+struct XstsProperties<'a> {
+    #[serde(rename = "UserTokens")]
+    user_tokens: [&'a str; 1],
+    #[serde(rename = "SandboxId")]
+    sandbox_id: &'a str,
+}
+
+/// The account's OAuth tokens and the user token they issued, as the record
+/// keeps them.
+#[derive(Serialize, Deserialize)]
+struct OAuthTokens {
+    access_token: String,
+    refresh_token: Option<String>,
+    /// Seconds since the Unix epoch.
+    expires_at: i64,
+    /// The account's PUID: Microsoft names it in the token answer; empty
+    /// when it names none.
+    user_id: String,
+    /// The account's XUID: the page check compares it when the PUID is
+    /// unknown.
+    #[serde(default)]
+    xuid: String,
+    /// The client the tokens were issued to. A record of another client
+    /// cannot renew: the account signs in again.
+    #[serde(default)]
+    client: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct OAuthUser {
+    token: String,
+    /// Seconds since the Unix epoch.
+    expires_at: i64,
 }
 
 impl Account {
@@ -276,8 +393,22 @@ impl Account {
             return Err(XboxError::Unauthorized);
         }
         let account = Self::over(entries, http);
-        // A record without a device and a user cannot renew anything.
-        if account.tokens.get_device_license().is_err() || account.tokens.get_user().is_err() {
+        // A record without a device cannot renew anything. A record with the
+        // device code flow's tokens needs its user token too; a page
+        // sign-in's record needs the page's user.
+        if account.tokens.get_device_license().is_err() {
+            return Err(XboxError::Unauthorized);
+        }
+        if let Some(tokens) = account.oauth_tokens() {
+            // A record of another client cannot renew: the account signs in
+            // again, and the old record goes.
+            if tokens.client != crate::oauth::CLIENT_ID {
+                return Err(XboxError::Unauthorized);
+            }
+            if account.oauth_user().is_none() || account.tokens.get_user().is_err() {
+                return Err(XboxError::Unauthorized);
+            }
+        } else if account.tokens.get_user().is_err() {
             return Err(XboxError::Unauthorized);
         }
         Ok(account)
@@ -298,6 +429,11 @@ impl Account {
     /// Everything the account renews from, for the host to keep.
     pub fn record(&self) -> String {
         serde_json::to_string(&*self.vault.lock()).unwrap_or_default()
+    }
+
+    /// The client every request the account makes goes through.
+    pub(crate) fn client(&self) -> &reqwest::Client {
+        &self.http
     }
 
     /// Advances each time the record changes.
@@ -402,6 +538,35 @@ impl Account {
         self.device_token().await.map(drop)
     }
 
+    /// Signs the account in with the OAuth tokens the device code flow
+    /// issued: Xbox Live's user token for them, then the account's
+    /// authorization on Xbox Live. Keeps what a later call renews from.
+    pub async fn complete_oauth(&self, tokens: &crate::oauth::Tokens) -> Result<(), XboxError> {
+        let user = self.rps_user_token(&tokens.access_token).await?;
+        let claim = first_claim(&user)?;
+        if claim.uhs.is_empty() {
+            return Err(XboxError::SignInRefused);
+        }
+        // Microsoft must grant the account an authorization: an account
+        // without Xbox Live is refused here. The token answer names the
+        // PUID when it has one; Xbox Live's authorization names the player.
+        let xsts = self.xsts_token(&user.token, XBOX_LIVE).await?;
+        let player = first_claim(&xsts)?;
+        if player.uhs.is_empty() {
+            return Err(XboxError::SignInRefused);
+        }
+        let OAuthIdentity {
+            puid,
+            xuid,
+            username,
+        } = oauth_identity(tokens, &claim, &player);
+        self.save_oauth_tokens(tokens, &puid, &xuid, None)?;
+        self.save_oauth_user(&user);
+        self.tokens
+            .save_user(&User { puid, username })
+            .map_err(|_| XboxError::Protocol)
+    }
+
     /// Hands Microsoft the proof a sign-in page gave. `approved` once the
     /// account went through the approval page Microsoft asked for.
     pub async fn sign_in(
@@ -409,9 +574,14 @@ impl Account {
         proof: SignInProof,
         approved: bool,
     ) -> Result<SignInAnswer, XboxError> {
+        let SignInProof(proof) = proof;
+        // The page adds the Store's ticket to the passkey account's record,
+        // so it must be the same account. Check before any request.
+        if !self.page_is_the_account(&proof.puid)? {
+            return Err(XboxError::Unauthorized);
+        }
         let device = self.device_token().await?;
         contained(async {
-            let SignInProof(proof) = proof;
             let answer = self.exchange_proof(&proof, &device, approved).await?;
             if matches!(answer, SignInAnswer::Approve(_)) {
                 return Ok(answer);
@@ -422,7 +592,16 @@ impl Account {
             if !approved && self.user_token().is_err() {
                 self.exchange_proof(&proof, &device, true).await?;
             }
-            self.user_token().map_err(|_| XboxError::SignInRefused)?;
+            let user_token = self.user_token().map_err(|_| XboxError::SignInRefused)?;
+            // A record whose token answer named no PUID is checked by its
+            // XUID once the page's account is known.
+            if let Some(expected) = self.page_expected_xuid()? {
+                let xsts = self.xsts_token(&user_token.token, XBOX_LIVE).await?;
+                let player = first_claim(&xsts)?;
+                if !page_matches_xuid(&expected, &player.xid) {
+                    return Err(XboxError::Unauthorized);
+                }
+            }
             self.tokens
                 .save_user(&User {
                     puid: proof.puid,
@@ -499,6 +678,237 @@ impl Account {
             .map_err(|_| XboxError::Protocol)
     }
 
+    /// The record entry `key` names, as the vault holds it.
+    fn entry(&self, key: &str) -> Option<String> {
+        self.vault.lock().get(key).cloned()
+    }
+
+    /// Keeps `value` under `key`, and tells the host the record changed.
+    fn keep_entry(&self, key: &str, value: String) {
+        let changed = {
+            let mut entries = self.vault.lock();
+            let changed = entries.get(key) != Some(&value);
+            if changed {
+                entries.insert(key.to_owned(), value);
+            }
+            changed
+        };
+        if changed {
+            self.vault.rotations.advance();
+        }
+    }
+
+    /// Whether a page sign-in's `puid` is the record's own account. The
+    /// record's user decides, not the token answer's `user_id`, which older
+    /// records may hold as a fallback XUID. An empty PUID means the token
+    /// answer named none: the page's XUID decides after the exchange.
+    fn page_is_the_account(&self, puid: &str) -> Result<bool, XboxError> {
+        if self.oauth_tokens().is_none() {
+            return Ok(true);
+        }
+        let user = self.user()?;
+        Ok(user.puid.is_empty() || user.puid == puid)
+    }
+
+    /// The XUID the page must match, when the record has the device code
+    /// flow's tokens whose token answer named no PUID. A record with no tokens
+    /// signs in on the page alone, and one with a PUID is checked by it.
+    fn page_expected_xuid(&self) -> Result<Option<String>, XboxError> {
+        let Some(tokens) = self.oauth_tokens() else {
+            return Ok(None);
+        };
+        if !self.user()?.puid.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(tokens.xuid))
+    }
+
+    /// Whether the account has the device code flow's tokens but not the
+    /// page flow's Store ticket: its downloads and launches need the page.
+    pub fn needs_page_sign_in(&self) -> bool {
+        self.oauth_tokens().is_some() && self.user_token().is_err()
+    }
+
+    fn oauth_tokens(&self) -> Option<OAuthTokens> {
+        self.entry(OAUTH_TOKENS)
+            .and_then(|json| serde_json::from_str(&json).ok())
+    }
+
+    fn oauth_user(&self) -> Option<OAuthUser> {
+        self.entry(OAUTH_USER)
+            .and_then(|json| serde_json::from_str(&json).ok())
+    }
+
+    /// Keeps the OAuth tokens the device code flow issued. A refresh answer
+    /// that names no new refresh token keeps the one `previous` holds.
+    fn save_oauth_tokens(
+        &self,
+        tokens: &crate::oauth::Tokens,
+        puid: &str,
+        xuid: &str,
+        previous: Option<&OAuthTokens>,
+    ) -> Result<(), XboxError> {
+        let record = OAuthTokens {
+            access_token: tokens.access_token.clone(),
+            refresh_token: tokens
+                .refresh_token
+                .clone()
+                .or_else(|| previous.and_then(|previous| previous.refresh_token.clone())),
+            expires_at: now_seconds()
+                + i64::try_from(tokens.expires_in.as_secs()).unwrap_or_default(),
+            user_id: puid.to_owned(),
+            xuid: xuid.to_owned(),
+            client: crate::oauth::CLIENT_ID.to_owned(),
+        };
+        let json = serde_json::to_string(&record).map_err(|_| XboxError::Protocol)?;
+        self.keep_entry(OAUTH_TOKENS, json);
+        Ok(())
+    }
+
+    /// Keeps the user token Microsoft issued from the OAuth tokens.
+    fn save_oauth_user(&self, user: &UserTokenAnswer) {
+        let expires_at = user
+            .not_after
+            .as_deref()
+            .and_then(obelisk_core::date::unix_seconds)
+            .and_then(|seconds| i64::try_from(seconds).ok())
+            .unwrap_or_else(|| now_seconds() + 3600);
+        if let Ok(json) = serde_json::to_string(&OAuthUser {
+            token: user.token.clone(),
+            expires_at,
+        }) {
+            self.keep_entry(OAUTH_USER, json);
+        }
+    }
+
+    /// Xbox Live's user token for the account, renewed from the OAuth
+    /// tokens when it lapsed.
+    async fn oauth_user_token(&self) -> Result<String, XboxError> {
+        let now = now_seconds();
+        // A record of another client cannot renew, even if it holds a token
+        // that has not lapsed.
+        let stored = self.oauth_tokens().ok_or(XboxError::Unauthorized)?;
+        if stored.client != crate::oauth::CLIENT_ID {
+            return Err(XboxError::Unauthorized);
+        }
+        if let Some(user) = self.oauth_user()
+            && user.expires_at > now + USER_TOKEN_MARGIN
+        {
+            return Ok(user.token);
+        }
+        let stored = match stored.expires_at > now + USER_TOKEN_MARGIN {
+            true => stored,
+            false => {
+                let refresh = stored
+                    .refresh_token
+                    .as_deref()
+                    .ok_or(XboxError::Unauthorized)?;
+                let renewed = crate::oauth::refresh(&self.http, refresh).await?;
+                let puid = renewed
+                    .user_id
+                    .as_deref()
+                    .filter(|id| !id.is_empty())
+                    .unwrap_or(&stored.user_id);
+                self.save_oauth_tokens(&renewed, puid, &stored.xuid, Some(&stored))?;
+                self.oauth_tokens().ok_or(XboxError::Unauthorized)?
+            }
+        };
+        let user = self.rps_user_token(&stored.access_token).await?;
+        if first_claim(&user)?.uhs.is_empty() {
+            return Err(XboxError::Unauthorized);
+        }
+        self.save_oauth_user(&user);
+        Ok(user.token)
+    }
+
+    /// The account's authorization from the tokens the device code flow
+    /// keeps, rather than the sign-in page's proof.
+    async fn oauth_authorization(&self, relying_party: &str) -> Result<Authorization, XboxError> {
+        let user = self.oauth_user_token().await?;
+        let xsts = self.xsts_token(&user, relying_party).await?;
+        let player = first_claim(&xsts)?;
+        if player.uhs.is_empty() {
+            return Err(XboxError::Unauthorized);
+        }
+        Ok(Authorization {
+            header: format!("XBL3.0 x={};{}", player.uhs, xsts.token),
+            xuid: player.xid.clone(),
+            gamertag: player.gtg.clone(),
+        })
+    }
+
+    /// Xbox Live's user token for `access_token`, which Microsoft's RPS
+    /// takes as the access token with the `d=` prefix.
+    async fn rps_user_token(&self, access_token: &str) -> Result<UserTokenAnswer, XboxError> {
+        // xbox.com's device code flow issues an Azure AD v2 token, which the
+        // RPS takes as contract v1's `d=` ticket. A token another issuer
+        // gives may need `t=` instead: Xbox Live's answer says which.
+        let tickets = [
+            ("1", crate::oauth::rps_ticket(access_token)),
+            ("2", format!("t={access_token}")),
+        ];
+        for (contract, ticket) in tickets {
+            let request = RpsRequest {
+                relying_party: USER_AUTH_RELYING_PARTY,
+                token_type: "JWT",
+                properties: RpsProperties {
+                    auth_method: "RPS",
+                    site_name: "user.auth.xboxlive.com",
+                    rps_ticket: &ticket,
+                },
+            };
+            let response = self
+                .http
+                .post(USER_AUTH_URL)
+                .header("x-xbl-contract-version", contract)
+                .json(&request)
+                .send()
+                .await
+                .map_err(|_| XboxError::Network)?;
+            if !response.status().is_success() {
+                continue;
+            }
+            let answer: UserTokenAnswer =
+                crate::http::bounded_json(response, MAX_AUTH_ANSWER_BYTES).await?;
+            if !answer.token.is_empty() {
+                return Ok(answer);
+            }
+        }
+        Err(XboxError::SignInRefused)
+    }
+
+    /// Xbox Live's authorization for `relying_party` from `user_token`.
+    async fn xsts_token(
+        &self,
+        user_token: &str,
+        relying_party: &str,
+    ) -> Result<UserTokenAnswer, XboxError> {
+        let request = XstsRequest {
+            relying_party,
+            token_type: "JWT",
+            properties: XstsProperties {
+                user_tokens: [user_token],
+                sandbox_id: SANDBOX,
+            },
+        };
+        let response = self
+            .http
+            .post(XSTS_URL)
+            .json(&request)
+            .send()
+            .await
+            .map_err(|_| XboxError::Network)?;
+        if !response.status().is_success() {
+            return Err(XboxError::SignInRefused);
+        }
+        let answer: UserTokenAnswer =
+            crate::http::bounded_json(response, MAX_AUTH_ANSWER_BYTES).await?;
+        if answer.token.is_empty() {
+            return Err(XboxError::SignInRefused);
+        }
+        Ok(answer)
+    }
+
     /// A ticket of the user for `scope`, as the application `app`.
     async fn user_ticket(
         &self,
@@ -552,18 +962,9 @@ impl Account {
     }
 
     async fn exchange_store_tickets(&self, device: LegacyToken) -> Result<StoreTickets, XboxError> {
+        let device_ticket = self.store_device_ticket(device.clone()).await?;
         contained(async {
             let user = self.user()?;
-            let ticket = xodus::api::live::exchange_device_token(
-                &self.http,
-                device.clone(),
-                STORE_APP.to_owned(),
-                STORE_SITE.to_owned(),
-                Some(soap::PolicyReference::mbi_ssl()),
-            )
-            .await
-            .map_err(|error| failure(&error))?;
-            let device_ticket = compact(ticket.into())?;
             let user_ticket = self
                 .user_ticket(
                     device,
@@ -578,9 +979,53 @@ impl Account {
         .await
     }
 
+    /// The device's ticket for the Store, which its license service takes as
+    /// the request's authorization.
+    async fn store_device_ticket(&self, device: LegacyToken) -> Result<String, XboxError> {
+        contained(async {
+            let ticket = xodus::api::live::exchange_device_token(
+                &self.http,
+                device,
+                STORE_APP.to_owned(),
+                STORE_SITE.to_owned(),
+                Some(soap::PolicyReference::mbi_ssl()),
+            )
+            .await
+            .map_err(|error| failure(&error))?;
+            compact(ticket.into())
+        })
+        .await
+    }
+
+    /// What the Store's collections take: the account's Xbox Live
+    /// authorization for them when the device code flow signed it in, else
+    /// the Store's own tickets.
+    pub async fn collections_tickets(&self) -> Result<CollectionsTickets, XboxError> {
+        if self.oauth_tokens().is_some() {
+            return Ok(CollectionsTickets::Live(
+                self.oauth_authorization(STORE_LIVE).await?,
+            ));
+        }
+        Ok(CollectionsTickets::Store(self.store_tickets().await?))
+    }
+
+    /// What the Store's collections take after a device refusal: the same
+    /// account's fresh tickets.
+    pub async fn renew_collections_tickets(&self) -> Result<CollectionsTickets, XboxError> {
+        if self.oauth_tokens().is_some() {
+            return Ok(CollectionsTickets::Live(
+                self.oauth_authorization(STORE_LIVE).await?,
+            ));
+        }
+        Ok(CollectionsTickets::Store(self.renew_store_tickets().await?))
+    }
+
     /// The account's authorization for the Xbox Live service `relying_party`
     /// names, kept until it lapses.
     pub async fn authorization(&self, relying_party: &str) -> Result<Authorization, XboxError> {
+        if self.oauth_tokens().is_some() {
+            return self.oauth_authorization(relying_party).await;
+        }
         let cached = contained(async { Ok(self.tokens.get_cached_xsts(relying_party)) }).await?;
         let xsts = match cached {
             Some(xsts) => xsts,
@@ -665,12 +1110,12 @@ impl Account {
         content_id: &str,
         market: &str,
     ) -> Result<ContentKey, XboxError> {
-        let tickets = self.store_tickets().await?;
-        contained(async {
-            let device = self
-                .tokens
-                .get_device_license()
-                .map_err(|_| XboxError::Unauthorized)?;
+        let device = self
+            .tokens
+            .get_device_license()
+            .map_err(|_| XboxError::Unauthorized)?;
+        let licence = {
+            let tickets = self.store_tickets().await?;
             let (_, licence) = get_license_content(
                 &self.http,
                 tickets.device,
@@ -684,6 +1129,9 @@ impl Account {
                 LicenseContentError::NotEntitled { .. } => XboxError::NotEntitled,
                 LicenseContentError::Request(error) => status_failure(error),
             })?;
+            licence
+        };
+        contained(async {
             let licence = SPLicense::parse_base64(&licence.splicense_block)
                 .map_err(|_| XboxError::Protocol)?;
             let device_key = SPLicense::parse_base64(&device.splicense)
@@ -794,6 +1242,63 @@ fn compact(token: Token) -> Result<String, XboxError> {
 /// When `lifetime` ends, in seconds since the Unix epoch.
 fn expiry(lifetime: &soap::Timestamp) -> Option<i64> {
     obelisk_core::date::unix_seconds(&lifetime.expires).and_then(|ends| i64::try_from(ends).ok())
+}
+
+/// The account's PUID, XUID and name from the token answer and Xbox Live's
+/// claims. The token answer's `user_id` is the PUID; the claims name the
+/// XUID, which is not a PUID, so a missing `user_id` leaves the PUID unknown.
+struct OAuthIdentity {
+    puid: String,
+    xuid: String,
+    username: String,
+}
+
+fn oauth_identity(tokens: &crate::oauth::Tokens, claim: &Claim, player: &Claim) -> OAuthIdentity {
+    let puid = tokens
+        .user_id
+        .as_deref()
+        .filter(|id| !id.is_empty())
+        .unwrap_or_default()
+        .to_owned();
+    let xuid = if !player.xid.is_empty() {
+        player.xid.clone()
+    } else {
+        claim.xid.clone()
+    };
+    let username = if !player.gtg.is_empty() {
+        player.gtg.clone()
+    } else if !claim.xid.is_empty() {
+        claim.xid.clone()
+    } else {
+        player.xid.clone()
+    };
+    OAuthIdentity {
+        puid,
+        xuid,
+        username,
+    }
+}
+
+/// Whether the page's XUID matches the record's when the token answer named
+/// no PUID. An empty XUID cannot be checked, so the page is refused.
+fn page_matches_xuid(expected: &str, actual: &str) -> bool {
+    !expected.is_empty() && expected == actual
+}
+
+/// The player Microsoft's token answer names, when it names one.
+fn first_claim(answer: &UserTokenAnswer) -> Result<&Claim, XboxError> {
+    answer
+        .display_claims
+        .as_ref()
+        .and_then(|claims| claims.xui.first())
+        .ok_or(XboxError::Protocol)
+}
+
+/// Seconds since the Unix epoch.
+fn now_seconds() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |now| i64::try_from(now.as_secs()).unwrap_or(i64::MAX))
 }
 
 /// Whether `token` lapsed, or lapses within the margin. A token whose end
@@ -1221,6 +1726,222 @@ mod tests {
         let device = r#"{"dev_license":"{\"puid\":\"1\",\"hwid\":\"h\",\"device_id\":\"d\",\"splicense\":\"s\",\"username\":\"u\",\"password\":\"p\"}"}"#;
         let account = Account::on_device(device, http);
         assert_eq!(account.record(), device);
+    }
+
+    #[test]
+    fn a_record_with_the_device_code_flow_tokens_restores_without_a_page_token() {
+        let device = r#"{"puid":"1","hwid":"h","device_id":"d","splicense":"s","username":"u","password":"p"}"#;
+        let tokens = serde_json::json!({
+            "access_token": "a",
+            "refresh_token": "r",
+            "expires_at": 1_900_000_000i64,
+            "user_id": "1",
+            "client": crate::oauth::CLIENT_ID,
+        })
+        .to_string();
+        let user = serde_json::json!({
+            "token": "u",
+            "expires_at": 1_900_000_000i64,
+        })
+        .to_string();
+        let info = serde_json::json!({"puid": "1", "username": "p"}).to_string();
+        let record = serde_json::json!({
+            "dev_license": device,
+            "oauth-tokens": tokens,
+            "oauth-user": user,
+            "user-DA": info,
+        })
+        .to_string();
+        let account = Account::restore(&record, reqwest::Client::new()).unwrap();
+        assert_eq!(account.oauth_tokens().unwrap().access_token, "a");
+
+        // Without the user token the OAuth tokens cannot sign in.
+        let broken = serde_json::json!({
+            "dev_license": device,
+            "oauth-tokens": tokens,
+            "user-DA": info,
+        })
+        .to_string();
+        assert!(matches!(
+            Account::restore(&broken, reqwest::Client::new()),
+            Err(XboxError::Unauthorized)
+        ));
+    }
+
+    fn an_oauth_record(puid: &str) -> String {
+        an_oauth_record_with_ids(puid, puid)
+    }
+
+    /// An OAuth record whose token answer names `token_user_id`, which may be
+    /// a fallback XUID, and whose user is `puid`.
+    fn an_oauth_record_with_ids(token_user_id: &str, puid: &str) -> String {
+        let device = r#"{"puid":"1","hwid":"h","device_id":"d","splicense":"s","username":"u","password":"p"}"#;
+        let tokens = serde_json::json!({
+            "access_token": "a",
+            "refresh_token": "r",
+            "expires_at": 1_900_000_000i64,
+            "user_id": token_user_id,
+            "xuid": "2535000000000000",
+            "client": crate::oauth::CLIENT_ID,
+        })
+        .to_string();
+        let user = serde_json::json!({
+            "token": "u",
+            "expires_at": 1_900_000_000i64,
+        })
+        .to_string();
+        let info = serde_json::json!({"puid": puid, "username": "p"}).to_string();
+        serde_json::json!({
+            "dev_license": device,
+            "oauth-tokens": tokens,
+            "oauth-user": user,
+            "user-DA": info,
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn the_page_is_checked_by_the_records_puid_not_the_token_fallback() {
+        let account = Account::restore(
+            &an_oauth_record_with_ids("2535000000000000", "1"),
+            reqwest::Client::new(),
+        )
+        .unwrap();
+        assert!(account.page_is_the_account("1").unwrap());
+        assert!(!account.page_is_the_account("2535000000000000").unwrap());
+        assert_eq!(account.page_expected_xuid().unwrap(), None);
+    }
+
+    #[test]
+    fn a_token_answer_without_a_user_id_leaves_the_puid_unknown() {
+        let tokens = crate::oauth::Tokens {
+            access_token: "a".into(),
+            refresh_token: Some("r".into()),
+            expires_in: std::time::Duration::from_secs(3600),
+            user_id: None,
+            scope: None,
+        };
+        let claim = Claim {
+            uhs: "u".into(),
+            xid: "2535000000000000".into(),
+            gtg: String::new(),
+        };
+        let player = Claim {
+            uhs: "u".into(),
+            xid: "2535000000000000".into(),
+            gtg: "Player".into(),
+        };
+        let identity = oauth_identity(&tokens, &claim, &player);
+        assert!(identity.puid.is_empty(), "The XUID is not a PUID");
+        assert_eq!(identity.xuid, "2535000000000000");
+        assert_eq!(identity.username, "Player");
+    }
+
+    #[test]
+    fn a_record_without_a_puid_keeps_the_xuid_for_the_page_check() {
+        let account =
+            Account::restore(&an_oauth_record_with_ids("", ""), reqwest::Client::new()).unwrap();
+        assert!(account.page_is_the_account("real-puid").unwrap());
+        assert_eq!(
+            account.page_expected_xuid().unwrap().as_deref(),
+            Some("2535000000000000")
+        );
+    }
+
+    #[test]
+    fn a_new_record_signs_in_on_the_page_without_an_xuid_check() {
+        let account = Account::new(reqwest::Client::new());
+        assert_eq!(account.page_expected_xuid().unwrap(), None);
+    }
+
+    #[test]
+    fn a_page_without_a_puid_is_checked_by_the_records_xuid() {
+        let xuid = "2535000000000000";
+        assert!(page_matches_xuid(xuid, xuid));
+        assert!(!page_matches_xuid(xuid, "2535000000000001"));
+        assert!(!page_matches_xuid("", xuid));
+    }
+
+    #[tokio::test]
+    async fn a_page_sign_in_of_another_account_is_refused() {
+        // The token answer names the page's account, but the record's user
+        // does not: the fallback id must not let the page through.
+        let account =
+            Account::restore(&an_oauth_record_with_ids("2", "1"), reqwest::Client::new()).unwrap();
+        let proof = SignInProof(DAProperty {
+            da_token: "t".into(),
+            da_session_key: "s".into(),
+            da_start_time: "2026-01-01T00:00:00Z".into(),
+            da_expires: "2026-01-01T01:00:00Z".into(),
+            sts_inline_flow_token: "f".into(),
+            username: "other@example.com".into(),
+            puid: "2".into(),
+        });
+        assert!(matches!(
+            account.sign_in(proof, false).await,
+            Err(XboxError::Unauthorized)
+        ));
+    }
+
+    #[test]
+    fn only_a_record_without_the_store_ticket_needs_the_page() {
+        let account = Account::restore(&an_oauth_record("1"), reqwest::Client::new()).unwrap();
+        assert!(account.needs_page_sign_in());
+
+        let page = r#"{"dev_license":"{\"puid\":\"1\",\"hwid\":\"h\",\"device_id\":\"d\",\"splicense\":\"s\",\"username\":\"u\",\"password\":\"p\"}","user-DA":"{\"puid\":\"1\",\"username\":\"p\"}"}"#;
+        let account = Account::restore(page, reqwest::Client::new()).unwrap();
+        assert!(!account.needs_page_sign_in());
+    }
+
+    #[test]
+    fn a_record_of_the_page_flow_still_restores() {
+        let device = r#"{"puid":"1","hwid":"h","device_id":"d","splicense":"s","username":"u","password":"p"}"#;
+        let info = serde_json::json!({"puid": "1", "username": "player"}).to_string();
+        let record = serde_json::json!({
+            "dev_license": device,
+            "user-DA": info,
+        })
+        .to_string();
+        let account = Account::restore(&record, reqwest::Client::new()).unwrap();
+        assert!(
+            account.oauth_tokens().is_none(),
+            "The page flow has no OAuth tokens"
+        );
+    }
+
+    #[test]
+    fn a_record_of_another_client_is_refused() {
+        let device = r#"{"puid":"1","hwid":"h","device_id":"d","splicense":"s","username":"u","password":"p"}"#;
+        for client in ["000000004424da1f", ""] {
+            let tokens = serde_json::json!({
+                "access_token": "a",
+                "refresh_token": "r",
+                "expires_at": 1_900_000_000i64,
+                "user_id": "1",
+                "client": client,
+            })
+            .to_string();
+            let user = serde_json::json!({
+                "token": "u",
+                "expires_at": 1_900_000_000i64,
+            })
+            .to_string();
+            let info = serde_json::json!({"puid": "1", "username": "p"}).to_string();
+            let record = serde_json::json!({
+                "dev_license": device,
+                "oauth-tokens": tokens,
+                "oauth-user": user,
+                "user-DA": info,
+            })
+            .to_string();
+            assert!(
+                matches!(
+                    Account::restore(&record, reqwest::Client::new()),
+                    Err(XboxError::Unauthorized)
+                ),
+                "{client}"
+            );
+        }
     }
 
     /// What blocks as Xodus's reading of a volume does: a section tokio is

@@ -39825,6 +39825,112 @@
         }
       }
     },
+    "model.xbox.page_sign_in_cancelled": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Xbox-Seitenanmeldung wurde abgebrochen. Downloads und Starts sind erst nach der Anmeldung auf der Seite verfügbar."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Xbox page sign-in was cancelled. Downloads and launches are unavailable until you sign in to the page."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se canceló el inicio de sesión en la página de Xbox. Las descargas y los inicios no están disponibles hasta que inicies sesión en la página."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La connexion à la page Xbox a été annulée. Les téléchargements et les lancements ne sont pas disponibles tant que vous ne vous connectez pas à la page."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L'accesso alla pagina Xbox è stato annullato. Download e avvio non sono disponibili finché non accedi alla pagina."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xboxのページへのサインインがキャンセルされました。ページにサインインするまで、ダウンロードと起動はできません。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O login na página do Xbox foi cancelado. Downloads e inicializações ficam indisponíveis até você entrar na página."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xbox 页面登录已取消。在页面登录之前，无法下载或启动游戏。"
+          }
+        }
+      }
+    },
+    "model.xbox.page_sign_in_refused": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Xbox-Seite hat ein anderes Konto angemeldet. Verwenden Sie dasselbe Konto wie bei der Passkey-Anmeldung."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Xbox page signed in a different account. Use the same account as the passkey."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La página de Xbox inició sesión con otra cuenta. Usa la misma cuenta que la passkey."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La page Xbox a utilisé un autre compte. Utilisez le même compte que la passkey."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La pagina Xbox ha usato un account diverso. Usa lo stesso account della passkey."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xboxのページで別のアカウントにサインインしました。パスキーと同じアカウントを使用してください。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A página do Xbox entrou com outra conta. Use a mesma conta da passkey."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xbox 页面登录了其他账户。请使用与通行密钥相同的账户。"
+          }
+        }
+      }
+    },
     "model.xbox.unauthorized": {
       "extractionState": "manual",
       "localizations": {
@@ -40991,6 +41097,218 @@
         }
       }
     },
+    "ui.xbox.device_code.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geben Sie diesen Code auf der Microsoft-Seite ein"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter this code on the Microsoft page"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Introduce este código en la página de Microsoft"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saisissez ce code sur la page Microsoft"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inserisci questo codice nella pagina Microsoft"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoftのページでこのコードを入力してください"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Introduza este código na página da Microsoft"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Microsoft 页面上输入此代码"
+          }
+        }
+      }
+    },
+    "ui.xbox.device_code.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft-Seite erneut öffnen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the Microsoft page again"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir de nuevo la página de Microsoft"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rouvrir la page Microsoft"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apri di nuovo la pagina Microsoft"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoftのページを再度開く"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir novamente a página da Microsoft"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再次打开 Microsoft 页面"
+          }
+        }
+      }
+    },
+    "ui.xbox.page_sign_in_retry": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft-Seite erneut öffnen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the Microsoft page again"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir de nuevo la página de Microsoft"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rouvrir la page Microsoft"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apri di nuovo la pagina Microsoft"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoftのページを再度開く"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir novamente a página da Microsoft"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再次打开 Microsoft 页面"
+          }
+        }
+      }
+    },
+    "ui.xbox.device_code.waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warten auf Ihre Bestätigung der Anmeldung …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for you to approve the sign-in…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esperando a que apruebes el inicio de sesión…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En attente de votre approbation de la connexion…"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In attesa che tu approvi l'accesso…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ログインの承認を待っています…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A aguardar a sua aprovação do início de sessão…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待您批准登录…"
+          }
+        }
+      }
+    },
     "ui.xbox.account_sign_in": {
       "extractionState": "manual",
       "localizations": {
@@ -41050,49 +41368,49 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Melden Sie sich im Microsoft-Fenster an. Danach kehren Sie automatisch zu Ihrer Bibliothek zurück. Die erste Anmeldung fügt diesen Mac den Geräten Ihres Microsoft-Kontos hinzu, aufgeführt unter account.microsoft.com/devices."
+            "value": "Ein Browser öffnet sich, um die Anmeldung zu bestätigen. Dort funktioniert ein Passkey. Die erste Anmeldung fügt diesen Mac den Geräten Ihres Microsoft-Kontos hinzu, aufgeführt unter account.microsoft.com/devices."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use the Microsoft window to sign in. You will return to your library automatically. The first sign-in adds this Mac to the devices of your Microsoft account, listed at account.microsoft.com/devices."
+            "value": "A browser opens to approve the sign-in. A passkey works there. The first sign-in adds this Mac to the devices of your Microsoft account, listed at account.microsoft.com/devices."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Usa la ventana de Microsoft para iniciar sesión. Volverás a tu biblioteca automáticamente. El primer inicio de sesión añade este Mac a los dispositivos de tu cuenta de Microsoft, que aparecen en account.microsoft.com/devices."
+            "value": "Se abre el navegador para aprobar el inicio de sesión. Allí funcionan las claves de acceso. El primer inicio de sesión añade este Mac a los dispositivos de tu cuenta de Microsoft, que aparecen en account.microsoft.com/devices."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connectez-vous dans la fenêtre Microsoft. Vous reviendrez automatiquement à votre bibliothèque. La première connexion ajoute ce Mac aux appareils de votre compte Microsoft, listés sur account.microsoft.com/devices."
+            "value": "Un navigateur s'ouvre pour approuver la connexion. Une clé d'accès y fonctionne. La première connexion ajoute ce Mac aux appareils de votre compte Microsoft, listés sur account.microsoft.com/devices."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Usa la finestra di Microsoft per accedere. Tornerai automaticamente alla tua libreria. Il primo accesso aggiunge questo Mac ai dispositivi del tuo account Microsoft, elencati su account.microsoft.com/devices."
+            "value": "Si apre il browser per approvare l'accesso. Lì puoi usare la passkey. Il primo accesso aggiunge questo Mac ai dispositivi del tuo account Microsoft, elencati su account.microsoft.com/devices."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Microsoftのウィンドウでログインしてください。完了すると、自動的にライブラリに戻ります。初回のログイン時に、このMacがMicrosoftアカウントのデバイスに追加されます（account.microsoft.com/devicesで確認できます）。"
+            "value": "ブラウザが開き、ログインを承認します。パスキーを使用できます。初回のログイン時に、このMacがMicrosoftアカウントのデバイスに追加されます（account.microsoft.com/devicesで確認できます）。"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use a janela da Microsoft para iniciar a sessão. Você voltará para a sua biblioteca automaticamente. O primeiro início de sessão adiciona este Mac aos dispositivos da sua conta da Microsoft, listados em account.microsoft.com/devices."
+            "value": "Abre-se um navegador para aprovar o início de sessão. Aí pode usar uma chave de acesso. O primeiro início de sessão adiciona este Mac aos dispositivos da sua conta da Microsoft, listados em account.microsoft.com/devices."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请在 Microsoft 窗口中登录。登录后将自动返回您的库。首次登录会将这台 Mac 添加到您 Microsoft 帐户的设备中，可在 account.microsoft.com/devices 查看。"
+            "value": "浏览器将打开以批准登录。在那里可以使用通行密钥。首次登录会将这台 Mac 添加到您 Microsoft 帐户的设备中，可在 account.microsoft.com/devices 查看。"
           }
         }
       }

@@ -14,6 +14,7 @@ mod content;
 mod fixture;
 mod http;
 mod library;
+pub mod oauth;
 mod package;
 pub mod play;
 mod upstream;

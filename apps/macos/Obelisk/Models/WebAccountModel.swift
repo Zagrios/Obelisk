@@ -33,6 +33,10 @@ extension WebGame {
 /// same for Epic and GOG.
 typealias WebSession = any WebAccountSessionProtocol
 
+/// Receives the code a sign-in shows while it waits for its approval in a
+/// browser.
+typealias DeviceCodePrompt = @MainActor (DeviceCode) -> Void
+
 /// What lives as long as an account's connection besides its library, such
 /// as Epic's friends. Account revocation stops it before the session goes.
 @MainActor
@@ -185,6 +189,13 @@ final class WebAccountModel<Store: WebStorefront> {
     private(set) var isLoadingGameDetails = false
     private(set) var isRestoring = false
     private(set) var isConnecting = false
+    /// Whether the connected account still needs the Xbox page's Store
+    /// ticket after its page was closed or refused, so the page can open
+    /// again.
+    private(set) var canRetryPageSignIn = false
+    /// The code a sign-in shows while it waits for its approval in a
+    /// browser; none otherwise.
+    private(set) var deviceCode: DeviceCode?
     private(set) var isLoadingGames = false
     private(set) var isSigningOut = false
     private(set) var canRetryRestore = false
@@ -201,11 +212,16 @@ final class WebAccountModel<Store: WebStorefront> {
     @ObservationIgnored private let rememberedSession: RememberedSession<WebAccountCredentials>
     @ObservationIgnored private let directory: URL
     @ObservationIgnored private let language: String
-    @ObservationIgnored private let authorize: @MainActor () async throws -> String
+    @ObservationIgnored private let authorize: @MainActor (@escaping DeviceCodePrompt) async throws -> String
+    /// The Xbox page that adds the Store ticket. Tests replace it, as `authorize`.
+    @ObservationIgnored private let authorizePage: @MainActor (WebSignIn) async throws -> String
     @ObservationIgnored private let createSession: @Sendable (String) async throws -> WebSession
     @ObservationIgnored private let restoreSession: @Sendable (WebAccountCredentials) async throws -> WebSession
     @ObservationIgnored private let makeInstallations: MakeInstallations
     @ObservationIgnored private var session: WebSession?
+    /// The generation whose page flow runs, so a flow of an older sign-in
+    /// that is ending cannot clear a newer one.
+    @ObservationIgnored private var pageSignInGeneration: Int?
     @ObservationIgnored private var started = false
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var authenticationTask: Task<Void, Never>?
@@ -216,7 +232,8 @@ final class WebAccountModel<Store: WebStorefront> {
         directory: URL = AppIdentity.libraryDirectory,
         slot: AccountSlot = AccountSlot(Store.storefront.section),
         keychain: (any CredentialStore<WebAccountCredentials>)? = nil,
-        authorize: (@MainActor () async throws -> String)? = nil,
+        authorize: (@MainActor (@escaping DeviceCodePrompt) async throws -> String)? = nil,
+        pageAuthorize: (@MainActor (WebSignIn) async throws -> String)? = nil,
         signIn: (@Sendable (String) async throws -> WebSession)? = nil,
         restore: (@Sendable (WebAccountCredentials) async throws -> WebSession)? = nil,
         language: String = Locale.preferredLanguages.first ?? "en-US",
@@ -229,7 +246,12 @@ final class WebAccountModel<Store: WebStorefront> {
         self.slot = slot
         rememberedSession = RememberedSession(keychain: keychain ?? Store.keychain(of: slot), accountID: \.accountId,
                                               notSaved: Store.sessionNotSaved)
-        self.authorize = authorize ?? { try await WebAuthentication.authorize(Store.webSignIn, slot: slot) }
+        self.authorize = authorize ?? { prompt in
+            try await WebAuthentication.authorize(Store.webSignIn, slot: slot, deviceCode: prompt)
+        }
+        authorizePage = pageAuthorize ?? { flow in
+            try await WebAuthentication.authorize(flow, slot: slot)
+        }
         createSession = signIn ?? { [libraryCache] in
             try await WebAccountSession.signIn(storefront: Store.storefront, authorizationCode: $0, library: libraryCache)
         }
@@ -301,12 +323,22 @@ final class WebAccountModel<Store: WebStorefront> {
         let current = generation
         isConnecting = true
         canRetryRestore = false
+        canRetryPageSignIn = false
         errorMessage = nil
         authenticationTask = Task {
-            defer { if current == generation { isConnecting = false } }
+            defer {
+                if current == generation {
+                    isConnecting = false
+                    deviceCode = nil
+                }
+            }
             do {
-                let code = try await authorize()
+                let code = try await authorize { [weak self] code in
+                    guard let self, self.isCurrent(current) else { return }
+                    self.deviceCode = code
+                }
                 guard isCurrent(current) else { return }
+                deviceCode = nil
                 let connected = try await createSession(code)
                 await accept(connected, generation: current)
             } catch is CancellationError {
@@ -319,6 +351,60 @@ final class WebAccountModel<Store: WebStorefront> {
         }
     }
 
+    /// Adds the page flow's compact ticket to the account's record, when the
+    /// record lacks it. The record keeps its OAuth tokens, so the passkey
+    /// sign-in stays. Closing the page keeps the account signed in, and the
+    /// page can open again.
+    private func signInWithPage(_ connected: WebSession, generation current: Int) async {
+        guard isCurrent(current), pageSignInGeneration != current else { return }
+        pageSignInGeneration = current
+        canRetryPageSignIn = false
+        isConnecting = true
+        defer {
+            if pageSignInGeneration == current {
+                pageSignInGeneration = nil
+                if current == generation {
+                    isConnecting = false
+                    refreshPageRetry()
+                }
+            }
+        }
+        do {
+            let record = try await connected.credentials().refreshToken
+            guard isCurrent(current) else { return }
+            let page = try await authorizePage(.xboxPage(record: record, language: language))
+            guard isCurrent(current) else { return }
+            let withPage = try await createSession(page)
+            await accept(withPage, generation: current)
+        } catch is CancellationError {
+            // A whole-sign-in cancellation or a new attempt must stay silent.
+            guard isCurrent(current) else { return }
+            // The player closed the page: downloads and launches stay
+            // unavailable, and the account stays signed in.
+            errorMessage = L10n.string("model.xbox.page_sign_in_cancelled")
+        } catch {
+            guard isCurrent(current) else { return }
+            logFailure(error, of: "page sign-in")
+            if case WebAccountError.Unauthorized = error {
+                errorMessage = L10n.string("model.xbox.page_sign_in_refused")
+            } else {
+                errorMessage = Store.describe(error)
+            }
+        }
+    }
+
+    /// Opens the Xbox page again for the connected account that still lacks
+    /// the Store ticket, after its page was closed or refused.
+    func retryPageSignIn() {
+        guard Store.storefront == .xbox, canRetryPageSignIn, !isConnecting, !isSigningOut,
+              let session, session.needsPageSignIn() else { return }
+        errorMessage = nil
+        canRetryPageSignIn = false
+        isConnecting = true
+        let current = generation
+        authenticationTask = Task { await signInWithPage(session, generation: current) }
+    }
+
     func cancelSignIn() {
         guard isConnecting || isRestoring else { return }
         generation += 1
@@ -326,8 +412,10 @@ final class WebAccountModel<Store: WebStorefront> {
         authenticationTask = nil
         isConnecting = false
         isRestoring = false
+        deviceCode = nil
         canRetryRestore = false
         errorMessage = nil
+        refreshPageRetry()
     }
 
     /// Ignored while a load runs.
@@ -386,8 +474,10 @@ final class WebAccountModel<Store: WebStorefront> {
         isConnecting = false
         isLoadingGames = false
         isRestoring = false
+        deviceCode = nil
         isSigningOut = true
         canRetryRestore = false
+        canRetryPageSignIn = false
         Task {
             await removal.value
             if current == generation { isSigningOut = false }
@@ -410,6 +500,12 @@ final class WebAccountModel<Store: WebStorefront> {
 
     /// Whether the running task still answers for the latest sign-in, cancellation or sign-out.
     private func isCurrent(_ current: Int) -> Bool { current == generation && !Task.isCancelled }
+
+    /// Whether the connected account still needs the Xbox page's Store
+    /// ticket, so the player can open the page again.
+    private func refreshPageRetry() {
+        canRetryPageSignIn = Store.storefront == .xbox && session?.needsPageSignIn() == true
+    }
 
     private func beginRestore() {
         started = true
@@ -482,6 +578,7 @@ final class WebAccountModel<Store: WebStorefront> {
             }
             library.connect(account)
             accountID = account
+            let previous = session
             session = connected
             // The account shows its id when its storefront names it nothing.
             accountName = credentials.name.isEmpty ? account : credentials.name
@@ -490,8 +587,14 @@ final class WebAccountModel<Store: WebStorefront> {
             isConnecting = false
             isRestoring = false
             errorMessage = nil
+            canRetryPageSignIn = false
             isLoadingGames = true
             await rememberedSession.activate(rotating: rotating, accountID: account)
+            // The page session replaces the passkey session that signed the
+            // account in: the old one stops observing and closes.
+            if let previous, ObjectIdentifier(previous) != ObjectIdentifier(connected) {
+                await disconnectAbandonedSession(previous)
+            }
             guard current == generation else { return }
             rosetta.connect(accountId: account)
             let backend = makeInstallations(connected, account, language, gameSessions.core,
@@ -499,6 +602,11 @@ final class WebAccountModel<Store: WebStorefront> {
             installations.connect(account: account, backend: backend, port: installationPort())
 
             await reloadGames(connected, generation: current)
+            // The page flow's Store ticket is added once, also after a
+            // restore: without it Xbox cannot license or launch a game.
+            if Store.storefront == .xbox, connected.needsPageSignIn() {
+                await signInWithPage(connected, generation: current)
+            }
         } catch {
             await disconnectAbandonedSession(connected)
             guard isCurrent(current) else { return }

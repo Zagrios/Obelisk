@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The sign-in page of a storefront that signs in through its own web page,
@@ -20,12 +21,49 @@ struct WebSignInView<Store: WebStorefront>: View {
             subtitle: subtitle,
             warning: $model.storageWarning
         ) {
-            if model.isRestoring || model.isConnecting || model.isSigningOut {
+            if let code = model.deviceCode {
+                deviceCode(code)
+            } else if model.isRestoring || model.isConnecting || model.isSigningOut {
                 progress
             } else {
                 signIn
             }
         }
+        .onChange(of: model.deviceCode) { _, code in
+            // The browser is where the player approves the code.
+            if let code { NSWorkspace.shared.open(code.url) }
+        }
+    }
+
+    /// The code of a sign-in that approves it in a browser, shown while the
+    /// sign-in waits for the player.
+    private func deviceCode(_ code: DeviceCode) -> some View {
+        VStack(spacing: 16) {
+            Text(L10n.string("ui.xbox.device_code.title"))
+                .font(.system(size: 14, weight: .semibold))
+                .multilineTextAlignment(.center)
+            Text(code.code)
+                .font(.system(size: 32, weight: .semibold, design: .monospaced))
+                .tracking(4)
+                .textSelection(.enabled)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 12)
+                .modifier(SignInWell(isFocused: false))
+            HStack(spacing: 10) {
+                Button(L10n.string("ui.xbox.device_code.open")) {
+                    NSWorkspace.shared.open(code.url)
+                }
+                .obeliskButtonStyle(.glassProminent)
+                Button(L10n.string("ui.common.cancel"), action: model.cancelSignIn)
+                    .obeliskButtonStyle(.glass)
+            }
+            .controlSize(.large)
+            Text(L10n.string("ui.xbox.device_code.waiting"))
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity, minHeight: 180)
     }
 
     private var progress: some View {

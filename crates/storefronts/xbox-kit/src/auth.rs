@@ -4,14 +4,21 @@
 //! `window.external.notify` with a text, and its host runs scripts in it.
 //! Obelisk's window is that host, and this module what it says.
 //!
+//! Obelisk also signs an account in with Microsoft's device code flow: the
+//! player approves a code in the browser, and no page is shown here. A
+//! passkey works there.
+//!
 //! A sign-in readies this Mac's device first, as Windows does a PC's:
 //! Microsoft issues a game's licence to a device. The first sign-in
 //! registers it; the host keeps its record, and every later sign-in, of any
 //! account, is made on it.
+use std::time::Duration;
+
+use obelisk_core::transfer::CancelToken;
 use reqwest::Url;
 
 use crate::{
-    XboxError, http,
+    XboxError, http, oauth,
     upstream::{Account, PageMessage, SignInAnswer},
 };
 
@@ -79,7 +86,12 @@ impl SignIn {
     /// show.
     pub async fn begin(language: &str, device: Option<&str>) -> Result<(Self, Page), XboxError> {
         let http = http::client()?;
-        let known = device.map(|device| Account::on_device(device, http.clone()));
+        // A full record keeps the account's OAuth tokens: the page adds the
+        // Store's compact ticket to the same record, and both sign-ins stay.
+        let known = device.map(|device| {
+            Account::restore(device, http.clone())
+                .unwrap_or_else(|_| Account::on_device(device, http.clone()))
+        });
         let account = match known {
             Some(account) => match account.ready_device().await {
                 Ok(()) => account,
@@ -143,6 +155,88 @@ impl SignIn {
                 SignInAnswer::Signed => Ok(Step::Done(self.account.record())),
             },
         }
+    }
+}
+
+/// A sign-in through the device code flow: the player approves a code in a
+/// browser, and this waits for the account's tokens. No page is shown in
+/// Obelisk, so a passkey works.
+pub struct DeviceSignIn {
+    account: Account,
+    device: String,
+    code: oauth::DeviceCode,
+    cancel: CancelToken,
+}
+
+impl DeviceSignIn {
+    /// Starts a sign-in on the device `device` holds: readies it, or
+    /// registers this Mac as a new device when there is none or Microsoft no
+    /// longer takes it, then asks Microsoft for the code to approve.
+    pub async fn begin(device: Option<&str>) -> Result<Self, XboxError> {
+        let http = http::client()?;
+        let account = match device.map(|device| Account::on_device(device, http.clone())) {
+            Some(account) => match account.ready_device().await {
+                Ok(()) => account,
+                Err(XboxError::Network) => return Err(XboxError::Network),
+                // A device Microsoft no longer signs in gives way to a new one.
+                Err(_) => Self::registered(http).await?,
+            },
+            None => Self::registered(http).await?,
+        };
+        let code = oauth::request(account.client()).await?;
+        Ok(Self {
+            device: account.record(),
+            account,
+            code,
+            cancel: CancelToken::new(),
+        })
+    }
+
+    /// An account on a device registered now.
+    async fn registered(http: reqwest::Client) -> Result<Account, XboxError> {
+        let account = Account::new(http);
+        account.ready_device().await?;
+        Ok(account)
+    }
+
+    /// The record of this Mac's device, for the host to keep apart from any
+    /// account's credentials: the next sign-in is made on it.
+    pub fn device(&self) -> &str {
+        &self.device
+    }
+
+    /// The code the player enters on [`Self::verification_uri`].
+    pub fn user_code(&self) -> &str {
+        &self.code.user_code
+    }
+
+    /// Where the player enters the code, in a browser.
+    pub fn verification_uri(&self) -> &str {
+        &self.code.verification_uri
+    }
+
+    /// How long Microsoft takes the code.
+    pub fn expires_in(&self) -> Duration {
+        self.code.expires_in
+    }
+
+    /// Stops waiting for the code: `wait` answers `XboxError::Cancelled` at
+    /// once, including while a request is in flight.
+    pub fn cancel(&self) {
+        self.cancel.cancel();
+    }
+
+    /// The token `cancel` cancels, for a host that cancels while `wait` runs.
+    pub fn cancel_token(&self) -> CancelToken {
+        self.cancel.clone()
+    }
+
+    /// Waits for the player to approve the code, signs the account in, and
+    /// answers the record `Client::sign_in` takes.
+    pub async fn wait(&mut self) -> Result<String, XboxError> {
+        let tokens = oauth::poll(self.account.client(), &self.code, &self.cancel).await?;
+        self.account.complete_oauth(&tokens).await?;
+        Ok(self.account.record())
     }
 }
 

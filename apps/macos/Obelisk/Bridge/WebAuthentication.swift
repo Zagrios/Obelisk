@@ -76,6 +76,23 @@ extension WebSignInStore {
         forIdentifier: UUID(uuidString: "5C6F6B0E-3E0B-4C55-9B57-0D5B9E2A4F61")!)
 }
 
+/// A sign-in that approves a code in a browser: no window shows the
+/// storefront's page, so a passkey works.
+protocol DeviceCodeSignIn: Sendable {
+    func device() -> String
+    func userCode() -> String
+    func verificationUri() -> String
+    func wait() async throws -> String
+    /// Stops waiting: `wait` fails at once without waiting for the code to expire.
+    func cancel()
+}
+
+/// The code a sign-in shows for the player to approve in a browser.
+struct DeviceCode: Equatable, Sendable {
+    let code: String
+    let url: URL
+}
+
 enum WebAuthenticationError: LocalizedError {
     case invalidResponse(WebSignInStore)
     case network(WebSignInStore)
@@ -103,6 +120,9 @@ struct WebSignIn: Sendable {
         /// do. Beginning one may reach the storefront: the window is open
         /// by then, and shows the conversation's first page after.
         case conversation(@Sendable () async throws -> any XboxSignInProtocol)
+        /// The sign-in shows no window: the player approves a code in a
+        /// browser, and the sign-in waits for the account's record.
+        case device(@Sendable () async throws -> any DeviceCodeSignIn)
     }
 
     struct Redirect: Sendable {
@@ -138,16 +158,24 @@ struct WebSignIn: Sendable {
         }
     )))
 
-    static let xbox = WebSignIn(store: .xbox, exchange: .conversation {
+    static let xbox = WebSignIn(store: .xbox, exchange: .device {
         // Every account signs in on the one device this Mac is to Microsoft,
         // which the first sign-in registers. A Keychain that fails holds no
         // sign-in back: it is made on a device registered anew.
         let device = XboxDeviceKeychain()
-        let signIn = try await XboxSignIn.begin(
-            language: Locale.preferredLanguages.first ?? "en-US", device: try? await device.load())
+        let signIn = try await XboxDeviceSignIn.begin(device: try? await device.load())
         try? await device.save(signIn.device())
         return signIn
     })
+
+    /// The page sign-in that adds the Store's compact ticket to a passkey
+    /// account's record. `record` keeps the account's OAuth tokens, so the
+    /// account stays signed in with the passkey it made.
+    static func xboxPage(record: String, language: String) -> WebSignIn {
+        WebSignIn(store: .xbox, exchange: .conversation {
+            try await XboxSignIn.begin(language: language, device: record)
+        })
+    }
 }
 
 /// Owns one login attempt and its popup windows. No callback is registered with
@@ -162,6 +190,13 @@ final class WebAuthentication: NSObject, WKNavigationDelegate, WKUIDelegate, WKS
     private var windows: [LoginWindow] = []
     /// The conversation of a sign-in that is one, once it began.
     private var conversation: (any XboxSignInProtocol)?
+    /// The sign-in that waits on a code, once it began, and the window that
+    /// shows the code while it waits.
+    private var deviceTask: Task<Void, Never>?
+    /// The sign-in that waits on a code, once it began, so closing the
+    /// sign-in stops its polling in Rust.
+    private var deviceSignIn: (any DeviceCodeSignIn)?
+    private var announceDeviceCode: (@MainActor (DeviceCode) -> Void)?
 
     /// What a navigation tells of the code: nothing in a conversation.
     private var redirect: WebSignIn.Redirect? {
@@ -190,17 +225,24 @@ final class WebAuthentication: NSObject, WKNavigationDelegate, WKUIDelegate, WKS
         dataStore = slot.map(flow.store.dataStore(of:)) ?? .nonPersistent()
     }
 
-    static func authorize(_ flow: WebSignIn, slot: AccountSlot) async throws -> String {
-        try await WebAuthentication(flow, slot: slot).authorize()
+    static func authorize(
+        _ flow: WebSignIn, slot: AccountSlot,
+        deviceCode: (@MainActor (DeviceCode) -> Void)? = nil
+    ) async throws -> String {
+        try await WebAuthentication(flow, slot: slot).authorize(deviceCode: deviceCode)
     }
 
     /// A loader allows WebKit integration tests to show a local fixture page
     /// in place of the sign-in's first.
-    func authorize(load: (@MainActor (WKWebView) -> Void)? = nil) async throws -> String {
+    func authorize(
+        load: (@MainActor (WKWebView) -> Void)? = nil,
+        deviceCode: (@MainActor (DeviceCode) -> Void)? = nil
+    ) async throws -> String {
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { continuation in
                 self.continuation = continuation
+                self.announceDeviceCode = deviceCode
                 self.start(load: load)
             }
         } onCancel: {
@@ -231,6 +273,24 @@ final class WebAuthentication: NSObject, WKNavigationDelegate, WKUIDelegate, WKS
                     if let load { load(webView) } else { try show(conversation.page(), in: webView) }
                 } catch {
                     // The storefront's own error tells why, as its model words it.
+                    finish(.failure(error))
+                }
+            }
+        case let .device(begin):
+            // No window: the browser is where the player approves the code.
+            deviceTask = Task {
+                do {
+                    let signIn = try await begin()
+                    guard continuation != nil else { return }
+                    guard let url = URL(string: signIn.verificationUri()),
+                          url.scheme == "https" else {
+                        throw WebAuthenticationError.invalidResponse(flow.store)
+                    }
+                    deviceSignIn = signIn
+                    announceDeviceCode?(DeviceCode(code: signIn.userCode(), url: url))
+                    let record = try await signIn.wait()
+                    finish(.success(record))
+                } catch {
                     finish(.failure(error))
                 }
             }
@@ -306,6 +366,13 @@ final class WebAuthentication: NSObject, WKNavigationDelegate, WKUIDelegate, WKS
     private func finish(_ result: Result<String, Error>) {
         guard let continuation else { return }
         self.continuation = nil
+        // A sign-in that waits on a code stops waiting and stops polling
+        // Microsoft in Rust.
+        deviceSignIn?.cancel()
+        deviceSignIn = nil
+        deviceTask?.cancel()
+        deviceTask = nil
+        announceDeviceCode = nil
         let closing = windows
         windows = []
         for window in closing {
@@ -470,6 +537,14 @@ final class WebAuthentication: NSObject, WKNavigationDelegate, WKUIDelegate, WKS
     func webViewDidClose(_ webView: WKWebView) {
         window(for: webView)?.close()
     }
+}
+
+extension XboxDeviceSignIn: DeviceCodeSignIn {}
+
+extension WebAccountSessionProtocol {
+    /// Only Xbox's page flow adds a Store ticket; test sessions and the
+    /// other storefronts have none to add.
+    func needsPageSignIn() -> Bool { false }
 }
 
 @MainActor

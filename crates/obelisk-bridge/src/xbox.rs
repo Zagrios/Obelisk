@@ -1,8 +1,10 @@
 //! Xbox's part of a web storefront Account session: how its kit signs in,
-//! lists and names games, and what it tells of each. Its sign-in is a
+//! lists and names games, and what it tells of each. One sign-in is a
 //! conversation with Microsoft's page rather than a redirect: the window
 //! that shows the page asks `XboxSignIn` what to do with each message the
 //! page posts, and signs in with the record the conversation ends with.
+//! Another approves a code in a browser, which `XboxDeviceSignIn` shows and
+//! waits for: no page is shown here, so a passkey works.
 use crate::{
     GameOffer, GamePlatform,
     installations::Named,
@@ -10,6 +12,7 @@ use crate::{
     web_account::{WebAccountCredentials, WebAccountError, WebGameDetails, WebStore},
 };
 use game_runtime::xbox;
+use obelisk_core::transfer::CancelToken;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -128,6 +131,73 @@ impl XboxSignIn {
                 authorization_code: record,
             },
         })
+    }
+}
+
+/// A Microsoft account sign-in that approves a code in a browser: no page is
+/// shown in Obelisk, so a passkey works.
+#[derive(uniffi::Object)]
+pub struct XboxDeviceSignIn {
+    sign_in: tokio::sync::Mutex<auth::DeviceSignIn>,
+    cancel: CancelToken,
+    device: String,
+    user_code: String,
+    verification_uri: String,
+    expires_in: u64,
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl XboxDeviceSignIn {
+    /// Starts a sign-in on this Mac's device: `device` is its record as an
+    /// earlier sign-in gave it, none for a first sign-in, which registers
+    /// this Mac with Microsoft as a new device. Then asks Microsoft for the
+    /// code to approve.
+    #[uniffi::constructor]
+    pub async fn begin(device: Option<String>) -> Result<Arc<Self>, WebAccountError> {
+        let sign_in = auth::DeviceSignIn::begin(device.as_deref()).await?;
+        let cancel = sign_in.cancel_token();
+        Ok(Arc::new(Self {
+            cancel,
+            device: sign_in.device().to_owned(),
+            user_code: sign_in.user_code().to_owned(),
+            verification_uri: sign_in.verification_uri().to_owned(),
+            expires_in: sign_in.expires_in().as_secs(),
+            sign_in: tokio::sync::Mutex::new(sign_in),
+        }))
+    }
+
+    /// The record of this Mac's device, to keep apart from any account's
+    /// credentials: the next sign-in, of any account, is made on it.
+    pub fn device(&self) -> String {
+        self.device.clone()
+    }
+
+    /// The code the player enters on [`Self::verification_uri`].
+    pub fn user_code(&self) -> String {
+        self.user_code.clone()
+    }
+
+    /// Where the player enters the code, in a browser.
+    pub fn verification_uri(&self) -> String {
+        self.verification_uri.clone()
+    }
+
+    /// How long Microsoft takes the code, in seconds.
+    pub fn expires_in(&self) -> u64 {
+        self.expires_in
+    }
+
+    /// Stops the wait at once: `wait` answers `Cancelled` without waiting
+    /// for the code to expire.
+    pub fn cancel(&self) {
+        self.cancel.cancel();
+    }
+
+    /// Waits for the player to approve the code, signs the account in, and
+    /// answers the record `WebAccountSession.sign_in` takes.
+    pub async fn wait(&self) -> Result<String, WebAccountError> {
+        let mut sign_in = self.sign_in.lock().await;
+        Ok(sign_in.wait().await?)
     }
 }
 

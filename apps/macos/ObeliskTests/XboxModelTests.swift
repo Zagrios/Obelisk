@@ -272,6 +272,25 @@ final class XboxModelTests: XCTestCase {
         }
     }
 
+    /// Cancelling a passkey sign-in stops waiting for the device code at
+    /// once, without waiting for the code to expire.
+    func testCancellingTheSignInCancelsTheDeviceCodeWait() async throws {
+        let device = StandInDeviceSignIn()
+        let flow = WebSignIn(store: .xbox, exchange: .device { device })
+        let task = Task { try await WebAuthentication(flow).authorize() }
+        try await eventually { device.waiting }
+
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("A cancelled sign-in returns no record")
+        } catch is CancellationError {
+            // Closing the sign-in is a normal cancellation.
+        }
+        try await eventually { device.cancelled }
+        XCTAssertTrue(device.cancelled, "The wait for the device code stops at once")
+    }
+
     /// Signs in on the fixture page `load` shows, over `conversation`.
     private func signIn(_ conversation: StandInConversation,
                         load: @escaping @MainActor (WKWebView) -> Void) async throws -> String {
@@ -292,6 +311,44 @@ private extension WebSignIn {
     /// reaches Microsoft nor the Keychain.
     static func xbox(_ conversation: StandInConversation) -> WebSignIn {
         WebSignIn(store: .xbox, exchange: .conversation { conversation })
+    }
+}
+
+/// The device code sign-in as a test drives it: it waits until the sign-in
+/// is cancelled, then stops waiting as Rust's polling does.
+private final class StandInDeviceSignIn: DeviceCodeSignIn, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _waiting = false
+    private var _cancelled = false
+    private var continuation: CheckedContinuation<String, Error>?
+
+    var waiting: Bool { lock.withLock { _waiting } }
+    var cancelled: Bool { lock.withLock { _cancelled } }
+
+    func device() -> String { "fixture-only-device" }
+    func userCode() -> String { "FIXTURE-CODE" }
+    func verificationUri() -> String { "https://example.org/device" }
+
+    func wait() async throws -> String {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                lock.withLock {
+                    self.continuation = continuation
+                    _waiting = true
+                }
+            }
+        } onCancel: {
+            cancel()
+        }
+    }
+
+    func cancel() {
+        let continuation = lock.withLock { () -> CheckedContinuation<String, Error>? in
+            _cancelled = true
+            defer { self.continuation = nil }
+            return self.continuation
+        }
+        continuation?.resume(throwing: CancellationError())
     }
 }
 
