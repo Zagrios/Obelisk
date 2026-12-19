@@ -961,6 +961,7 @@ final class SteamModel {
     func reloadDetails() {
         let transport = self.transport
         guard let game = selectedGame, let session, transport != nil else { return }
+        preloadInstalledVersions(of: game)
         detailsRequestGeneration += 1
         let detailsRequest = detailsRequestGeneration
         details = nil
@@ -996,16 +997,47 @@ final class SteamModel {
         guard let session else { throw SteamError.Failure(reason: "backend.steam.runtime.invalidSession") }
         let versions = try await session.versions(appId: game.appId, language: language, platform: platform)
         guard selectedGame?.appId == game.appId else { return versions }
-        var loaded: [GameVersion: [GamePlatform: UInt64]] = [:]
+        storeVersionBytes(versions, for: platform)
+        return versions
+    }
+
+    /// Fills what each installed branch of `game` offers, so its page keeps
+    /// its build switch after a restart without opening the Versions sheet.
+    private func preloadInstalledVersions(of game: SteamGame) {
+        guard let session, transport != nil else { return }
+        let platforms = Set(installations.receipts
+            .filter { $0.gameID == game.appId && !$0.version.isCurrent && versionBytes[$0.version] == nil }
+            .map(\.platform))
+        guard !platforms.isEmpty else { return }
+        let language = language
+        let current = generation
+        let request = detailGeneration
+        let transport = transport
+        Task { [weak self] in
+            for platform in [GamePlatform.mac, .windows] where platforms.contains(platform) {
+                do {
+                    let versions = try await session.versions(appId: game.appId, language: language, platform: platform)
+                    guard let self, current == self.generation, request == self.detailGeneration,
+                          self.transport == transport, self.language == language,
+                          self.selectedGame?.appId == game.appId else { return }
+                    self.storeVersionBytes(versions, for: platform)
+                } catch {
+                    // The page still opens; the Versions sheet reports errors.
+                }
+            }
+        }
+    }
+
+    /// Replaces each version's build weights with what the storefront just
+    /// offered, so a build it no longer offers does not stay behind.
+    private func storeVersionBytes(_ versions: [OfferedVersion], for platform: GamePlatform) {
         for offered in versions {
             var builds: [GamePlatform: UInt64] = [:]
             if let bytes = offered.windowsBytes { builds[.windows] = bytes }
             if let bytes = offered.macosBytes { builds[.mac] = bytes }
             if builds.isEmpty, let size = offered.sizeBytes { builds[platform] = size }
-            loaded[offered.version] = builds
+            versionBytes[offered.version] = builds
         }
-        versionBytes.merge(loaded) { current, new in current.merging(new) { $1 } }
-        return versions
     }
 
     /// The library downloads a game without opening its page: Steam picks the

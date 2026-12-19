@@ -144,4 +144,124 @@ final class GameVersionTests: XCTestCase {
         XCTAssertTrue(past.isPinned)
         XCTAssertEqual(GameVersion(build: GamePastBuild(id: "3161", name: "")).title, "3161")
     }
+
+    func testAnInstalledBranchShowsItsBuildSwitchAfterRestartWithoutTheVersionsSheet() async throws {
+        let branch = GameVersion(branch: "x86-64")
+        let game = SteamGame(appId: 4000, name: "Garry's Mod", iconHash: "", lastPlayed: 0, playtimeMinutes: 0)
+        let receipt = InstallationReceipt<UInt32>(
+            id: "4000-macos@x86-64", gameID: game.appId, name: game.name,
+            directory: "/fixture/Games/Steam/steam-4000-macos-x86-64", platform: .mac,
+            totalBytes: 7_000_000_000, version: branch
+        )
+        let session = VersionFixtureSession(
+            games: [game],
+            details: SteamGameDetails(appId: game.appId, name: game.name, platform: .windows,
+                                      windowsBytes: 6_000_000_000, macosBytes: 0),
+            versions: [[OfferedVersion(version: branch, buildName: "", description: nil, buildId: nil,
+                                       updatedAt: nil, sizeBytes: 7_000_000_000,
+                                       windowsBytes: 6_000_000_000, macosBytes: 7_000_000_000)]]
+        )
+        let model = versionFixtureModel(session: session, receipts: [receipt])
+        await model.start()
+        model.open(game)
+
+        try await eventually { model.versionBytes[branch] != nil && model.details != nil }
+
+        XCTAssertEqual(model.platform, .windows, "The public Steam page names Windows")
+        XCTAssertEqual(model.versionBytes[branch]?[.mac], 7_000_000_000)
+        XCTAssertEqual(model.versionBytes[branch]?[.windows], 6_000_000_000)
+        XCTAssertEqual(session.requestedPlatforms, [.mac], "The installed branch's build is read on open")
+        XCTAssertEqual(model.installations.shownSelection()?.version, branch)
+        XCTAssertEqual(model.installations.selectedBuildChoice, GameBuildChoice(chosen: .mac, installed: [.mac]))
+    }
+
+    func testVersionBytesReplaceAFormerBuildForTheSameVersion() async throws {
+        let branch = GameVersion(branch: "beta")
+        let game = SteamGame(appId: 620, name: "Portal 2", iconHash: "", lastPlayed: 0, playtimeMinutes: 0)
+        let first = OfferedVersion(version: branch, buildName: "", description: nil, buildId: nil,
+                                   updatedAt: nil, sizeBytes: 120, windowsBytes: 100, macosBytes: 120)
+        let second = OfferedVersion(version: branch, buildName: "", description: nil, buildId: nil,
+                                    updatedAt: nil, sizeBytes: 90, windowsBytes: 90, macosBytes: nil)
+        let session = VersionFixtureSession(
+            games: [game],
+            details: SteamGameDetails(appId: game.appId, name: game.name, platform: .mac,
+                                      windowsBytes: 12_000, macosBytes: 11_000),
+            versions: [[first], [second]]
+        )
+        let model = versionFixtureModel(session: session, receipts: [])
+        await model.start()
+        model.open(game)
+
+        _ = try await model.versions(of: game, platform: .mac)
+        XCTAssertEqual(model.versionBytes[branch]?[.mac], 120)
+        XCTAssertEqual(model.versionBytes[branch]?[.windows], 100)
+        _ = try await model.versions(of: game, platform: .mac)
+        XCTAssertNil(model.versionBytes[branch]?[.mac], "A build the branch no longer offers is gone")
+        XCTAssertEqual(model.versionBytes[branch]?[.windows], 90)
+    }
+
+    func testANonCurrentVersionSizeNeverFallsBackToPublicDetailsBytes() {
+        let branch = GameVersion(branch: "beta")
+        var selection = InstallationSelection<SteamGames>(game: 620, platform: .mac, offer: nil)
+        selection.version = branch
+        let details = SteamGameDetails(appId: 620, name: "Portal 2", platform: .mac,
+                                       windowsBytes: 12_000, macosBytes: 11_000)
+
+        XCTAssertEqual(SteamGameDetailView.estimatedBytes(for: selection, platform: .mac, details: details), 0)
+        selection.versionBytes[branch] = [.mac: 7_000]
+        XCTAssertEqual(SteamGameDetailView.estimatedBytes(for: selection, platform: .mac, details: details), 7_000)
+        selection.versionBytes[branch] = [.mac: 0, .windows: 9_000]
+        XCTAssertEqual(SteamGameDetailView.estimatedBytes(for: selection, platform: .mac, details: details), 0)
+
+        selection.version = GameVersion()
+        XCTAssertEqual(SteamGameDetailView.estimatedBytes(for: selection, platform: .mac, details: details), 11_000)
+        XCTAssertEqual(SteamGameDetailView.estimatedBytes(for: selection, platform: .windows, details: details), 12_000)
+    }
+}
+
+/// A signed-in Steam model for the version tests, over a session whose
+/// `versions` calls return the queued answers.
+@MainActor
+private func versionFixtureModel(session: VersionFixtureSession,
+                                 receipts: [InstallationReceipt<UInt32>]) -> SteamModel {
+    SteamModel(
+        directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString),
+        keychain: MemoryStore<SteamCredentials>(SteamCredentials(accountName: "Fixture", steamId: 42,
+                                                                  refreshToken: "test-only")),
+        connect: { _ in session },
+        news: { _ in [] },
+        localeIdentifier: "en-US",
+        gameSessions: SteamGameSessions(),
+        installations: SteamModel.installations(FakeInstallations(receipts: receipts))
+    )
+}
+
+private final class VersionFixtureSession: SteamSessionProtocol, @unchecked Sendable {
+    private let lock = NSLock()
+    private let library: [SteamGame]
+    private let gameDetails: SteamGameDetails
+    private var responses: [[OfferedVersion]]
+    private var requested: [GamePlatform] = []
+
+    init(games: [SteamGame], details: SteamGameDetails, versions: [[OfferedVersion]] = []) {
+        library = games
+        gameDetails = details
+        responses = versions
+    }
+
+    func games() async throws -> [SteamGame] { library }
+    func platforms(appIds: [UInt32], language: String) async throws -> [SteamGamePlatforms] { [] }
+    func profile() async throws -> SteamProfile { SteamProfile(displayName: nil, avatarUrl: nil) }
+    func details(appId: UInt32, language: String) async throws -> SteamGameDetails { gameDetails }
+
+    func versions(appId: UInt32, language: String, platform: GamePlatform) async throws -> [OfferedVersion] {
+        lock.withLock {
+            requested.append(platform)
+            return responses.isEmpty ? [] : responses.removeFirst()
+        }
+    }
+
+    var requestedPlatforms: [GamePlatform] {
+        lock.withLock { requested }
+    }
 }
