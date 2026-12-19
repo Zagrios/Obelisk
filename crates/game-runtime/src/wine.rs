@@ -22,6 +22,7 @@ use std::{
 pub(crate) mod linux_engine;
 mod macos;
 mod prerequisites;
+pub(crate) use macos::dll_not_found;
 
 pub(crate) use macos::process::EpicRelaunch;
 
@@ -765,6 +766,17 @@ pub(crate) fn forget_prerequisites(
     };
     prerequisites::forget(&rosetta, &forget)?;
     prerequisites::forget(&macos::arm_prefix(&rosetta)?, forget)
+}
+
+/// Whether the prefix of `config`'s game ran any prerequisite.
+pub(crate) fn prerequisites_ran(config: &Config) -> bool {
+    prerequisites::ran(&config.prefix)
+}
+
+/// Whether the Wine for macOS in `config`'s runtime carries `dll`: a launch
+/// that did not find it puts its placeholder back by itself.
+pub(crate) fn carries(config: &Config, dll: &str) -> bool {
+    config.settings.engine != Engine::Linux && macos::carries(config, dll)
 }
 
 /// Deletes the prefixes of the uninstalled Windows installation `install`,

@@ -1,0 +1,2 @@
+obelisk: engine=wine-linux graphics=dxmt game_mode=off voile=v26.3.0-26.beta3
+0130:err:virtual:allocate_virtual_memory out of memory for allocation, base 0000000000000000 size 40000000

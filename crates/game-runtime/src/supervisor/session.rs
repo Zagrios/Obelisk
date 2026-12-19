@@ -813,6 +813,10 @@ async fn run_game<L: Launch>(
         .prepare_host(session, &target, cloud.as_ref())
         .await?;
     let wine = session.wine.as_ref();
+    // What the last run went wrong on holds only until this one.
+    if let (Some(wine), Some(install)) = (wine, &target.installation) {
+        crate::explain::forget(&wine.log, install);
+    }
     // A game in Wine for macOS reads the Mac's gamepads through the input
     // service while it runs.
     let input = wine
@@ -857,7 +861,7 @@ async fn run_game<L: Launch>(
             let mut state = session.state.lock().unwrap();
             state.spawned = true;
             state.game = game.pid();
-            state.launched = Some(launched);
+            state.launched = Some(launched.clone());
         }
         let admitted = game.admit(inspect, |starting| {
             session.update(|r| r.starting = Some(starting))
@@ -928,7 +932,15 @@ async fn run_game<L: Launch>(
     // Even a failed journal write must release the host and join its watcher.
     let next = next?;
     if next == Next::Finish {
-        finalize::<L>(session, cloud.as_mut(), status, seconds, execution).await;
+        finalize::<L>(
+            session,
+            cloud.as_mut(),
+            &launched,
+            status,
+            seconds,
+            execution,
+        )
+        .await;
     }
     Ok(next)
 }
@@ -937,6 +949,7 @@ async fn run_game<L: Launch>(
 async fn finalize<L: Launch>(
     session: &Session<L::P>,
     cloud: Option<&mut L::Cloud>,
+    game: &quit::Game,
     status: std::process::ExitStatus,
     seconds: u64,
     execution: exec::Execution,
@@ -963,6 +976,22 @@ async fn finalize<L: Launch>(
             .unwrap_or_default(),
         voile: wine.and_then(|config| crate::voile::release_of(&config.runtime)),
     });
+    if let Some(wine) = wine.cloned()
+        && let Some(install) = game.installation.clone()
+    {
+        let end = crate::explain::End {
+            started,
+            seconds,
+            exit_code: status.code(),
+            exit_signal: std::os::unix::process::ExitStatusExt::signal(&status),
+            ended_by_obelisk: session.ended_by_obelisk.load(Ordering::Acquire),
+        };
+        let program = game.program.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::explain::record(&wine, &install, program.as_deref(), end)
+        })
+        .await;
+    }
     // After exit every write is best effort: finalization always runs, and a
     // success never turns into a failure.
     let _ = session.update(|r| {
