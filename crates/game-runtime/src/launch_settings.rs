@@ -628,10 +628,7 @@ impl Choices {
             profile_arguments: profile.arguments.to_vec(),
             arguments_unless: profile.arguments_unless.to_vec(),
             hide_avx: profile.hide_avx && engine == Engine::Rosetta,
-            processes: profile
-                .processes
-                .filter(|_| engine == Engine::Rosetta)
-                .cloned(),
+            processes: profile.processes.and_then(|rules| rules.for_engine(engine)),
             arguments: crate::wine::command_line(self.arguments.as_deref().unwrap_or_default()),
             variables: profile.variables.clone(),
             dll_overrides: profile.dll_overrides.clone(),

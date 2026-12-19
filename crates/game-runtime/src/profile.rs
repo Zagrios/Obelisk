@@ -103,7 +103,7 @@ pub(crate) struct Profile {
     /// starts instead of a publisher's program the engine cannot run: that
     /// program would start it, and it starts the game.
     pub bootstrapper: Option<String>,
-    /// Rules for the processes of this launch on Rosetta.
+    /// Rosetta process rules and the Epic parent shared by both Mac engines.
     pub processes: Option<&'static Processes>,
     /// What it adds to the storefront's arguments, before the player's.
     pub arguments: &'static [String],

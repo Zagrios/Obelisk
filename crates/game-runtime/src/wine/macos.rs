@@ -235,12 +235,7 @@ impl Adapter for MacWine {
         }
         let program = match program {
             Program::Executable(program) => {
-                let parent = match self {
-                    Self::Rosetta => {
-                        process::apply(config, game.install, &program, &mut environment)?
-                    }
-                    Self::Arm64 => None,
-                };
+                let parent = process::apply(config, game.install, &program, &mut environment)?;
                 if let Some(parent) = parent {
                     if !arguments.is_empty() {
                         return Err(Error::NotExecutable);
@@ -529,16 +524,19 @@ fn gstreamer_plugins(config: &Config) -> Option<PathBuf> {
     plugins.is_dir().then_some(plugins)
 }
 
-/// Mach9's signed bundle has no Mono. Both engines use the copy at the
-/// root of the selected Voile release, including a development release.
+/// Mono and the Epic parent are shared by both Mac engines, outside
+/// Mach9's signed bundle, in the same Voile release as the selected Wine.
+fn release_root(config: &Config) -> Option<&Path> {
+    if config.settings.engine == Engine::Arm64 {
+        config.runtime.parent()
+    } else {
+        Some(&config.runtime)
+    }
+}
+
 fn mono(config: &Config) -> Option<PathBuf> {
     let arm = config.settings.engine == Engine::Arm64;
-    let runtime = if arm {
-        config.runtime.parent()?
-    } else {
-        &config.runtime
-    };
-    fs::read_dir(runtime.join("share/wine/mono"))
+    fs::read_dir(release_root(config)?.join("share/wine/mono"))
         .ok()?
         .flatten()
         .filter(|entry| {

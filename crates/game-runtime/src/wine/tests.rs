@@ -2647,3 +2647,74 @@ fn epic_parent_preserves_the_checked_program_and_its_arguments_and_directory() {
     assert!(!unchanged.environment.contains_key("WINE_OBELISK_PROCESSES"));
     assert!(!unchanged.environment.contains_key("WINE_OBELISK_AGILITY"));
 }
+
+#[test]
+fn rdr2_epic_starts_playrdr2_under_the_epic_parent_on_both_mac_engines() -> Result<(), Error> {
+    use crate::launch_settings::{self, Choices};
+
+    let (_directory, root) = installation();
+    let (install, other) = game(&root);
+    let rdr = crate::profile::Game::Epic {
+        namespace: "b30b6d1b4dfd4dcc93b5490be5e094e5",
+        app_name: "Heather",
+    };
+    let program = install.join("PlayRDR2.exe");
+    fs::write(&program, pe())?;
+    let launch = target(&program, &["-epicapp=Heather", "-epicAppId=rdr2"]);
+    let support = root.join("runtime/lib/obelisk/process-v1");
+    fs::create_dir_all(&support)?;
+    let parent = support.join("EpicGamesLauncher.exe");
+    fs::write(&parent, pe())?;
+    for engine in [Engine::Rosetta, Engine::Arm64] {
+        let mut config = engine_config(&root, engine);
+        if engine == Engine::Arm64 {
+            config.runtime.push("arm64");
+        }
+        config.settings = launch_settings::choose(
+            &root,
+            rdr,
+            Install::new(&install),
+            None,
+            None,
+            Choices {
+                engine: Some(engine),
+                ..Default::default()
+            },
+        )?
+        .settings;
+        let mut environment = HashMap::new();
+        let listener = EpicRelaunch::prepare(Some(&config), "Heather", &mut environment)?;
+        assert!(listener.is_some(), "{engine:?}");
+        assert_eq!(environment["WINE_OBELISK_EPIC_APP"], "Heather");
+        assert_eq!(
+            environment["WINE_OBELISK_EPIC_UPDATER"],
+            r"\Rockstar Games\Launcher\Launcher.exe"
+        );
+        let start = |launch| {
+            super::target::<Plain>(&config, &plain(&install), launch, HashMap::new(), None)
+        };
+        let started = start(&launch)?;
+        assert_eq!(started.program.as_ref(), Some(&program), "{engine:?}");
+        assert_eq!(started.working_directory, install, "{engine:?}");
+        let mut expected = vec![
+            parent.to_string_lossy().into_owned(),
+            windows_path(&program),
+        ];
+        expected.extend_from_slice(&launch.arguments);
+        assert_eq!(started.arguments, expected, "{engine:?}");
+        assert_eq!(
+            started.environment.contains_key("WINE_OBELISK_PROCESSES"),
+            engine == Engine::Rosetta,
+            "{engine:?}"
+        );
+        assert!(
+            !started.environment.contains_key("WINE_OBELISK_AGILITY"),
+            "{engine:?}"
+        );
+        assert!(
+            matches!(start(&other), Err(Error::NotExecutable)),
+            "{engine:?}"
+        );
+    }
+    Ok(())
+}

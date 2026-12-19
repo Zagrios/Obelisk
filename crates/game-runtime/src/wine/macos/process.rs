@@ -1,4 +1,4 @@
-//! The optional v1 contract between a Rosetta launch and Voile. No process
+//! The optional v1 contract between a Mac launch and Voile. No process
 //! settings go to prefix preparation or to prerequisite installers.
 use crate::{
     files,
@@ -25,7 +25,9 @@ pub(super) fn support(config: &Config) -> Result<Option<(&Processes, PathBuf)>, 
     let Some(processes) = &config.settings.processes else {
         return Ok(None);
     };
-    let parent = config.runtime.join(EPIC_PARENT);
+    let parent = super::release_root(config)
+        .ok_or(Error::WineUnavailable)?
+        .join(EPIC_PARENT);
     if parent.is_file() {
         Ok(Some((processes, parent)))
     } else if processes.requires_support() {

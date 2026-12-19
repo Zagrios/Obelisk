@@ -553,6 +553,40 @@
       }
     },
     {
+      "name": "Red Dead Redemption 2",
+      "note": "Keep PlayRDR2.exe under its Epic parent through the Rockstar launch and request a fresh Epic launch after a launcher update.",
+      "epic": {
+        "namespace": "b30b6d1b4dfd4dcc93b5490be5e094e5",
+        "app_name": "Heather"
+      },
+      "graphics": "D3DMetal",
+      "processes": {
+        "epic_parent": "PlayRDR2.exe",
+        "epic_updater": "Rockstar Games/Launcher/Launcher.exe",
+        "rules": [
+          {
+            "path_suffix": "Rockstar Games/Launcher/Launcher.exe",
+            "graphics": "WineD3D"
+          },
+          {
+            "path_suffix": "Rockstar Games/Social Club/SocialClubHelper.exe",
+            "arguments": [
+              "--in-process-gpu",
+              "--disable-gpu",
+              "--disable-gpu-compositing",
+              "--disable-software-rasterizer"
+            ]
+          },
+          {
+            "path_suffix": "RDR2.exe",
+            "arguments": [
+              "-sgadriver=d3d12"
+            ]
+          }
+        ]
+      }
+    },
+    {
       "name": "Baldur's Gate 3",
       "note": "Start the Direct3D 11 build when Steam selects the Larian launcher and that build is installed. Preserve other launch targets.",
       "steam": 1086940,

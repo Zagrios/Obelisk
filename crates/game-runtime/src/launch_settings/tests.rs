@@ -1343,6 +1343,22 @@ fn a_rating_keeps_effective_controls_but_no_free_text() {
 }
 
 #[test]
+fn mach9_never_takes_a_partial_agility_sdk_profile() {
+    let enhanced = Game::Epic {
+        namespace: "b0cd075465c44f87be3b505ac04a2e46",
+        app_name: "8769e24080ea413b8ebca3f1b8c50951",
+    };
+    let view = chosen(
+        enhanced,
+        Choices {
+            engine: Some(Engine::Arm64),
+            ..Default::default()
+        },
+    );
+    assert!(view.settings.processes.is_none());
+}
+
+#[test]
 fn mach9_is_opt_in_and_xbox_keeps_an_engine_with_its_runtime() {
     let pick = Choices {
         engine: Some(Engine::Arm64),
