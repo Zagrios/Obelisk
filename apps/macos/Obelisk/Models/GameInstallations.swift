@@ -644,11 +644,14 @@ final class GameInstallations<Store: InstallationStorefront> {
         }
         if let chosen = chosenVersion, chosen.game == game, chosen.platform == platform { return chosen.version }
         let own = receipts(of: game, platform: platform)
-        if let id = lastPlayedInstallation(of: game), let played = own.first(where: { $0.id == id }) {
+        // An installed branch on another build still shows on the page, so
+        // its build switch stays reachable when the page opens again.
+        let installed = own.isEmpty ? receipts.filter { $0.gameID == game } : own
+        if let id = lastPlayedInstallation(of: game), let played = installed.first(where: { $0.id == id }) {
             return played.version
         }
-        if own.contains(where: \.version.isCurrent) { return GameVersion() }
-        if let installed = own.first { return installed.version }
+        if installed.contains(where: \.version.isCurrent) { return GameVersion() }
+        if let first = installed.first { return first.version }
         let stopped = incompleteReceipts.filter { $0.gameID == game && $0.platform == platform }
         if !stopped.contains(where: \.version.isCurrent), let stopped = stopped.first { return stopped.version }
         return GameVersion()
