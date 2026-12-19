@@ -1173,7 +1173,7 @@
 			baseConfigurationReference = C6E717BEA15BD379DE482B47 /* App.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = Config/Obelisk.entitlements;
+				CODE_SIGN_ENTITLEMENTS = Config/ObeliskDebug.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
