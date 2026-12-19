@@ -495,6 +495,28 @@ final class CompatibilityRatingsTests: XCTestCase {
         XCTAssertEqual(reported.first?.1, Self.windows)
     }
 
+    func testAStrainedRunsNoteGoesOnceAnotherSessionStarts() async throws {
+        let core = FakeSessions()
+        let sessions = EpicGameSessions(core, history: LaunchHistory(cache: LibraryCache(directory: directory.path)))
+        sessions.didPlay = { [weak sessions] game, _, _ in sessions?.strainedGame = game }
+        let launch = GameSessionState.epic(account: "epic-a", appName: "Sugar", phase: .running)
+        core.show(launch)
+        try await eventually { sessions.active?.running == true }
+        var hot = launch
+        hot.phase = .finished
+        hot.played = Self.windows
+        core.publish { state in
+            state.active = nil
+            state.last = hot
+        }
+        try await eventually { sessions.active == nil }
+        XCTAssertEqual(sessions.strainedGame, "namespace:Sugar", "the ending session keeps its own note")
+
+        core.show(.epic(account: "epic-a", appName: "Sugar", phase: .preparing))
+        try await eventually { sessions.active?.phase == .preparing }
+        XCTAssertNil(sessions.strainedGame)
+    }
+
     func testTheMacsHardwareReadsAsAnAppleChip() {
         let mac = MacHardware.current
         XCTAssertTrue(mac.chip.hasPrefix("Apple M"), mac.chip)

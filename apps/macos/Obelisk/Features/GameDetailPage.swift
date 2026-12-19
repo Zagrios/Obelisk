@@ -210,7 +210,9 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
                 // Leave room for the game's other installations over the artwork.
                 Color.clear.frame(height: Self.coverOverlap)
                     .overlay(alignment: .bottomLeading) { versionShelf(versions) }
-                GameLaunchRow(metrics: metrics, note: note, finding: finding) {
+                GameLaunchRow(metrics: metrics, note: note, finding: finding,
+                              wasStrained: !installations.sessions.isBusy
+                                  && installations.sessions.strainedGame == game.id) {
                     GamePageAction(model: model, game: game)
                     if let id = Model.Store.storeGameID(game.id) {
                         GameReportButton(subject: .game(store: Model.Store.storefront, id: id, name: name),
