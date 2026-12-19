@@ -113,11 +113,16 @@ impl Graphics {
 pub struct GraphicsOptions {
     /// Direct3D 12 offers DirectX Raytracing, as D3DMetal does by default.
     pub ray_tracing: bool,
+    /// The game's DLSS runs on MetalFX, through D3DMetal's nvngx.dll.
+    pub dlss_on_metalfx: bool,
 }
 
 impl Default for GraphicsOptions {
     fn default() -> Self {
-        Self { ray_tracing: true }
+        Self {
+            ray_tracing: true,
+            dlss_on_metalfx: false,
+        }
     }
 }
 
@@ -244,6 +249,12 @@ impl Config {
             .unwrap_or_else(|| "err+all,fixme-all".into())
     }
 
+    /// Whether the game's DLSS runs on MetalFX: chosen, and the runtime has
+    /// D3DMetal's NGX. Only Rosetta's Wine offers it.
+    pub(crate) fn runs_dlss_on_metalfx(&self) -> bool {
+        macos::nvngx(self).is_some()
+    }
+
     /// The line the game's log starts with: how Obelisk runs it, for whoever
     /// reads the log, such as a bug report's reader. Of the arguments, only
     /// those its player adds: a storefront's may carry credentials.
@@ -266,6 +277,9 @@ impl Config {
                 "off"
             };
             header.push_str(&format!(" ray_tracing={state}"));
+        }
+        if self.runs_dlss_on_metalfx() {
+            header.push_str(" dlss_on_metalfx=on");
         }
         if self.settings.render_percent != crate::launch_settings::FULL_RENDER_PERCENT {
             header.push_str(&format!(" render_percent={}", self.settings.render_percent));
@@ -771,6 +785,12 @@ pub(crate) fn forget_prerequisites(
 /// Whether the prefix of `config`'s game ran any prerequisite.
 pub(crate) fn prerequisites_ran(config: &Config) -> bool {
     prerequisites::ran(&config.prefix)
+}
+
+/// Whether the runtime in `voile` that Rosetta's Wine runs in has D3DMetal's
+/// NGX, which runs a game's DLSS on MetalFX.
+pub(crate) fn ships_nvngx(voile: &Path) -> bool {
+    crate::voile::runtime(voile).is_some_and(|runtime| macos::ships_nvngx(&runtime))
 }
 
 /// Whether the Wine for macOS in `config`'s runtime carries `dll`: a launch

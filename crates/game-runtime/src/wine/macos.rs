@@ -29,6 +29,18 @@ const D3DMETAL_DLLS: &str = "lib/d3dmetal";
 const DXMT_DLLS: &str = "lib/dxmt";
 /// Wine's own DLLs in a runtime.
 const WINE_DLLS: &str = "lib/wine";
+/// D3DMetal's NGX, which runs a game's DLSS on MetalFX, in a runtime, and
+/// where the game's NGX looks for it in the prefix.
+const NVNGX: &str = "lib/d3dmetal/x86_64-windows/nvngx.dll";
+const PREFIX_NVNGX: &str = "drive_c/windows/system32/nvngx.dll";
+/// The prefix's NVAPI. D3DMetal answers a game's NGX only while this is
+/// Wine's placeholder: over the copy of D3DMetal's own that wineboot leaves
+/// there, or over none, it erases the folder NGX is found by.
+const PREFIX_NVAPI: &str = "drive_c/windows/system32/nvapi64.dll";
+/// D3DMetal's own NVAPI in a runtime, which wineboot copies into the prefix.
+const NVAPI: &str = "lib/d3dmetal/x86_64-windows/nvapi64.dll";
+/// The placeholder Wine writes for a DLL it has no file for, 1032 bytes.
+const WINE_PLACEHOLDER: &[u8] = include_bytes!("macos/wine-placeholder.dll");
 /// Each architecture's DLLs in a runtime's folder, and where a prefix keeps
 /// their placeholders.
 const fn system_folders(engine: Engine) -> [(&'static str, &'static str); 2] {
@@ -106,6 +118,7 @@ const ROSETTA: Facts = Facts {
             super::SCROLL_PERCENT,
             "DXMT_SHADER_CACHE_PATH",
             GAME_BUNDLE_VARIABLE,
+            "D3DM_ENABLE_METALFX",
             "CX_HIDE_BUILTIN_VERSION_RESOURCES",
             // The Game session adds these to the game's own.
             crate::input::SOCKET,
@@ -197,6 +210,17 @@ impl Adapter for MacWine {
         }
         process::support(config)?;
         boot(config, &locations.home)?;
+        if matches!(self, Self::Rosetta) {
+            match nvngx(config) {
+                Some(nvngx) => {
+                    if update_pending(config) {
+                        wineboot(config, &locations.home, "--update")?;
+                    }
+                    place_nvngx(config, &nvngx);
+                }
+                None => restore_nvapi(config),
+            }
+        }
         storefront.furnish_prefix(config)?;
         if bridge {
             mach9::prepare_steam(config, &locations.home)?;
@@ -476,6 +500,66 @@ pub(super) fn backtrace_command(config: &Config, environment: &HashMap<String, S
     command
 }
 
+/// D3DMetal's NGX in the runtime, when the game runs its DLSS on MetalFX
+/// on Rosetta's Wine and the runtime has it.
+pub(super) fn nvngx(config: &Config) -> Option<PathBuf> {
+    (config.settings.engine == Engine::Rosetta
+        && config.settings.graphics == Graphics::D3DMetal
+        && !config.settings.compatibility
+        && config.settings.options.dlss_on_metalfx
+        && ships_nvngx(&config.runtime))
+    .then(|| config.runtime.join(NVNGX))
+}
+
+/// Whether `runtime` has D3DMetal's NGX.
+pub(super) fn ships_nvngx(runtime: &Path) -> bool {
+    runtime.join(NVNGX).is_file()
+}
+
+/// Copies D3DMetal's NGX into the prefix, where D3DMetal points the game's
+/// NGX: the prefix gets no placeholder for a DLL the runtime gained without
+/// a new backend. And makes the prefix's NVAPI Wine's placeholder, without
+/// which D3DMetal answers no NGX; Wine still loads D3DMetal's own NVAPI from
+/// the runtime. A write that fails leaves the game without DLSS.
+fn place_nvngx(config: &Config, nvngx: &Path) {
+    let Ok(bytes) = fs::read(nvngx) else { return };
+    for (placed, bytes) in [
+        (PREFIX_NVNGX, bytes.as_slice()),
+        (PREFIX_NVAPI, WINE_PLACEHOLDER),
+    ] {
+        let placed = config.prefix.join(placed);
+        if fs::read(&placed).ok().as_deref() != Some(bytes) {
+            let _ = obelisk_core::write_atomic(&placed, bytes);
+        }
+    }
+}
+
+/// Whether Wine updates the prefix as its next program starts, which puts
+/// D3DMetal's own NVAPI back over the placeholder: Wine does so when the date
+/// of the runtime's wine.inf is not the one the prefix keeps, as after each
+/// new runtime.
+fn update_pending(config: &Config) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(inf) = fs::metadata(config.runtime.join("share/wine/wine.inf")) else {
+        return false;
+    };
+    let kept = fs::read_to_string(config.prefix.join(".update-timestamp")).unwrap_or_default();
+    !kept.starts_with("disable") && kept.trim() != inf.mtime().to_string()
+}
+
+/// Puts D3DMetal's own NVAPI back where `place_nvngx` left Wine's
+/// placeholder, as wineboot leaves the prefix, once the game runs without DLSS
+/// on MetalFX. Its NGX stays in system32: D3DMetal hides it then.
+fn restore_nvapi(config: &Config) {
+    let placed = config.prefix.join(PREFIX_NVAPI);
+    if fs::read(&placed).ok().as_deref() != Some(WINE_PLACEHOLDER) {
+        return;
+    }
+    if let Ok(bytes) = fs::read(config.runtime.join(NVAPI)) {
+        let _ = obelisk_core::write_atomic(&placed, &bytes);
+    }
+}
+
 /// Whether the runtime is in place.
 fn installed(config: &Config) -> bool {
     wine(config).is_file()
@@ -646,6 +730,9 @@ fn environment(config: &Config) -> HashMap<String, String> {
     }
     if let Some(active) = active_graphics(config) {
         environment.insert("CX_ACTIVE_GRAPHICS_BACKEND".into(), active.into());
+    }
+    if nvngx(config).is_some() {
+        environment.insert("D3DM_ENABLE_METALFX".into(), "1".into());
     }
     if config.settings.compatibility {
         // wined3d renders through OpenGL, as for Direct3D 9 games.

@@ -141,6 +141,9 @@ pub struct Played {
     /// Filtered arguments added by the player.
     #[serde(default)]
     pub custom_arguments: Vec<String>,
+    /// It ran its DLSS on MetalFX, which a failure blames first.
+    #[serde(default)]
+    pub dlss_on_metalfx: bool,
 }
 
 /// A Game session as its supervisor journals it. Ownership (the supervisor,
