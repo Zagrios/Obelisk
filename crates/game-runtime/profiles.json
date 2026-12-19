@@ -502,6 +502,28 @@
       }
     },
     {
+      "name": "Grand Theft Auto IV: The Complete Edition",
+      "note": "The Rockstar launcher needs Direct3D 10. Use WineD3D for it and software compositing for Social Club, leaving the game's own renderer alone.",
+      "steam": 12210,
+      "processes": {
+        "rules": [
+          {
+            "path_suffix": "Rockstar Games/Launcher/Launcher.exe",
+            "graphics": "WineD3D"
+          },
+          {
+            "path_suffix": "Rockstar Games/Social Club/SocialClubHelper.exe",
+            "arguments": [
+              "--in-process-gpu",
+              "--disable-gpu",
+              "--disable-gpu-compositing",
+              "--disable-software-rasterizer"
+            ]
+          }
+        ]
+      }
+    },
+    {
       "name": "Red Dead Redemption 2",
       "note": "Steam starts PlayRDR2.exe. The Rockstar launcher needs WineD3D and Social Club uses software compositing. Only RDR2.exe selects Direct3D 12 for D3DMetal, leaving the launcher's arguments intact.",
       "steam": 1174180,
