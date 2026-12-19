@@ -73,6 +73,25 @@ extension SteamSessionProtocol {
         for await _ in stream {}
         return SteamReceivedInvites(revision: afterRevision + 1, connected: false, invites: [])
     }
+
+    func workshopItems(appId: UInt32, query: String, page: UInt32) async throws -> [WorkshopItem] {
+        throw CocoaError(.featureUnsupported)
+    }
+    func workshopItem(appId: UInt32, fileId: UInt64) async throws -> WorkshopItem {
+        throw CocoaError(.featureUnsupported)
+    }
+    func workshopSubscriptions(appId: UInt32, page: UInt32) async throws -> [WorkshopItem] {
+        throw CocoaError(.featureUnsupported)
+    }
+    func workshopSubscribe(appId: UInt32, fileId: UInt64) async throws -> WorkshopItem {
+        throw CocoaError(.featureUnsupported)
+    }
+    func workshopUnsubscribe(appId: UInt32, fileId: UInt64) async throws {
+        throw CocoaError(.featureUnsupported)
+    }
+    func workshopDownload(appId: UInt32, fileId: UInt64, revision: String, directory: String) async throws {
+        throw CocoaError(.featureUnsupported)
+    }
 }
 
 /// Saves as Rust does: now, then after every rotation, in order.

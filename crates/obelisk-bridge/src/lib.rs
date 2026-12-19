@@ -1,6 +1,8 @@
 //! The complete Swift/Rust seam. Swift owns UI state and OS presentation.
 //! Domain code and storefront kits have no dependency on UniFFI.
 
+mod workshop;
+pub use workshop::*;
 mod steam;
 pub use steam::*;
 mod steam_chat;

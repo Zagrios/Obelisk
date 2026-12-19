@@ -3879,6 +3879,43 @@ public protocol SteamSessionProtocol: AnyObject, Sendable {
      */
     func setStatus(status: OnlineStatus) async throws 
     
+    /**
+     * Downloads the item's exact Steam content `revision` into the caller's
+     * unique, empty staging `directory`, verifying SteamPipe manifest hashes
+     * or the legacy file's size and URL SHA-1. Nothing is published here.
+     */
+    func workshopDownload(appId: UInt32, fileId: UInt64, revision: String, directory: String) async throws 
+    
+    /**
+     * Steam's details for one item of the app, with the account's
+     * authoritative subscription state.
+     */
+    func workshopItem(appId: UInt32, fileId: UInt64) async throws  -> WorkshopItem
+    
+    /**
+     * One page of the app's Workshop items; a nonempty `query` searches
+     * Steam's text index. Pages start at 1.
+     */
+    func workshopItems(appId: UInt32, query: String, page: UInt32) async throws  -> [WorkshopItem]
+    
+    /**
+     * Subscribes the account on Steam, confirms it in Steam's subscription
+     * list, and returns the item.
+     */
+    func workshopSubscribe(appId: UInt32, fileId: UInt64) async throws  -> WorkshopItem
+    
+    /**
+     * One page of the account's subscribed items for the app, from Steam's
+     * authoritative subscription list. Pages start at 1.
+     */
+    func workshopSubscriptions(appId: UInt32, page: UInt32) async throws  -> [WorkshopItem]
+    
+    /**
+     * Unsubscribes the account on Steam and confirms Steam's subscription
+     * list no longer holds the item.
+     */
+    func workshopUnsubscribe(appId: UInt32, fileId: UInt64) async throws 
+    
 }
 open class SteamSession: SteamSessionProtocol, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -4476,6 +4513,127 @@ open func setStatus(status: OnlineStatus)async throws   {
             rustFutureFunc: {
                 uniffi_obelisk_bridge_fn_method_steamsession_set_status(
                         self.uniffiCloneHandle(),FfiConverterTypeOnlineStatus_lower(status)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_void,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_void,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeSteamError_lift
+        )
+}
+    
+    /**
+     * Downloads the item's exact Steam content `revision` into the caller's
+     * unique, empty staging `directory`, verifying SteamPipe manifest hashes
+     * or the legacy file's size and URL SHA-1. Nothing is published here.
+     */
+open func workshopDownload(appId: UInt32, fileId: UInt64, revision: String, directory: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_method_steamsession_workshop_download(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(appId),FfiConverterUInt64.lower(fileId),FfiConverterString.lower(revision),FfiConverterString.lower(directory)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_void,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_void,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeSteamError_lift
+        )
+}
+    
+    /**
+     * Steam's details for one item of the app, with the account's
+     * authoritative subscription state.
+     */
+open func workshopItem(appId: UInt32, fileId: UInt64)async throws  -> WorkshopItem  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_method_steamsession_workshop_item(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(appId),FfiConverterUInt64.lower(fileId)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_rust_buffer,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_rust_buffer,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeWorkshopItem_lift,
+            errorHandler: FfiConverterTypeSteamError_lift
+        )
+}
+    
+    /**
+     * One page of the app's Workshop items; a nonempty `query` searches
+     * Steam's text index. Pages start at 1.
+     */
+open func workshopItems(appId: UInt32, query: String, page: UInt32)async throws  -> [WorkshopItem]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_method_steamsession_workshop_items(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(appId),FfiConverterString.lower(query),FfiConverterUInt32.lower(page)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_rust_buffer,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_rust_buffer,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeWorkshopItem.lift,
+            errorHandler: FfiConverterTypeSteamError_lift
+        )
+}
+    
+    /**
+     * Subscribes the account on Steam, confirms it in Steam's subscription
+     * list, and returns the item.
+     */
+open func workshopSubscribe(appId: UInt32, fileId: UInt64)async throws  -> WorkshopItem  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_method_steamsession_workshop_subscribe(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(appId),FfiConverterUInt64.lower(fileId)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_rust_buffer,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_rust_buffer,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeWorkshopItem_lift,
+            errorHandler: FfiConverterTypeSteamError_lift
+        )
+}
+    
+    /**
+     * One page of the account's subscribed items for the app, from Steam's
+     * authoritative subscription list. Pages start at 1.
+     */
+open func workshopSubscriptions(appId: UInt32, page: UInt32)async throws  -> [WorkshopItem]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_method_steamsession_workshop_subscriptions(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(appId),FfiConverterUInt32.lower(page)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_rust_buffer,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_rust_buffer,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeWorkshopItem.lift,
+            errorHandler: FfiConverterTypeSteamError_lift
+        )
+}
+    
+    /**
+     * Unsubscribes the account on Steam and confirms Steam's subscription
+     * list no longer holds the item.
+     */
+open func workshopUnsubscribe(appId: UInt32, fileId: UInt64)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_method_steamsession_workshop_unsubscribe(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(appId),FfiConverterUInt64.lower(fileId)
                 )
             },
             pollFunc: ffi_obelisk_bridge_rust_future_poll_void,
@@ -11981,6 +12139,93 @@ public func FfiConverterTypeWebGameDetails_lower(_ value: WebGameDetails) -> Rus
 }
 
 
+/**
+ * One Steam Workshop item for a game account's game, as Steam names it.
+ */
+public struct WorkshopItem: Equatable, Hashable {
+    public var fileId: UInt64
+    public var appId: UInt32
+    public var title: String
+    public var description: String
+    public var previewUrl: String
+    /**
+     * Opaque Steam content revision; pass it back to `workshopDownload`.
+     */
+    public var revision: String
+    public var size: UInt64
+    public var subscribed: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(fileId: UInt64, appId: UInt32, title: String, description: String, previewUrl: String, 
+        /**
+         * Opaque Steam content revision; pass it back to `workshopDownload`.
+         */revision: String, size: UInt64, subscribed: Bool) {
+        self.fileId = fileId
+        self.appId = appId
+        self.title = title
+        self.description = description
+        self.previewUrl = previewUrl
+        self.revision = revision
+        self.size = size
+        self.subscribed = subscribed
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension WorkshopItem: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWorkshopItem: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WorkshopItem {
+        return
+            try WorkshopItem(
+                fileId: FfiConverterUInt64.read(from: &buf), 
+                appId: FfiConverterUInt32.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                description: FfiConverterString.read(from: &buf), 
+                previewUrl: FfiConverterString.read(from: &buf), 
+                revision: FfiConverterString.read(from: &buf), 
+                size: FfiConverterUInt64.read(from: &buf), 
+                subscribed: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: WorkshopItem, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.fileId, into: &buf)
+        FfiConverterUInt32.write(value.appId, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.description, into: &buf)
+        FfiConverterString.write(value.previewUrl, into: &buf)
+        FfiConverterString.write(value.revision, into: &buf)
+        FfiConverterUInt64.write(value.size, into: &buf)
+        FfiConverterBool.write(value.subscribed, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWorkshopItem_lift(_ buf: RustBuffer) throws -> WorkshopItem {
+    return try FfiConverterTypeWorkshopItem.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWorkshopItem_lower(_ value: WorkshopItem) -> RustBuffer {
+    return FfiConverterTypeWorkshopItem.lower(value)
+}
+
+
 public struct XboxGame: Equatable, Hashable {
     /**
      * The Store's id of the game, such as `BQVQTL3PCH05`.
@@ -18072,6 +18317,31 @@ fileprivate struct FfiConverterSequenceTypeVoileReleaseNotes: FfiConverterRustBu
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeWorkshopItem: FfiConverterRustBuffer {
+    typealias SwiftType = [WorkshopItem]
+
+    public static func write(_ value: [WorkshopItem], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeWorkshopItem.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [WorkshopItem] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [WorkshopItem]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeWorkshopItem.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeXboxGame: FfiConverterRustBuffer {
     typealias SwiftType = [XboxGame]
 
@@ -18960,6 +19230,24 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_steamsession_set_status() != 13167) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_steamsession_workshop_download() != 36857) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_steamsession_workshop_item() != 42637) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_steamsession_workshop_items() != 22370) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_steamsession_workshop_subscribe() != 10302) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_steamsession_workshop_subscriptions() != 16982) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_steamsession_workshop_unsubscribe() != 17260) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_steamchatfixture_connect_invite() != 34020) {

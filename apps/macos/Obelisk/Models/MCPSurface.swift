@@ -109,7 +109,13 @@ extension AppModel {
         case .stores, .store, .accounts, .account, .friends, .chat:
             return try await mcpStore(target)
         case .library, .game, .builds, .installations, .installation, .launchSettings, .cloud, .save, .compatibility:
-            return try await mcpGame(target)
+            var node = try await mcpGame(target)
+            if target.area == .game, target.ids.first == "steam", mcpWorkshopAvailable(target) {
+                node.data["workshop"] = target.child(.workshop)
+            }
+            return node
+        case .workshop, .workshopItems, .workshopItem, .workshopSubscriptions, .workshopContent:
+            return try await mcpWorkshop(target)
         case .programs, .program, .transfers, .transfer, .sessions, .session, .storage, .runtime,
              .updates, .diagnostics, .overlay:
             return try await mcpRuntime(target)

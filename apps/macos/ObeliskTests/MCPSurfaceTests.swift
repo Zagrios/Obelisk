@@ -29,6 +29,16 @@ final class MCPSurfaceTests: XCTestCase {
         }
     }
 
+    func testWorkshopRequiresSteamAndKeepsThePublishedFileInScope() throws {
+        let ids = ["steam", "100", "1206560", "99"]
+        let address = MCPTarget.uri(.workshopContent, ids)
+        XCTAssertEqual(try MCPTarget(address).ids, ids)
+        for store in ["epic", "gog", "xbox"] {
+            let other = address.replacingOccurrences(of: "/steam/", with: "/" + store + "/")
+            XCTAssertThrowsError(try MCPTarget(other))
+        }
+    }
+
     func testConfigurationBoundariesAndIPv6Endpoint() {
         var config = MCPConfiguration(enabled: true, host: "::1", port: 65535, requireToken: false)
         XCTAssertEqual(config.endpoint, "http://[::1]:65535/mcp")

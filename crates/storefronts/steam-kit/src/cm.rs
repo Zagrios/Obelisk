@@ -980,7 +980,7 @@ impl SteamConnection {
             .await
     }
 
-    async fn service_for<R: Message + Default>(
+    pub(crate) async fn service_for<R: Message + Default>(
         &self,
         name: &str,
         request: &impl Message,
@@ -994,6 +994,10 @@ impl SteamConnection {
             .await?;
         check_result(packet.header.result, action)?;
         R::decode(&packet.body[..]).map_err(Into::into)
+    }
+
+    pub(crate) fn steam_id(&self) -> u64 {
+        self.steam_id
     }
 
     fn ensure_logged_on(&self) -> Result<(), CmError> {

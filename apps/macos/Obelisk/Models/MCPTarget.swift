@@ -32,6 +32,11 @@ enum MCPArea: String, CaseIterable, Sendable {
     case diagnostics = "diagnostics"
     case overlay = "overlay"
     case compatibility = "stores/{store}/accounts/{account}/games/{game}/compatibility"
+    case workshop = "stores/{store}/accounts/{account}/games/{game}/workshop"
+    case workshopItems = "stores/{store}/accounts/{account}/games/{game}/workshop/items"
+    case workshopItem = "stores/{store}/accounts/{account}/games/{game}/workshop/items/{publishedFileId}"
+    case workshopSubscriptions = "stores/{store}/accounts/{account}/games/{game}/workshop/subscriptions"
+    case workshopContent = "stores/{store}/accounts/{account}/games/{game}/workshop/items/{publishedFileId}/content"
 
     var template: String { "obelisk://" + rawValue }
 
@@ -85,6 +90,9 @@ struct MCPTarget: Sendable {
                 } else if role != part {
                     continue candidate
                 }
+            }
+            if pattern.contains("workshop"), keys.first != "steam" {
+                throw MCPFailure.notFound("Workshop requires a Steam account")
             }
             self.area = area
             ids = keys
