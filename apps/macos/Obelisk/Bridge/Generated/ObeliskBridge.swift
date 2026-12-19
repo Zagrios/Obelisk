@@ -6631,6 +6631,170 @@ public func FfiConverterTypeCloudQuestion_lower(_ value: CloudQuestion) -> RustB
 
 
 /**
+ * One save file inside an archived Cloud save version.
+ */
+public struct CloudSaveFile: Equatable, Hashable {
+    /**
+     * The storefront's remote name of the save.
+     */
+    public var path: String
+    /**
+     * The content hash of its bytes.
+     */
+    public var hash: String
+    public var size: UInt64
+    public var platforms: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The storefront's remote name of the save.
+         */path: String, 
+        /**
+         * The content hash of its bytes.
+         */hash: String, size: UInt64, platforms: UInt32) {
+        self.path = path
+        self.hash = hash
+        self.size = size
+        self.platforms = platforms
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CloudSaveFile: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCloudSaveFile: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CloudSaveFile {
+        return
+            try CloudSaveFile(
+                path: FfiConverterString.read(from: &buf), 
+                hash: FfiConverterString.read(from: &buf), 
+                size: FfiConverterUInt64.read(from: &buf), 
+                platforms: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CloudSaveFile, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.path, into: &buf)
+        FfiConverterString.write(value.hash, into: &buf)
+        FfiConverterUInt64.write(value.size, into: &buf)
+        FfiConverterUInt32.write(value.platforms, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCloudSaveFile_lift(_ buf: RustBuffer) throws -> CloudSaveFile {
+    return try FfiConverterTypeCloudSaveFile.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCloudSaveFile_lower(_ value: CloudSaveFile) -> RustBuffer {
+    return FfiConverterTypeCloudSaveFile.lower(value)
+}
+
+
+/**
+ * One save version the archive actually holds.
+ */
+public struct CloudSaveVersion: Equatable, Hashable {
+    /**
+     * Stable identity within the store, account and game: its kind and
+     * content identity, with each path kept apart.
+     */
+    public var id: String
+    /**
+     * `cloud`, `local` or `pending`.
+     */
+    public var kind: String
+    /**
+     * The storefront's cursor of the confirmed Cloud version, when one is
+     * known.
+     */
+    public var revision: String?
+    public var files: [CloudSaveFile]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Stable identity within the store, account and game: its kind and
+         * content identity, with each path kept apart.
+         */id: String, 
+        /**
+         * `cloud`, `local` or `pending`.
+         */kind: String, 
+        /**
+         * The storefront's cursor of the confirmed Cloud version, when one is
+         * known.
+         */revision: String?, files: [CloudSaveFile]) {
+        self.id = id
+        self.kind = kind
+        self.revision = revision
+        self.files = files
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension CloudSaveVersion: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCloudSaveVersion: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CloudSaveVersion {
+        return
+            try CloudSaveVersion(
+                id: FfiConverterString.read(from: &buf), 
+                kind: FfiConverterString.read(from: &buf), 
+                revision: FfiConverterOptionString.read(from: &buf), 
+                files: FfiConverterSequenceTypeCloudSaveFile.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: CloudSaveVersion, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.kind, into: &buf)
+        FfiConverterOptionString.write(value.revision, into: &buf)
+        FfiConverterSequenceTypeCloudSaveFile.write(value.files, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCloudSaveVersion_lift(_ buf: RustBuffer) throws -> CloudSaveVersion {
+    return try FfiConverterTypeCloudSaveVersion.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCloudSaveVersion_lower(_ value: CloudSaveVersion) -> RustBuffer {
+    return FfiConverterTypeCloudSaveVersion.lower(value)
+}
+
+
+/**
  * A Cloud sync's progress and the Cloud question it waits on, if any.
  */
 public struct CloudStatus: Equatable, Hashable {
@@ -12347,6 +12511,94 @@ public func FfiConverterTypeAddedRole_lower(_ value: AddedRole) -> RustBuffer {
 
 
 
+/**
+ * Why an account's Cloud archive versions could not be read.
+ */
+public 
+enum CloudArchiveError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+
+    
+    
+    case Invalid(message: String
+    )
+    case Unavailable(message: String
+    )
+
+    
+
+    
+
+    
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+    
+}
+
+#if compiler(>=6)
+extension CloudArchiveError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCloudArchiveError: FfiConverterRustBuffer {
+    typealias SwiftType = CloudArchiveError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CloudArchiveError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        
+
+        
+        case 1: return .Invalid(
+            message: try FfiConverterString.read(from: &buf)
+            )
+        case 2: return .Unavailable(
+            message: try FfiConverterString.read(from: &buf)
+            )
+
+         default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CloudArchiveError, into buf: inout [UInt8]) {
+        switch value {
+
+        
+
+        
+        
+        case let .Invalid(message):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(message, into: &buf)
+            
+        
+        case let .Unavailable(message):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(message, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCloudArchiveError_lift(_ buf: RustBuffer) throws -> CloudArchiveError {
+    return try FfiConverterTypeCloudArchiveError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCloudArchiveError_lower(_ value: CloudArchiveError) -> RustBuffer {
+    return FfiConverterTypeCloudArchiveError.lower(value)
+}
+
+
 
 public enum CloudChoice: Equatable, Hashable {
     
@@ -17195,6 +17447,56 @@ fileprivate struct FfiConverterSequenceTypeCachedXboxGame: FfiConverterRustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeCloudSaveFile: FfiConverterRustBuffer {
+    typealias SwiftType = [CloudSaveFile]
+
+    public static func write(_ value: [CloudSaveFile], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCloudSaveFile.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CloudSaveFile] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CloudSaveFile]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCloudSaveFile.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeCloudSaveVersion: FfiConverterRustBuffer {
+    typealias SwiftType = [CloudSaveVersion]
+
+    public static func write(_ value: [CloudSaveVersion], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeCloudSaveVersion.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [CloudSaveVersion] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [CloudSaveVersion]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeCloudSaveVersion.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeDownloadItem: FfiConverterRustBuffer {
     typealias SwiftType = [DownloadItem]
 
@@ -18045,6 +18347,23 @@ fileprivate func uniffiFutureContinuationCallback(handle: UInt64, pollResult: In
     }
 }
 /**
+ * Lists the save versions one game's Cloud archive actually holds for an
+ * account: the confirmed Cloud version, the latest local set and a pending
+ * upload. Read-only: takes no lock and writes nothing. A missing archive has
+ * no versions.
+ */
+public func cloudSaveVersions(library: String, store: SessionStorefront, account: String, game: String)throws  -> [CloudSaveVersion]  {
+    return try  FfiConverterSequenceTypeCloudSaveVersion.lift(try rustCallWithError(FfiConverterTypeCloudArchiveError_lift) {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_func_cloud_save_versions(
+        FfiConverterString.lower(library),
+        FfiConverterTypeSessionStorefront_lower(store),
+        FfiConverterString.lower(account),
+        FfiConverterString.lower(game),uniffiCallStatus
+    )
+})
+}
+/**
  * The diagnostics a bug report on `subject` attaches, most telling first.
  */
 public func diagnosticFiles(locations: ObeliskLocations, subject: DiagnosticsSubject, now: Date) -> [String]  {
@@ -18276,6 +18595,9 @@ private let initializationResult: InitializationResult = {
     let scaffolding_contract_version = ffi_obelisk_bridge_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_func_cloud_save_versions() != 3950) {
+        return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_func_diagnostic_files() != 60320) {
         return InitializationResult.apiChecksumMismatch

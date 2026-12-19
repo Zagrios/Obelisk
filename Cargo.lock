@@ -2917,6 +2917,7 @@ dependencies = [
 name = "obelisk-bridge"
 version = "0.1.0"
 dependencies = [
+ "cloud-vault",
  "epic-kit",
  "futures-util",
  "game-runtime",

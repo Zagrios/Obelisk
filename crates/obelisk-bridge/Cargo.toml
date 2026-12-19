@@ -20,6 +20,7 @@ cli = ["uniffi/cli"]
 [dependencies]
 obelisk-core.workspace = true
 game-runtime.workspace = true
+cloud-vault.workspace = true
 steam-kit.workspace = true
 epic-kit.workspace = true
 gog-kit.workspace = true

@@ -137,6 +137,12 @@ Press **Shift+Tab** during a game to open the overlay without leaving it; Settin
 <img src="https://github.com/user-attachments/assets/77b7c3f4-f817-4640-be39-c06bd8f6d4c0" />
 
 
+### Model Context Protocol
+
+Open **Settings → MCP server** to let a client control Obelisk. The server is off by default. Set a Bearer token (or use **Generate and copy**), then turn on **Allow connections**. The default address is `http://127.0.0.1:8765/mcp`. Use **Apply** after editing the host, port or authentication. Anyone who can reach the server can control Obelisk if you turn off **Require token**. Use a trusted network; the endpoint uses plain HTTP.
+
+Use a Streamable HTTP client for MCP `2026-07-28`. Start with `inspect` on `obelisk://` and follow the returned links. A resource lists the actions available now and the arguments they take. Call `perform` with its `uri`, `action` and `arguments`. For example, `obelisk://stores/steam/accounts/{account}/games/{game}/installations` addresses one account’s copies even when you switch tabs. Closing the listener leaves running games alone.
+
 ### Controllers
 
 Gamepads work in Windows games, which see them as Xbox controllers. Mac games use macOS's own controller support.

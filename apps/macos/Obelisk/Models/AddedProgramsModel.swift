@@ -242,6 +242,57 @@ final class AddedProgramsModel {
         }
     }
 
+    // MARK: Throwing actions
+
+    /// Adds the program at `url`, throwing what Rust refused, and returns the
+    /// new program once the catalog shows it.
+    func addProgram(_ url: URL, title: String, role: AddedRole) async throws -> AddedProgram? {
+        guard let core else { throw GameSessionError.Failure(reason: "backend.added.session") }
+        let id = try await core.add(path: url.path, title: title, role: role)
+        refresh()
+        return program(id)
+    }
+
+    func renameProgram(_ program: AddedProgram, to title: String) async throws {
+        guard let core else { throw GameSessionError.Failure(reason: "backend.added.session") }
+        try await core.rename(id: program.id, title: title)
+        refresh()
+    }
+
+    func setProgramArtwork(_ artwork: AddedArtwork, of program: AddedProgram, to url: URL?) async throws {
+        guard let core else { throw GameSessionError.Failure(reason: "backend.added.session") }
+        try await core.setArtwork(id: program.id, artwork: artwork, image: url?.path)
+        refresh()
+    }
+
+    func chooseProgram(_ url: URL, arguments: [String], for program: AddedProgram) async throws {
+        guard let core else { throw GameSessionError.Failure(reason: "backend.added.session") }
+        try await core.choose(id: program.id, program: url.path, arguments: arguments)
+        refresh()
+    }
+
+    func removeProgram(_ program: AddedProgram) async throws {
+        guard let core else { throw GameSessionError.Failure(reason: "backend.added.session") }
+        try await core.remove(id: program.id)
+        if selectedID == program.id { selectedID = nil }
+        refresh()
+    }
+
+    /// Reads `program`'s Launch settings from Rust, for the MCP program node.
+    func loadLaunchSettings(_ program: AddedProgram) async throws -> LaunchSettings? {
+        guard let core, program.isWindows else { return nil }
+        return try await core.launchSettings(id: program.id)
+    }
+
+    /// Keeps `choices` as `program`'s Launch settings, returning what Rust
+    /// kept, for the MCP program node.
+    func saveLaunchSettings(_ program: AddedProgram, choices: LaunchChoices) async throws -> LaunchSettings? {
+        guard let core, program.isWindows else { return nil }
+        let saved = try await core.setLaunchSettings(id: program.id, choices: choices)
+        refresh()
+        return saved
+    }
+
     func launchSettings(_ program: AddedProgram) -> LaunchSettingsModel? {
         guard let core, program.isWindows else { return nil }
         let id = program.id
