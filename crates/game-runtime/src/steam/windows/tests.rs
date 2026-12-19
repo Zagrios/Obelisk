@@ -444,7 +444,8 @@ fn a_windows_game_saves_under_its_prefix_profile() {
 }
 
 #[test]
-fn a_prefix_gets_fresh_steam_libraries_even_when_the_older_copies_are_read_only() {
+fn a_prefix_gets_fresh_steam_libraries_even_when_the_older_copies_are_read_only()
+-> Result<(), Error> {
     use crate::wine::Storefront;
     use std::os::unix::fs::PermissionsExt;
 
@@ -453,17 +454,27 @@ fn a_prefix_gets_fresh_steam_libraries_even_when_the_older_copies_are_read_only(
     let prefix = Prefix { install: &root };
     let source = config.runtime.join("steam");
     let copies = config.prefix.join("drive_c/Program Files (x86)/Steam");
-    fs::create_dir_all(&source).unwrap();
-    fs::create_dir_all(&copies).unwrap();
+    fs::create_dir_all(&source)?;
+    fs::create_dir_all(&copies)?;
     for name in CLIENTS {
-        fs::write(source.join(name), name).unwrap();
-        fs::write(copies.join(name), "old").unwrap();
-        fs::set_permissions(copies.join(name), fs::Permissions::from_mode(0o400)).unwrap();
+        fs::write(source.join(name), name)?;
     }
-    prefix.furnish(&config).unwrap();
-    for name in CLIENTS {
-        assert_eq!(fs::read_to_string(copies.join(name)).unwrap(), name);
+    for mode in [0o400, 0o000] {
+        for name in CLIENTS {
+            let path = copies.join(name);
+            fs::write(&path, "old")?;
+            fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+        }
+        prefix.furnish(&config)?;
+        for name in CLIENTS {
+            assert_eq!(
+                fs::read_to_string(copies.join(name))?,
+                name,
+                "old {name} mode {mode:o}"
+            );
+        }
     }
+    Ok(())
 }
 
 #[test]
