@@ -338,6 +338,19 @@ final class WebAccountModel<Store: WebStorefront> {
         errorMessage = nil
         let current = generation
         libraryTask = Task { await reloadGames(session, generation: current) }
+        refreshProfile(session, generation: current)
+    }
+
+    /// Reloads the account's name and avatar from its session, which the
+    /// catalog refreshes with the library. Optional profile facts never
+    /// interrupt the library or a sign-in.
+    private func refreshProfile(_ session: WebSession, generation current: Int) {
+        Task { [weak self] in
+            guard let self, let credentials = try? await session.credentials(),
+                  current == self.generation, credentials.accountId == self.accountID else { return }
+            self.accountName = credentials.name.isEmpty ? credentials.accountId : credentials.name
+            self.avatarURL = session.avatarUrl().flatMap(URL.init(string:))
+        }
     }
 
     /// The storefront's store: signed in as the account when its storefront

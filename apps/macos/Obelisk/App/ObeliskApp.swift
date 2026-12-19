@@ -18,7 +18,12 @@ struct ObeliskApp: App {
         setRuntimeLog(log: UnifiedRuntimeLog())
         let model = AppModel()
         // Nor does the test host count as a start of Obelisk.
-        if !AppIdentity.isTestHost { model.support.countStart() }
+        if !AppIdentity.isTestHost {
+            model.support.countStart()
+            if model.mcp.configuration.enabled {
+                Task { await model.mcp.apply(model.mcp.configuration, to: model) }
+            }
+        }
         _model = State(wrappedValue: model)
     }
 

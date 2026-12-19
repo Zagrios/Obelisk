@@ -115,6 +115,17 @@ final class CloudModel<Store: InstallationStorefront> {
         answer(game, decision: question.decisionId, choice: choice)
     }
 
+    /// Answers `game`'s Cloud question with `choice`, when it is still the
+    /// question shown and offers that choice. Returns whether it was sent.
+    @discardableResult
+    func answer(_ game: Store.GameID, decisionId: UInt64?, choice: CloudChoice) -> Bool {
+        guard account != nil, !promptBusy, let sync, sync.game == game, let question,
+              question.choices.contains(choice) else { return false }
+        if let decisionId, decisionId != question.decisionId { return false }
+        answer(game, decision: question.decisionId, choice: choice)
+        return true
+    }
+
     /// Cancels `game`'s launch check still in progress.
     func cancelSynchronization(for game: Store.GameID) {
         guard canCancelSynchronization(for: game), let sync else { return }

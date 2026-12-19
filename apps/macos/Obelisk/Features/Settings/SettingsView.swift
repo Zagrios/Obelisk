@@ -69,6 +69,9 @@ struct SettingsView: View {
                             }
                         }
                     }
+                    GamePageSection(title: L10n.string("ui.settings.mcp.title")) {
+                        MCPSettingsView(model: model)
+                    }
                     GamePageSection(title: L10n.string("ui.settings.updates")) {
                         ObeliskCard {
                             installUpdates

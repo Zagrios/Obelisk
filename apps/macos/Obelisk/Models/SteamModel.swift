@@ -564,6 +564,18 @@ final class SteamModel {
         }
     }
 
+    /// Read a game's catalog data without changing the page shown in the window.
+    func gameDetails(for game: SteamGame) async throws -> SteamGameDetails {
+        guard let session, transport != nil else {
+            throw SteamError.Failure(reason: "backend.steam.runtime.invalidSession")
+        }
+        return try await session.details(appId: game.appId, language: language)
+    }
+
+    func gameNews(for game: SteamGame) async throws -> [SteamNews] {
+        try await loadNews(game.appId)
+    }
+
     func refresh() {
         guard let session, transport != nil, !isLoadingGames else { return }
         let current = generation
