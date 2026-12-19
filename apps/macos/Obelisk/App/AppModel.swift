@@ -73,6 +73,7 @@ final class AppModel {
 
     /// The last library of every storefront account.
     @ObservationIgnored let libraryCache: LibraryCache
+    let mcp: MCPPreferences
     @ObservationIgnored private let defaults: UserDefaults
 
     /// The test host's models register no overlay shortcut, open no overlay
@@ -90,6 +91,7 @@ final class AppModel {
          overlay: GameOverlayEnvironment = AppIdentity.isTestHost ? .inert : .live) {
         libraryDirectory = directory.path
         self.defaults = defaults
+        self.mcp = MCPPreferences(defaults: defaults)
         appearance = AppAppearance(rawValue: defaults.string(forKey: "appearance") ?? "system") ?? .system
         language = AppLanguage(defaults: defaults, domain: defaultsDomain)
         updatesGamesAutomatically = defaults.object(forKey: Self.automaticUpdatesKey) as? Bool ?? true

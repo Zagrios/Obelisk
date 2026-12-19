@@ -8,3 +8,4 @@ xcuserdata/
 .build/
 /apps/macos/Config/Signing.local.xcconfig
 /.claude/settings.local.json
+/ssot/

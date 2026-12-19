@@ -38,6 +38,10 @@ mod cloud;
 #[cfg(test)]
 mod depots_tests;
 mod installed_app;
+mod workshop;
+
+#[cfg(test)]
+pub(crate) use workshop::LegacyTestResponse;
 
 use build::{Kept, PreparedDepot, Selection};
 use build_choice::{Licensed, MacKey, OwnedApp, mac_program};
@@ -236,6 +240,9 @@ pub struct Client {
     downloads: Transfers<TransferProgress>,
     /// The session's own token, to ask Steam for web access tokens.
     refresh_token: String,
+    /// In-memory legacy Workshop HTTP answers in tests.
+    #[cfg(test)]
+    legacy_test: Mutex<Option<workshop::LegacyTestResponse>>,
 }
 
 impl Client {
@@ -302,9 +309,10 @@ impl Client {
             build_choice: BuildChoice::default(),
             downloads: Transfers::default(),
             refresh_token,
+            #[cfg(test)]
+            legacy_test: Mutex::new(None),
         }
     }
-
     /// Signs the account's UI session in, showing it as `status` says.
     pub async fn connect(
         account_name: &str,

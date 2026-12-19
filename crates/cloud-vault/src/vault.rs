@@ -114,6 +114,18 @@ pub struct Vault {
     _lock: File,
 }
 
+/// The save versions a scope's Cloud archive holds, read without taking a
+/// lock or changing files. Each manifest is a complete set of saves.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ArchivedVersions {
+    /// Last upload confirmed with the storefront.
+    pub cloud: Option<RemoteView>,
+    /// The latest local set the archive knows.
+    pub local: Option<Manifest>,
+    /// The set an upload left pending for a later sync.
+    pub pending: Option<Manifest>,
+}
+
 /// What one scope's journal says about its Cloud saves, read without taking
 /// any lock. It can be one write behind a vault that is open elsewhere.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -174,6 +186,24 @@ pub fn peek(root: &std::path::Path, scope: impl Into<StoreScope>) -> Result<Summ
     })
 }
 
+/// Reads `scope`'s archived save versions without taking a lock or creating
+/// anything. A missing journal has no versions.
+pub fn archived_versions(
+    root: &std::path::Path,
+    scope: impl Into<StoreScope>,
+) -> Result<ArchivedVersions> {
+    let scope = scope.into();
+    let state = disk::read::<State>(&scope.directory(root)?.join("state.json"))?;
+    let Some(state) = state else {
+        return Ok(ArchivedVersions::default());
+    };
+    state.validate(&scope)?;
+    Ok(ArchivedVersions {
+        cloud: state.baseline,
+        local: state.local,
+        pending: state.pending.map(|pending| pending.desired),
+    })
+}
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

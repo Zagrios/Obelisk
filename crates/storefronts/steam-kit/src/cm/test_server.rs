@@ -50,11 +50,22 @@ impl TestServer {
 
     /// Answers `request` as Steam does, addressing its job.
     pub(super) async fn reply(&mut self, request: &Packet, kind: u32, body: &impl Message) {
+        self.reply_result(request, kind, 1, body).await;
+    }
+
+    /// Answers `request` with an explicit EResult.
+    pub(super) async fn reply_result(
+        &mut self,
+        request: &Packet,
+        kind: u32,
+        result: i32,
+        body: &impl Message,
+    ) {
         self.send(
             kind,
             proto::Header {
                 job_target: request.header.job_source,
-                result: Some(1),
+                result: Some(result),
                 ..Default::default()
             },
             &body.encode_to_vec(),
