@@ -140,13 +140,29 @@ fn the_profile_s_dxmt_options_follow_obelisk_s_own_so_that_its_value_of_a_key_wi
 #[test]
 fn only_the_game_starts_from_its_bundle_and_wine_s_own_commands_do_not() {
     let (_directory, root) = installation();
-    let config = crate::wine::tests::config(&root);
+    let config = recording_runtime(&root);
     let unix = config.runtime.join(WINE_UNIX);
     fs::create_dir_all(&unix).unwrap();
     fs::write(unix.join("wine"), "loader").unwrap();
 
-    assert!(!environment(&config).contains_key(GAME_BUNDLE_VARIABLE));
+    let mut environment = environment(&config);
+    assert!(!environment.contains_key(GAME_BUNDLE_VARIABLE));
     assert!(!config.prefix.join(GAME_BUNDLE).exists());
+
+    // The game's environment, as its launch set it.
+    environment.insert(GAME_BUNDLE_VARIABLE.into(), "/Game.app".into());
+    let program = root.join("game/Game.exe");
+    let quit = config
+        .adapter()
+        .quit_command(&config, &environment, Some(&program), 7)
+        .unwrap();
+    for command in [quit, backtrace_command(&config, &environment)] {
+        assert!(
+            command
+                .get_envs()
+                .all(|(name, _)| name != GAME_BUNDLE_VARIABLE)
+        );
+    }
 }
 
 #[test]

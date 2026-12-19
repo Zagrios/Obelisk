@@ -779,6 +779,37 @@ pub(crate) fn carries(config: &Config, dll: &str) -> bool {
     config.settings.engine != Engine::Linux && macos::carries(config, dll)
 }
 
+/// The command printing the backtrace of every thread of `config`'s game,
+/// which runs with `environment`; only on Rosetta's Wine.
+pub(crate) fn backtrace_command(
+    config: &Config,
+    environment: &HashMap<String, String>,
+) -> Option<Command> {
+    (config.settings.engine == Engine::Rosetta)
+        .then(|| macos::backtrace_command(config, environment))
+}
+
+/// Runs `command` to its end, its output written to `file`, which only the
+/// player reads, as the game's log. winedbg is never killed: Wine ends what
+/// a debugger was attached to when the debugger goes, so the game would go
+/// with it. Stopping the game ends every process of the prefix, winedbg too.
+pub(crate) fn backtrace(mut command: Command, file: &Path) -> Result<(), Error> {
+    use std::os::unix::fs::OpenOptionsExt;
+    // An older file would keep its own mode.
+    let _ = fs::remove_file(file);
+    let output = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(file)?;
+    command
+        .stdin(Stdio::null())
+        .stdout(output.try_clone()?)
+        .stderr(output)
+        .status()?;
+    Ok(())
+}
+
 /// Deletes the prefixes of the uninstalled Windows installation `install`,
 /// as Steam deletes a Proton prefix, and its launch settings. All engines'
 /// prefixes go, whichever ran the game last. A missing prefix is already gone; a link in

@@ -906,8 +906,13 @@ async fn run_game<L: Launch>(
         });
     }
     let watching = launch.watch(&host, session);
+    // A game frozen in Rosetta's Wine leaves the backtrace of its threads.
+    let freeze = wine
+        .filter(|_| started)
+        .and_then(|wine| crate::freeze::watch(wine, &launched.environment));
     let began = Instant::now();
     let status = game.exit().await;
+    drop(freeze);
     let seconds = began.elapsed().as_secs();
     let exit = status.code().unwrap_or(-1);
     drop(input);

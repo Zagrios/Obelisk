@@ -203,6 +203,12 @@ fn of_installation(log: &Path, install: &Path, extension: &str) -> PathBuf {
     log.with_extension(name)
 }
 
+/// The backtrace of every thread of the game logging to `log`, taken the
+/// last time it froze.
+pub(crate) fn backtrace(log: &Path) -> PathBuf {
+    log.with_extension("backtrace.log")
+}
+
 /// The report of Steam launch `run` of `app_id`, in `folder`.
 pub(crate) fn launch_report(folder: &Path, app_id: u32, run: uuid::Uuid) -> PathBuf {
     report(folder, REPORTS[0], app_id, run)
@@ -258,7 +264,7 @@ fn game_files(home: &Path, game: Game<'_>) -> Vec<PathBuf> {
     }
     if let Some((build, _)) = played {
         let log = game_log(home, game, build);
-        let logs = [previous_log(&log), input_log(&log)];
+        let logs = [previous_log(&log), input_log(&log), backtrace(&log)];
         files.extend(
             std::iter::once(log)
                 .chain(logs)
