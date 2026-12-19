@@ -559,7 +559,7 @@ impl Account {
             puid,
             xuid,
             username,
-        } = oauth_identity(tokens, &claim, &player);
+        } = oauth_identity(tokens, claim, player);
         self.save_oauth_tokens(tokens, &puid, &xuid, None)?;
         self.save_oauth_user(&user);
         self.tokens

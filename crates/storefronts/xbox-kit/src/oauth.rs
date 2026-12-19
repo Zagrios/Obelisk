@@ -291,13 +291,13 @@ mod tests {
             refresh_answer(400, json!({"error": "invalid_client"})),
             Err(XboxError::Protocol)
         ));
-        assert!(matches!(
+        assert!(
             refresh_answer(
                 200,
                 json!({"access_token": "a", "refresh_token": "r", "expires_in": 3600})
-            ),
-            Ok(_)
-        ));
+            )
+            .is_ok()
+        );
     }
 
     #[test]
