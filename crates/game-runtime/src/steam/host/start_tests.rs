@@ -17,6 +17,7 @@ fn fixture(root: &std::path::Path) -> (Config, files::Prepared) {
         diagnostics: root.into(),
         steam_api: Some(root.join("libsteam_api.dylib")),
         wine: None,
+        workshop: None,
         home: root.into(),
         app_id: 42,
         cloud_save_roots: vec![],

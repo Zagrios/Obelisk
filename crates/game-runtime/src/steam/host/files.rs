@@ -130,6 +130,46 @@ impl Prepared {
         self.storage = Some(storage.clone());
         Ok(())
     }
+    /// Projects Obelisk's shared Steam Workshop directory read-only into the
+    /// host's `steamapps/workshop` so `steamclient.dylib` reports installed
+    /// Workshop items through `ISteamUGC` without ever mutating them.
+    pub fn enable_workshop(&self, workshop_root: &Path) -> Result<(), Error> {
+        use std::io::Write;
+        if !workshop_root.is_dir() {
+            return Ok(());
+        }
+        let target = workshop_root
+            .canonicalize()
+            .unwrap_or_else(|_| workshop_root.to_path_buf());
+        let steamapps = self.steam_directory().join("steamapps");
+        private_directory(&steamapps)?;
+        let link = steamapps.join("workshop");
+        match fs::symlink_metadata(&link) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                let _ = fs::remove_file(&link);
+            }
+            Ok(_) => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(Error::Storage),
+        }
+        std::os::unix::fs::symlink(&target, &link)?;
+        let mut rules = String::new();
+        for ancestor in target.ancestors().skip(1) {
+            rules.push_str(&format!(
+                "\n(allow file-read-metadata (literal {}))",
+                quote(ancestor)?
+            ));
+        }
+        rules.push_str(&format!(
+            "\n(allow file-read* (subpath {}))\n",
+            quote(&target)?
+        ));
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&self.profile)?
+            .write_all(rules.as_bytes())?;
+        Ok(())
+    }
     pub fn consumer_environment(&self, service: &str) -> std::collections::HashMap<String, String> {
         let mut environment: std::collections::HashMap<_, _> =
             self.endpoints.iter().cloned().collect();
@@ -385,6 +425,7 @@ mod atomic_tests {
             diagnostics: root.join("logs"),
             steam_api: None,
             wine: None,
+            workshop: None,
             home,
             app_id: 42,
             cloud_save_roots: vec![],
@@ -503,6 +544,7 @@ mod atomic_tests {
             diagnostics: root.path().join("logs"),
             steam_api: None,
             wine: None,
+            workshop: None,
             home: root.path().join("home"),
             app_id: 42,
             cloud_save_roots: vec![],

@@ -58,6 +58,8 @@ const HOME: &str = "/home/user";
 const SESSION: &str = "/run/obelisk-session";
 /// The runtime's Steam folder, where linux64 holds Valve's Linux steamclient.
 const STEAM: &str = "/opt/steam";
+/// Where the guest sees downloaded Steam Workshop content, read-only.
+pub(crate) const WORKSHOP: &str = "/opt/workshop";
 /// The runtime's guest libraries.
 const LIBRARIES: &str = "/opt/obelisk";
 /// The library that gives Valve's steamclient the macOS pid of its process.
@@ -648,6 +650,17 @@ impl Guest {
             return guest;
         }
         guest.binds.push((STEAM, config.runtime.join("steam")));
+        if let Some(workshop) = config
+            .prefix
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::parent)
+            .map(crate::steam::workshop::workshop_root)
+            .filter(|path| path.is_dir())
+        {
+            let target = workshop.canonicalize().unwrap_or(workshop);
+            guest.binds.push((WORKSHOP, target));
+        }
         let libraries = config.runtime.join("guest");
         if libraries.join(HOST_PID).is_file() {
             guest.binds.push((LIBRARIES, libraries));

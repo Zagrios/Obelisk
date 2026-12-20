@@ -1141,6 +1141,78 @@ final class SteamModel {
         WebPageStart(url: GameOverlayController.storeSearchURL(query), cookies: await webCookies())
     }
 
+    /// Whether `game` supports Steam Workshop according to Steam's library
+    /// metadata or PICS app info.
+    func hasWorkshop(_ game: SteamGame) -> Bool {
+        game.hasWorkshop || libraryArtwork.workshopApps.contains(game.appId)
+    }
+
+    /// Opens the game's Steam Workshop (or a specific item) in a signed-in
+    /// browser sheet.
+    func workshopPage(appId: UInt32, itemId: UInt64? = nil) async -> WebPageStart {
+        let urlString: String
+        if let itemId {
+            urlString = "https://steamcommunity.com/sharedfiles/filedetails/?id=\(itemId)"
+        } else {
+            urlString = "https://steamcommunity.com/app/\(appId)/workshop/"
+        }
+        let url = URL(string: urlString) ?? GameOverlayController.storeURL(appId: appId)
+        return WebPageStart(url: url, cookies: await webCookies())
+    }
+
+    func workshopSubscribed(appId: UInt32) async throws -> [WorkshopItemInfo] {
+        guard let session else { throw SteamError.Failure(reason: "backend.steam.runtime.invalidSession") }
+        return try await session.workshopSubscribed(appId: appId, libraryDir: directory.path)
+    }
+
+    func workshopBrowse(
+        appId: UInt32,
+        search: String,
+        sort: WorkshopSortOrder,
+        page: UInt32
+    ) async throws -> WorkshopBrowsePage {
+        guard let session else { throw SteamError.Failure(reason: "backend.steam.runtime.invalidSession") }
+        return try await session.workshopBrowse(
+            appId: appId,
+            search: search,
+            sort: sort,
+            page: page,
+            libraryDir: directory.path
+        )
+    }
+
+    func workshopItemDetails(appId: UInt32, ids: [UInt64]) async throws -> [WorkshopItemInfo] {
+        guard let session else { throw SteamError.Failure(reason: "backend.steam.runtime.invalidSession") }
+        return try await session.workshopItemDetails(
+            appId: appId,
+            publishedFileIds: ids,
+            libraryDir: directory.path
+        )
+    }
+
+    func workshopSubscribe(appId: UInt32, itemId: UInt64) async throws -> WorkshopItemInfo {
+        guard let session else { throw SteamError.Failure(reason: "backend.steam.runtime.invalidSession") }
+        return try await session.workshopSubscribe(
+            appId: appId,
+            publishedFileId: itemId,
+            libraryDir: directory.path
+        )
+    }
+
+    func workshopUnsubscribe(appId: UInt32, itemId: UInt64) async throws {
+        guard let session else { throw SteamError.Failure(reason: "backend.steam.runtime.invalidSession") }
+        try await session.workshopUnsubscribe(
+            appId: appId,
+            publishedFileId: itemId,
+            libraryDir: directory.path
+        )
+    }
+
+    func workshopSync(appId: UInt32) async throws -> WorkshopSyncSummary {
+        guard let session else { throw SteamError.Failure(reason: "backend.steam.runtime.invalidSession") }
+        return try await session.workshopSync(appId: appId, libraryDir: directory.path)
+    }
+
     nonisolated static func cookie(_ cookie: SteamWebCookie) -> HTTPCookie? {
         var properties: [HTTPCookiePropertyKey: Any] = [
             .domain: cookie.domain, .path: "/", .name: cookie.name, .value: cookie.value, .secure: "TRUE",

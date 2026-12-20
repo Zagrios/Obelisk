@@ -16,6 +16,7 @@ pub mod content;
 pub mod host;
 pub(crate) mod launch;
 mod windows;
+pub mod workshop;
 pub use launch::serve;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,9 +209,17 @@ pub fn prepare(
     let home = &locations.home;
     let install = Path::new(&receipt.directory);
     let app_id = receipt.product.app_id;
+    let workshop_root = workshop::workshop_root(&locations.library);
     let (wine, target, steam_api) = match windows {
         Some(windows) => {
-            let wine = windows.ready(locations, target, &windows::Prefix { install })?;
+            let wine = windows.ready(
+                locations,
+                target,
+                &windows::Prefix {
+                    install,
+                    workshop: &workshop_root,
+                },
+            )?;
             let launched = windows::target(&wine, &receipt.wine_game(), target, home)?;
             (Some(wine), launched, None)
         }
@@ -243,6 +252,7 @@ pub fn prepare(
             steam_api,
             home: home.clone(),
             wine,
+            workshop: Some(workshop_root),
         },
         cloud: Some(cloud),
         target,

@@ -60,6 +60,15 @@ pub fn serve(
     }
     let client = engine.user(user, pipe)?;
     let friends = engine.friends(user, pipe)?;
+    // Disable Steam's background content/Workshop download scheduler in this
+    // sandboxed host (whose Seatbelt profile denies writes outside userdata
+    // and appcache). Without this, subscribed Workshop items trigger an
+    // infinite SchedulerThink -> CWorkshopDownloadJob -> "Staging folder not
+    // writable" retry loop that saturates a CPU core in IPC:CSteamEngine.
+    let app_manager = engine.app_manager(user, pipe).ok();
+    if let Some(ref manager) = app_manager {
+        let _ = manager.set_downloading_enabled(false);
+    }
     let mut token = Zeroizing::new(credentials.refresh_token.as_bytes().to_vec());
     token.push(0);
     let mut account = Zeroizing::new(credentials.account_name.as_bytes().to_vec());
@@ -160,6 +169,9 @@ pub fn serve(
             }
             if online && !authenticated {
                 authenticated = true;
+                if let Some(ref manager) = app_manager {
+                    let _ = manager.set_downloading_enabled(false);
+                }
                 emit(output, &Event::Authenticated {})?;
                 client.request_ticket(app)?;
                 if std::env::var_os("OBELISK_STORAGE_METADATA").is_some() {

@@ -63,6 +63,9 @@ pub struct Config {
     /// host's client reads to tell the game which of its DLC are installed.
     #[serde(default)]
     pub installed: Option<Installed>,
+    /// Shared read-only Steam Workshop root (`<library>/SteamWorkshop/steamapps/workshop`).
+    #[serde(default)]
+    pub workshop: Option<PathBuf>,
 }
 
 /// Where the pinned Steam client keeps its files under the `HOME` it runs
@@ -168,6 +171,9 @@ impl Startup {
         // Nor does a manifest that cannot be written stop the game: it only
         // finds none of its DLC installed.
         let _ = prepared.enable_library(config.app_id, config.installed.as_ref(), id);
+        if let Some(workshop) = &config.workshop {
+            let _ = prepared.enable_workshop(workshop);
+        }
         self.check_cancelled()?;
         let service = format!(
             "com.zagrios.obelisk.discovery.{}",

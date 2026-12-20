@@ -88,6 +88,11 @@ pub trait Network: Send + Sync + 'static {
         control: Arc<Control>,
         idle: &super::IdleGuard,
     ) -> Result<(), steam_cloud::Failure>;
+    /// Synchronizes any subscribed Steam Workshop items for `app_id` into
+    /// `<library>/SteamWorkshop` before launch. Non-fatal if unreachable.
+    fn sync_workshop<'a>(&'a self, _library: &'a Path, _app_id: u32) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
 }
 
 impl Network for steam_kit::client::Client {
@@ -195,6 +200,16 @@ impl Network for steam_kit::client::Client {
         idle: &super::IdleGuard,
     ) -> Result<(), steam_cloud::Failure> {
         steam_cloud::maintain(config, credentials, control, idle)
+    }
+    fn sync_workshop<'a>(&'a self, library: &'a Path, app_id: u32) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let cancel = CancelToken::new();
+            if let Err(error) =
+                super::workshop::sync_subscribed(self, library, app_id, &cancel).await
+            {
+                eprintln!("obelisk-workshop: pre-launch sync for app {app_id} skipped: {error}");
+            }
+        })
     }
 }
 
@@ -339,6 +354,12 @@ impl<N: Network> installations::Content<Steam> for Content<N> {
                 .windows_for_launch(&self.locations, super::Error::StartFailed.to_string())
                 .await?
                 .map_err(|error| failed(super::Error::from(error)))?;
+            // Sync any subscribed Steam Workshop items before handing off to
+            // the supervisor so `obelisk-steam-host` and the game immediately
+            // see the latest mods on startup.
+            self.network
+                .sync_workshop(&self.locations.library, receipt.product.app_id)
+                .await;
             admission
                 .hand_off(Handover {
                     locations: self.locations.clone(),

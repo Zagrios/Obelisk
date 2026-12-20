@@ -210,15 +210,20 @@ pub struct SteamGame {
     pub icon_hash: String,
     pub last_played: u64,
     pub playtime_minutes: u32,
+    #[serde(default)]
+    #[uniffi(default = false)]
+    pub has_workshop: bool,
 }
 impl From<client::OwnedGame> for SteamGame {
     fn from(game: client::OwnedGame) -> Self {
+        let has_workshop = game.has_workshop();
         Self {
             app_id: game.app_id,
             name: game.name,
             icon_hash: game.icon_hash,
             last_played: game.last_played,
             playtime_minutes: game.playtime_minutes,
+            has_workshop,
         }
     }
 }
@@ -229,6 +234,27 @@ pub struct SteamGamePlatforms {
     /// Nil when PICS did not return the game.
     #[uniffi(default = None)]
     pub artwork: Option<SteamGameArtwork>,
+    /// Whether PICS declares Steam Workshop support for this app.
+    #[uniffi(default = false)]
+    pub has_workshop: bool,
+}
+
+/// Checks whether a cached PICS JSON document declares Steam Workshop support.
+pub(crate) fn pics_has_workshop(pics: &serde_json::Value) -> bool {
+    let root = pics.get("appinfo").unwrap_or(pics);
+    let has_cat_30 = root
+        .get("common")
+        .and_then(|c| c.get("category"))
+        .and_then(|cat| cat.get("category_30"))
+        .and_then(serde_json::Value::as_str)
+        == Some("1");
+    let has_depot = root
+        .get("depots")
+        .and_then(|d| d.get("workshopdepot"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(|s| s.parse::<u32>().ok())
+        .is_some_and(|id| id != 0);
+    has_cat_30 || has_depot
 }
 /// A game's library artwork, each image's path under the game's store assets.
 #[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
@@ -501,6 +527,7 @@ impl SteamSession {
                     .pics
                     .as_ref()
                     .map(|pics| artwork::library_artwork(pics, &language).into()),
+                has_workshop: game.pics.as_ref().is_some_and(pics_has_workshop),
             })
             .collect();
         if let Some(library) = &self.library {
@@ -557,6 +584,271 @@ impl SteamSession {
                 })
             })
             .collect())
+    }
+
+    /// Lists every Steam Workshop item the signed-in account is subscribed to
+    /// for `app_id`, enriched with local install and update status.
+    pub async fn workshop_subscribed(
+        &self,
+        app_id: u32,
+        library_dir: String,
+    ) -> Result<Vec<WorkshopItemInfo>, SteamError> {
+        let items = self.client().subscribed_workshop_items(app_id).await?;
+        let library = Path::new(&library_dir);
+        let installed = steam::workshop::installed_items(library, app_id);
+        Ok(items
+            .into_iter()
+            .map(|item| {
+                let id = item.published_file_id;
+                map_workshop_item(item, app_id, library, true, installed.get(&id))
+            })
+            .collect())
+    }
+
+    /// Browses or searches the Steam Workshop catalog for `app_id`, marking
+    /// items the account is already subscribed to or has downloaded locally.
+    pub async fn workshop_browse(
+        &self,
+        app_id: u32,
+        search: String,
+        sort: WorkshopSortOrder,
+        page: u32,
+        library_dir: String,
+    ) -> Result<WorkshopBrowsePage, SteamError> {
+        let client = self.client();
+        let browse = client
+            .browse_workshop(app_id, &search, sort.into(), page.max(1), 24)
+            .await?;
+        let subscribed_ids: std::collections::HashSet<u64> = client
+            .subscribed_workshop_items(app_id)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|item| item.published_file_id)
+            .collect();
+        let library = Path::new(&library_dir);
+        let installed = steam::workshop::installed_items(library, app_id);
+        Ok(WorkshopBrowsePage {
+            total: browse.total,
+            items: browse
+                .items
+                .into_iter()
+                .map(|item| {
+                    let id = item.published_file_id;
+                    let is_subscribed = subscribed_ids.contains(&id);
+                    map_workshop_item(item, app_id, library, is_subscribed, installed.get(&id))
+                })
+                .collect(),
+        })
+    }
+
+    /// Fetches full details for specific Workshop item IDs (such as
+    /// dependencies of an item).
+    pub async fn workshop_item_details(
+        &self,
+        app_id: u32,
+        published_file_ids: Vec<u64>,
+        library_dir: String,
+    ) -> Result<Vec<WorkshopItemInfo>, SteamError> {
+        if published_file_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let client = self.client();
+        let items = client
+            .workshop_item_details(app_id, &published_file_ids)
+            .await?;
+        let subscribed_ids: std::collections::HashSet<u64> = client
+            .subscribed_workshop_items(app_id)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|item| item.published_file_id)
+            .collect();
+        let library = Path::new(&library_dir);
+        let installed = steam::workshop::installed_items(library, app_id);
+        Ok(items
+            .into_iter()
+            .map(|item| {
+                let id = item.published_file_id;
+                let is_subscribed = subscribed_ids.contains(&id);
+                map_workshop_item(item, app_id, library, is_subscribed, installed.get(&id))
+            })
+            .collect())
+    }
+
+    /// Subscribes to `published_file_id` on Steam and immediately downloads it
+    /// into Obelisk's Workshop directory so it is ready on next launch.
+    pub async fn workshop_subscribe(
+        &self,
+        app_id: u32,
+        published_file_id: u64,
+        library_dir: String,
+    ) -> Result<WorkshopItemInfo, SteamError> {
+        let client = self.client();
+        client.subscribe_workshop(app_id, published_file_id).await?;
+        let details = client
+            .workshop_item_details(app_id, &[published_file_id])
+            .await?;
+        let item = details
+            .into_iter()
+            .next()
+            .ok_or_else(|| SteamError::Failure {
+                reason: "Workshop item not found".into(),
+            })?;
+        let library = Path::new(&library_dir);
+        let cancel = obelisk_core::transfer::CancelToken::new();
+        let entry =
+            steam::workshop::download_item(&client, library, app_id, &item, &cancel).await?;
+        Ok(map_workshop_item(item, app_id, library, true, Some(&entry)))
+    }
+
+    /// Unsubscribes from `published_file_id` on Steam and deletes its local
+    /// Workshop files and manifest entry.
+    pub async fn workshop_unsubscribe(
+        &self,
+        app_id: u32,
+        published_file_id: u64,
+        library_dir: String,
+    ) -> Result<(), SteamError> {
+        self.client()
+            .unsubscribe_workshop(app_id, published_file_id)
+            .await?;
+        let _ = steam::workshop::remove_item(Path::new(&library_dir), app_id, published_file_id);
+        Ok(())
+    }
+
+    /// Downloads any missing or updated subscribed Workshop items for `app_id`
+    /// and cleans up items the account is no longer subscribed to.
+    pub async fn workshop_sync(
+        &self,
+        app_id: u32,
+        library_dir: String,
+    ) -> Result<WorkshopSyncSummary, SteamError> {
+        let client = self.client();
+        let cancel = obelisk_core::transfer::CancelToken::new();
+        let summary =
+            steam::workshop::sync_subscribed(&client, Path::new(&library_dir), app_id, &cancel)
+                .await?;
+        Ok(WorkshopSyncSummary {
+            app_id: summary.app_id,
+            subscribed_count: summary.subscribed_count,
+            installed_count: summary.installed_count,
+            downloaded_count: summary.downloaded_count,
+            updated_count: summary.updated_count,
+            removed_count: summary.removed_count,
+            failed_count: summary.failed_count,
+        })
+    }
+}
+
+/// Sort order for browsing the Steam Workshop catalog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum WorkshopSortOrder {
+    Trending,
+    MostSubscribed,
+    TopRated,
+    MostRecent,
+}
+
+impl From<WorkshopSortOrder> for client::WorkshopSort {
+    fn from(order: WorkshopSortOrder) -> Self {
+        match order {
+            WorkshopSortOrder::Trending => Self::Trending,
+            WorkshopSortOrder::MostSubscribed => Self::MostSubscribed,
+            WorkshopSortOrder::TopRated => Self::TopRated,
+            WorkshopSortOrder::MostRecent => Self::MostRecent,
+        }
+    }
+}
+
+/// A single Steam Workshop item with catalog metadata and local install state.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct WorkshopItemInfo {
+    pub published_file_id: u64,
+    pub app_id: u32,
+    pub title: String,
+    pub description: String,
+    pub short_description: String,
+    pub preview_url: String,
+    pub file_size: u64,
+    pub time_created: u32,
+    pub time_updated: u32,
+    pub subscriptions: u32,
+    pub favorited: u32,
+    pub views: u32,
+    pub vote_score: f32,
+    pub votes_up: u32,
+    pub votes_down: u32,
+    pub tags: Vec<String>,
+    pub dependencies: Vec<u64>,
+    pub preview_images: Vec<String>,
+    pub is_subscribed: bool,
+    pub is_installed: bool,
+    pub needs_update: bool,
+    pub local_path: Option<String>,
+}
+
+/// One page of Steam Workshop browse results.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct WorkshopBrowsePage {
+    pub total: u32,
+    pub items: Vec<WorkshopItemInfo>,
+}
+
+/// Summary returned after syncing a game's subscribed Workshop items.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct WorkshopSyncSummary {
+    pub app_id: u32,
+    pub subscribed_count: u32,
+    pub installed_count: u32,
+    pub downloaded_count: u32,
+    pub updated_count: u32,
+    pub removed_count: u32,
+    pub failed_count: u32,
+}
+
+fn map_workshop_item(
+    item: client::WorkshopItem,
+    app_id: u32,
+    library: &Path,
+    is_subscribed: bool,
+    installed: Option<&steam::workshop::InstalledWorkshopItem>,
+) -> WorkshopItemInfo {
+    let is_installed = installed.is_some();
+    let needs_update = installed.is_some_and(|entry| entry.needs_update(&item));
+    let local_path = is_installed.then(|| {
+        steam::workshop::item_directory(library, app_id, item.published_file_id)
+            .to_string_lossy()
+            .into_owned()
+    });
+    let file_size = if item.file_size > 0 {
+        item.file_size
+    } else {
+        installed.map_or(0, |entry| entry.size_bytes)
+    };
+    WorkshopItemInfo {
+        published_file_id: item.published_file_id,
+        app_id: if item.app_id != 0 { item.app_id } else { app_id },
+        title: item.title,
+        description: item.description,
+        short_description: item.short_description,
+        preview_url: item.preview_url,
+        file_size,
+        time_created: item.time_created,
+        time_updated: item.time_updated,
+        subscriptions: item.subscriptions,
+        favorited: item.favorited,
+        views: item.views,
+        vote_score: item.vote_score,
+        votes_up: item.votes_up,
+        votes_down: item.votes_down,
+        tags: item.tags,
+        dependencies: item.dependencies,
+        preview_images: item.preview_images,
+        is_subscribed,
+        is_installed,
+        needs_update,
+        local_path,
     }
 }
 

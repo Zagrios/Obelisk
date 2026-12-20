@@ -19,6 +19,7 @@ impl Fixture {
             home: root.path().join("home"),
             steam_api: Some(root.path().join("libsteam_api.dylib")),
             wine: None,
+            workshop: None,
             app_id: 42,
         };
         fs::create_dir_all(&config.helpers).unwrap();
@@ -322,6 +323,7 @@ fn downloaded_runtime_loads_without_steam_installation_access() {
         home: root.path().join("home"),
         steam_api: None,
         wine: None,
+        workshop: None,
         app_id: 0,
     };
     let directory = prepare(&config, &AtomicBool::new(false)).unwrap();

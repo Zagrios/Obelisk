@@ -186,7 +186,12 @@ fn a_steam_installation_lists_the_steps_of_its_install_scripts() {
 
     use wine::Storefront;
     assert_eq!(
-        Prefix { install: &install }.prerequisites().unwrap(),
+        Prefix {
+            install: &install,
+            workshop: Path::new(""),
+        }
+        .prerequisites()
+        .unwrap(),
         [wine::Prerequisite {
             id:
                 r"HKEY_LOCAL_MACHINE\Software\Valve\Steam\Apps\CommonRedist\vcredist\2022\x64 14.51"
@@ -194,7 +199,15 @@ fn a_steam_installation_lists_the_steps_of_its_install_scripts() {
             programs: vec![(redist.join("VC_redist.x64.exe"), "/q /norestart".into())],
         }]
     );
-    assert_eq!(Prefix { install: &root }.prerequisites().unwrap(), []);
+    assert_eq!(
+        Prefix {
+            install: &root,
+            workshop: Path::new("")
+        }
+        .prerequisites()
+        .unwrap(),
+        []
+    );
 }
 
 #[test]
@@ -219,7 +232,7 @@ fn a_tropico_script_runs_once_only_when_the_installer_belongs_to_the_game() {
             .ready(
                 &locations,
                 &target(&install.join("Game.exe"), &[]),
-                &Prefix { install: &install },
+                &Prefix { install: &install, workshop: &install },
             )
             .unwrap();
     };
@@ -407,7 +420,7 @@ fn a_prefix_gets_fresh_steam_libraries_even_when_the_older_copies_are_read_only(
 
     let (_directory, root) = installation();
     let config = config(&root);
-    let prefix = Prefix { install: &root };
+    let prefix = Prefix { install: &root, workshop: &root };
     let source = config.runtime.join("steam");
     let copies = config.prefix.join("drive_c/Program Files (x86)/Steam");
     fs::create_dir_all(&source).unwrap();
@@ -433,7 +446,7 @@ fn a_missing_steam_library_in_voile_is_reported_before_changing_the_prefix() {
     fs::create_dir_all(&source).unwrap();
     fs::write(source.join(CLIENTS[0]), "available").unwrap();
     assert!(matches!(
-        (Prefix { install: &root }).furnish(&config),
+        (Prefix { install: &root, workshop: &root }).furnish(&config),
         Err(Error::WineIncomplete)
     ));
     assert!(!config.prefix.exists());

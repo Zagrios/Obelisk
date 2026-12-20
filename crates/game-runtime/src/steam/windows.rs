@@ -23,6 +23,7 @@ const GAME_ENVIRONMENT: &[&str] = &[
 /// What Steam adds to the prefix of the installation in `install`.
 pub(super) struct Prefix<'a> {
     pub install: &'a Path,
+    pub workshop: &'a Path,
 }
 
 impl wine::Storefront for Prefix<'_> {
@@ -71,7 +72,8 @@ impl wine::Storefront for Prefix<'_> {
     }
 
     /// Places Valve's steamclient libraries where the prefix's registry
-    /// points steam_api.
+    /// points steam_api, and projects downloaded Steam Workshop content into
+    /// `Steam/steamapps/workshop` when present.
     fn furnish(&self, config: &wine::Config) -> Result<(), Error> {
         let libraries = config.runtime.join("steam");
         for name in CLIENTS {
@@ -93,6 +95,34 @@ impl wine::Storefront for Prefix<'_> {
             let source = libraries.join(name);
             let destination = steam.join(name);
             crate::files::copy_library(&source, &destination)?;
+        }
+        if self.workshop.is_dir() {
+            let steamapps = steam.join("steamapps");
+            fs::create_dir_all(&steamapps)?;
+            let link = steamapps.join("workshop");
+            let target = match config.settings.engine {
+                wine::Engine::Rosetta => self
+                    .workshop
+                    .canonicalize()
+                    .unwrap_or_else(|_| self.workshop.to_path_buf()),
+                _ => std::path::PathBuf::from(wine::linux_engine::WORKSHOP),
+            };
+            let needs_link = match fs::symlink_metadata(&link) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    if fs::read_link(&link).ok().as_deref() == Some(target.as_path()) {
+                        false
+                    } else {
+                        let _ = fs::remove_file(&link);
+                        true
+                    }
+                }
+                Ok(_) => false,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+                Err(_) => false,
+            };
+            if needs_link {
+                let _ = std::os::unix::fs::symlink(&target, &link);
+            }
         }
         Ok(())
     }

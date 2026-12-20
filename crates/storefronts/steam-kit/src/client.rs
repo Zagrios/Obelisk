@@ -53,6 +53,7 @@ const TYPING_INTERVAL: Duration = Duration::from_secs(10);
 
 pub use crate::cm::OwnedGameInfo as OwnedGame;
 pub use crate::cm::achievements::Achievement;
+pub use crate::cm::workshop::{WorkshopItem, WorkshopPage, WorkshopSort};
 pub use crate::cm::{GameInviteKind, History, HistoryMessage, MessageSession, SentMessage};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -265,6 +266,174 @@ impl Client {
     /// does, once until the library loads again.
     pub async fn acquisitions(&self) -> Result<BTreeMap<u32, u32>, ClientError> {
         Ok(self.licensed_content().await?.acquired.clone())
+    }
+
+    /// Lists all Steam Workshop items the signed-in account is subscribed to
+    /// for `app_id`.
+    pub async fn subscribed_workshop_items(
+        &self,
+        app_id: u32,
+    ) -> Result<Vec<WorkshopItem>, ClientError> {
+        self.cm
+            .subscribed_workshop_items(app_id)
+            .await
+            .map_err(Into::into)
+    }
+
+    /// Browses or searches the Steam Workshop catalog for `app_id`.
+    pub async fn browse_workshop(
+        &self,
+        app_id: u32,
+        search: &str,
+        sort: WorkshopSort,
+        page: u32,
+        per_page: u32,
+    ) -> Result<WorkshopPage, ClientError> {
+        self.cm
+            .browse_workshop(app_id, search, sort, page, per_page)
+            .await
+            .map_err(Into::into)
+    }
+
+    /// Fetches full details for specific Workshop item IDs.
+    pub async fn workshop_item_details(
+        &self,
+        app_id: u32,
+        ids: &[u64],
+    ) -> Result<Vec<WorkshopItem>, ClientError> {
+        self.cm
+            .workshop_item_details(app_id, ids)
+            .await
+            .map_err(Into::into)
+    }
+
+    /// Subscribes the signed-in account to Workshop item `published_file_id`.
+    pub async fn subscribe_workshop(
+        &self,
+        app_id: u32,
+        published_file_id: u64,
+    ) -> Result<(), ClientError> {
+        self.cm
+            .subscribe_workshop(app_id, published_file_id)
+            .await
+            .map_err(Into::into)
+    }
+
+    /// Unsubscribes the signed-in account from Workshop item `published_file_id`.
+    pub async fn unsubscribe_workshop(
+        &self,
+        app_id: u32,
+        published_file_id: u64,
+    ) -> Result<(), ClientError> {
+        self.cm
+            .unsubscribe_workshop(app_id, published_file_id)
+            .await
+            .map_err(Into::into)
+    }
+
+    /// Downloads one Steam Workshop item into `destination` (supporting both
+    /// modern depot-based UGC via `hcontent_file` and legacy single-file HTTP
+    /// items via `file_url`). Returns the total bytes written on disk.
+    pub async fn download_workshop_item(
+        &self,
+        item: &WorkshopItem,
+        destination: &Path,
+        cancel: &CancelToken,
+    ) -> Result<u64, ClientError> {
+        cancel.check()?;
+        let app_id = item.app_id;
+        if item.hcontent_file != 0 {
+            let depot_id = self
+                .app_info(app_id)
+                .await
+                .ok()
+                .map(|info| info.workshop_depot())
+                .unwrap_or(app_id);
+            let servers = self.content_servers(app_id).await?;
+            let raw_key = self.cm.depot_key(depot_id, app_id).await?;
+            let depot_key: [u8; 32] = raw_key.try_into().map_err(|_| {
+                ClientError::Failure("backend.steam.client.invalidDepotKey".into())
+            })?;
+            let cached_manifest = self
+                .content
+                .cached_manifest(destination, depot_id, item.hcontent_file, &depot_key)
+                .await?;
+            let request_code = if cached_manifest.is_some() {
+                0
+            } else {
+                self.cm
+                    .manifest_request_code(depot_id, app_id, item.hcontent_file, None)
+                    .await?
+            };
+            let authorization = DepotAuthorization {
+                cm: &self.cm,
+                app_id,
+                depot_id,
+            };
+            let plan = DepotDownload {
+                depot_id,
+                manifest_id: item.hcontent_file,
+                request_code,
+                depot_key,
+                servers,
+                authorization: Some(&authorization),
+                destination: destination.to_owned(),
+                cached_manifest,
+            };
+            let installed = self
+                .content
+                .download_depot(&plan, cancel, |_| {})
+                .await?;
+            return Ok(installed.summary.total_bytes);
+        }
+
+        if !item.file_url.is_empty() {
+            let url = reqwest::Url::parse(&item.file_url).map_err(|_| {
+                ClientError::Refused("backend.steam.workshop.invalidFileUrl".into())
+            })?;
+            if url.scheme() != "https" && url.scheme() != "http" {
+                return Err(ClientError::Refused(
+                    "backend.steam.workshop.invalidFileUrl".into(),
+                ));
+            }
+            let file_name = Path::new(&item.filename)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.is_empty() && *s != "." && *s != "..")
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("{}.bin", item.published_file_id));
+            let response = self
+                .http
+                .get(url)
+                .send()
+                .await
+                .map_err(|e| ClientError::Failure(e.to_string()))?
+                .error_for_status()
+                .map_err(|e| ClientError::Failure(e.to_string()))?;
+            let bytes = response
+                .bytes()
+                .await
+                .map_err(|e| ClientError::Failure(e.to_string()))?;
+            cancel.check()?;
+            let dest = destination.to_owned();
+            let written = bytes.len() as u64;
+            tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+                std::fs::create_dir_all(&dest)?;
+                let target = dest.join(&file_name);
+                let tmp = dest.join(format!(".{file_name}.part"));
+                std::fs::write(&tmp, &bytes)?;
+                std::fs::rename(&tmp, &target)?;
+                Ok(())
+            })
+            .await
+            .map_err(|_| ClientError::Failure("Workshop write task interrupted".into()))?
+            .map_err(|e| ClientError::Failure(e.to_string()))?;
+            return Ok(written);
+        }
+
+        Err(ClientError::Refused(
+            "backend.steam.workshop.noDownloadSource".into(),
+        ))
     }
     /// A client no CDN serves: a request for a depot's content fails.
     #[cfg(test)]
