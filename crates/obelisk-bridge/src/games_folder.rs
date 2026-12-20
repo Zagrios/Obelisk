@@ -23,6 +23,16 @@ pub(crate) fn shared(library: &Path) -> Arc<games_folder::GamesFolder> {
         .clone()
 }
 
+/// One configured game library folder (Obelisk's built-in folder or an
+/// additional folder added by the player, e.g. on an external drive).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LibraryFolderInfo {
+    pub path: String,
+    pub is_built_in: bool,
+    pub is_primary: bool,
+    pub is_connected: bool,
+}
+
 /// Where new installations go. `revision` grows with every change.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct GamesFolderState {
@@ -32,6 +42,10 @@ pub struct GamesFolderState {
     pub is_default: bool,
     /// Its disk is there: Obelisk's own folder always is.
     pub is_connected: bool,
+    /// Every configured library folder (built-in internal folder plus any
+    /// additional external/custom library folders).
+    #[uniffi(default = [])]
+    pub folders: Vec<LibraryFolderInfo>,
 }
 
 impl From<games_folder::View> for GamesFolderState {
@@ -41,6 +55,16 @@ impl From<games_folder::View> for GamesFolderState {
             path: view.path.to_string_lossy().into_owned(),
             is_default: view.default,
             is_connected: view.connected,
+            folders: view
+                .folders
+                .into_iter()
+                .map(|entry| LibraryFolderInfo {
+                    path: entry.path.to_string_lossy().into_owned(),
+                    is_built_in: entry.is_built_in,
+                    is_primary: entry.is_primary,
+                    is_connected: entry.connected,
+                })
+                .collect(),
         }
     }
 }
@@ -123,6 +147,32 @@ impl GamesFolder {
     /// move of every installation into it.
     pub fn choose_default(&self) -> Result<(), GameSessionError> {
         self.folder.choose_default().map_err(choice_failure)
+    }
+
+    /// Adds `chosen` (creating `<chosen>/Obelisk Games` unless already one) as
+    /// an additional library folder without moving existing installations.
+    pub fn add_library(&self, chosen: String) -> Result<String, GameSessionError> {
+        self.folder
+            .add_library(Path::new(&chosen))
+            .map(|path| path.to_string_lossy().into_owned())
+            .map_err(choice_failure)
+    }
+
+    /// Sets `chosen` as the default library folder for new installations
+    /// without moving existing games.
+    pub fn set_primary_library(&self, chosen: String) -> Result<String, GameSessionError> {
+        self.folder
+            .set_primary_library(Path::new(&chosen))
+            .map(|path| path.to_string_lossy().into_owned())
+            .map_err(choice_failure)
+    }
+
+    /// Removes a non-built-in library folder from Obelisk's list without
+    /// deleting files on disk.
+    pub fn remove_library(&self, path: String) -> Result<(), GameSessionError> {
+        self.folder
+            .remove_library(Path::new(&path))
+            .map_err(choice_failure)
     }
 
     /// Queues the move of the installations still outside the games folder.

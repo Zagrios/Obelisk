@@ -695,9 +695,16 @@ impl<S: Storefront> Shared<S> {
             if !self.gate(inner).modify.allows(&game) {
                 return false;
             }
-            if !transfer.directory.is_dir() && !self.folder.connected() {
+            let target_disconnected = crate::games_folder::disconnected(&transfer.directory)
+                || (transfer.directory.starts_with(self.folder.path()) && !self.folder.connected());
+            if !transfer.directory.is_dir() && target_disconnected {
                 if automatic.is_none() {
-                    inner.state.report = Some(Report::GamesFolderUnavailable(self.folder.path()));
+                    let missing = transfer
+                        .directory
+                        .parent()
+                        .unwrap_or(&transfer.directory)
+                        .to_path_buf();
+                    inner.state.report = Some(Report::GamesFolderUnavailable(missing));
                 }
                 return false;
             }
@@ -1499,7 +1506,7 @@ impl<S: Storefront> Installations<S> {
     /// game's installation in place. A Transfer of the game that stopped
     /// before its receipt resumes instead.
     pub fn install(&self, offer: Offer<S>) {
-        self.install_asking(offer, None);
+        self.install_asking(offer, None, None);
     }
 
     /// As `install`, of the build its player `chosen` on the page of a game
@@ -1509,17 +1516,41 @@ impl<S: Storefront> Installations<S> {
     /// still goes through the storefront's pick, and its Transfer fails
     /// where the pick refuses it, rather than install the Windows build.
     pub fn install_build(&self, offer: Offer<S>, chosen: Platform) {
-        self.install_asking(offer, Some(chosen));
+        self.install_asking(offer, Some(chosen), None);
+    }
+
+    /// Installs `offer` into a specific library folder or drive `destination`
+    /// (falling back to the default games folder when `destination` is `None`).
+    pub fn install_in(
+        &self,
+        offer: Offer<S>,
+        chosen: Option<Platform>,
+        destination: Option<PathBuf>,
+    ) {
+        self.install_asking(offer, chosen, destination);
     }
 
     /// Installs `offer`, of the build `chosen` when its player chose one. A
     /// Transfer of the game that stopped resumes only when it is of the
     /// offer's version and may be of that build, and an installed build
     /// updates in place only when it is that one, of that version.
-    fn install_asking(&self, offer: Offer<S>, chosen: Option<Platform>) {
+    fn install_asking(
+        &self,
+        offer: Offer<S>,
+        chosen: Option<Platform>,
+        destination: Option<PathBuf>,
+    ) {
+        let base = match destination {
+            Some(dest) => self
+                .shared
+                .folder
+                .resolve_install_folder(&dest)
+                .unwrap_or(dest),
+            None => self.shared.folder.path(),
+        };
         let fresh = Transfer {
             chosen,
-            ..offer.transfer(self.shared.folder.path().join(S::GAMES_DIRECTORY))
+            ..offer.transfer(base.join(S::GAMES_DIRECTORY))
         };
         let transfer = {
             let inner = self.shared.inner.lock().unwrap();

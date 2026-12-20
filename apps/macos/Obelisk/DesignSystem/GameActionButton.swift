@@ -9,6 +9,9 @@ struct GameActionButton: View {
     let gameName: String
     /// The Force Quit its player is asked to confirm.
     @State private var asking: GameAction?
+    /// Fresh install waiting for the player to choose a drive / library folder.
+    @State private var pickingInstall: GameAction?
+    @Environment(AppModel.self) private var appModel: AppModel?
 
     /// A step outranks a byte-counted transfer: it has no per-file title to show.
     /// A closing game shows as a step, and so does a wait in the library, as
@@ -66,7 +69,9 @@ struct GameActionButton: View {
     var body: some View {
         let transfer = action.transfer()
         HStack(spacing: 8) {
-            Button { action.run(asking: $asking) } label: {
+            Button {
+                action.run(asking: $asking, pickingInstall: $pickingInstall, gamesFolder: appModel?.gamesFolder)
+            } label: {
                 Group {
                     switch mode {
                     case .step:
@@ -109,6 +114,7 @@ struct GameActionButton: View {
         }
         .fixedSize()
         .forceQuitConfirmation(gameName, for: action, asking: $asking)
+        .installDestinationPicker(gameName, picking: $pickingInstall, gamesFolder: appModel?.gamesFolder)
     }
 }
 
@@ -198,9 +204,51 @@ extension GameAction {
     func run(asking: Binding<GameAction?>) {
         if needsConfirmation { asking.wrappedValue = self } else { perform() }
     }
+
+    /// Runs the action, opening the install destination picker when installing
+    /// a game on a Mac with multiple library folders or writable local drives.
+    func run(asking: Binding<GameAction?>, pickingInstall: Binding<GameAction?>, gamesFolder: GamesFolderModel?) {
+        if needsConfirmation {
+            asking.wrappedValue = self
+            return
+        }
+        if kind == .download(.install), installTo != nil, let gamesFolder {
+            gamesFolder.refreshLocalVolumes()
+            if gamesFolder.hasMultipleInstallDestinations {
+                pickingInstall.wrappedValue = self
+                return
+            }
+        }
+        perform()
+    }
 }
 
 extension View {
+    /// Presents the drive / library folder picker before installing `gameName`
+    /// when multiple library folders or local drives are detected.
+    func installDestinationPicker(_ gameName: String, picking: Binding<GameAction?>,
+                                  gamesFolder: GamesFolderModel?) -> some View {
+        sheet(isPresented: Binding(
+            get: { picking.wrappedValue != nil && gamesFolder != nil },
+            set: { if !$0 { picking.wrappedValue = nil } }
+        )) {
+            if let action = picking.wrappedValue, let gamesFolder {
+                InstallDestinationSheet(
+                    gameName: gameName,
+                    gamesFolder: gamesFolder,
+                    cancel: { picking.wrappedValue = nil },
+                    confirm: { destination in
+                        picking.wrappedValue = nil
+                        if let installTo = action.installTo {
+                            installTo(destination)
+                        } else {
+                            action.perform()
+                        }
+                    }
+                )
+            }
+        }
+    }
     /// Asks before forcing `gameName` to quit, as macOS's own Force Quit does:
     /// what the game did not save is lost. The confirmation runs the action
     /// `asking` holds. The question goes away once `action` no longer needs

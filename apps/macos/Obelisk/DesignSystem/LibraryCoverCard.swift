@@ -20,6 +20,8 @@ struct LibraryCoverCard<Artwork: View>: View {
     /// The Force Quit its player is asked to confirm. The card asks, not its
     /// bar, which goes as the alert takes the pointer.
     @State private var asking: GameAction?
+    @State private var pickingInstall: GameAction?
+    @Environment(AppModel.self) private var appModel: AppModel?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -50,7 +52,9 @@ struct LibraryCoverCard<Artwork: View>: View {
         // The bar only shows under the pointer; its action stays reachable.
         .accessibilityActions {
             if action.isAvailable, let name = label(action, title: title) {
-                Button(name) { action.run(asking: $asking) }
+                Button(name) {
+                    action.run(asking: $asking, pickingInstall: $pickingInstall, gamesFolder: appModel?.gamesFolder)
+                }
             }
         }
         .overlay(alignment: .topLeading) {
@@ -71,7 +75,9 @@ struct LibraryCoverCard<Artwork: View>: View {
                     // Concentric with the card: its radius less the margin.
                     cornerRadius: Self.cornerRadius - Self.barInset,
                     open: open,
-                    run: { action.run(asking: $asking) }
+                    run: {
+                        action.run(asking: $asking, pickingInstall: $pickingInstall, gamesFolder: appModel?.gamesFolder)
+                    }
                 )
                 // A point closer to the sides than to the bottom.
                 .padding(.horizontal, Self.barInset - 1)
@@ -94,6 +100,7 @@ struct LibraryCoverCard<Artwork: View>: View {
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.72), value: hovered)
         .onHover { hovered = $0 }
         .forceQuitConfirmation(title, for: action, asking: $asking)
+        .installDestinationPicker(title, picking: $pickingInstall, gamesFolder: appModel?.gamesFolder)
     }
 }
 

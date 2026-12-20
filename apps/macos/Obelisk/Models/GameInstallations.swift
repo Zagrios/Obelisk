@@ -225,6 +225,7 @@ protocol InstallationsBackend<Store>: AnyObject {
     /// `build` is the one its player chose; without it the storefront picks.
     /// `version` is the one its player chose, the current one by default.
     func install(_ offer: GameOffer, build: GamePlatform?, version: GameVersion)
+    func install(_ offer: GameOffer, build: GamePlatform?, version: GameVersion, destination: String?)
     /// Verifies `receipt`'s files and repairs or updates them in place, or
     /// resumes the game's interrupted Transfer.
     func update(_ receipt: InstallationReceipt<Store.GameID>)
@@ -265,6 +266,12 @@ protocol InstallationsBackend<Store>: AnyObject {
     /// installation, and returns them as its next launch applies them.
     func setLaunchSettings(_ receipt: InstallationReceipt<Store.GameID>, choices: LaunchChoices) async throws
         -> LaunchSettings?
+}
+
+extension InstallationsBackend {
+    func install(_ offer: GameOffer, build: GamePlatform?, version: GameVersion, destination: String?) {
+        install(offer, build: build, version: version)
+    }
 }
 
 /// One storefront's installed games and the actions on them, as Rust keeps
@@ -821,9 +828,9 @@ final class GameInstallations<Store: InstallationStorefront> {
     /// `build` its player chose, beside the other. Rust resumes the game's
     /// interrupted Transfer instead, and picks every folder.
     func install(_ offer: GameOffer, of game: Store.GameID, build: GamePlatform? = nil,
-                 version: GameVersion = GameVersion()) {
+                 version: GameVersion = GameVersion(), destination: String? = nil) {
         guard canInstall(game, build: build, version: version) else { return }
-        act { $0.install(offer, build: build, version: version) }
+        act { $0.install(offer, build: build, version: version, destination: destination) }
     }
 
     // MARK: Transfers
@@ -973,6 +980,7 @@ final class NoInstallations<Store: InstallationStorefront>: InstallationsBackend
     }
     func setDiagnostic(_ running: Bool) {}
     func install(_ offer: GameOffer, build: GamePlatform?, version: GameVersion) {}
+    func install(_ offer: GameOffer, build: GamePlatform?, version: GameVersion, destination: String?) {}
     func update(_ receipt: InstallationReceipt<Store.GameID>) {}
     func cancel(_ game: Store.GameID) {}
     func checkUpdates() {}
@@ -1014,6 +1022,9 @@ final class RustInstallations<Store: InstallationStorefront>: InstallationsBacke
     func setDiagnostic(_ running: Bool) { core.setDiagnostic(running: running) }
     func install(_ offer: GameOffer, build: GamePlatform?, version: GameVersion) {
         core.install(offer: offer, build: build, version: version)
+    }
+    func install(_ offer: GameOffer, build: GamePlatform?, version: GameVersion, destination: String?) {
+        core.installTo(offer: offer, build: build, version: version, destination: destination)
     }
     func update(_ receipt: InstallationReceipt<Store.GameID>) { core.update(installation: receipt.id) }
     func cancel(_ game: Store.GameID) { core.cancel(game: Store.name(game)) }

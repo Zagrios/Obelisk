@@ -133,6 +133,9 @@ struct SettingsView: View {
                              confirm: model.gamesFolder.confirm)
         }
         .errorAlert(L10n.string("ui.settings.games_folder_failed"), message: Bindable(model.gamesFolder).failure)
+        .onAppear {
+            model.gamesFolder.refreshLocalVolumes()
+        }
     }
 
     /// Opens the ways to support Obelisk, which it showed by itself once.
@@ -337,6 +340,10 @@ struct SettingsView: View {
         let outside = moving > 0 ? 0 : model.gamesOutsideFolder
         return ObeliskCard {
             gamesFolder(isMoving: moving > 0)
+            ForEach(model.gamesFolder.folders, id: \.path) { entry in
+                ObeliskCardDivider()
+                libraryEntryRow(entry, isMoving: moving > 0)
+            }
             if moving > 0 {
                 ObeliskCardDivider()
                 gamesMoving(moving)
@@ -354,21 +361,13 @@ struct SettingsView: View {
         return ObeliskRow(title: L10n.string("ui.settings.games_folder")) {
             SymbolTile(name: folder.isDefault ? "folder.fill" : "externaldrive.fill", colors: TileColors.blue)
         } detail: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(L10n.string("ui.settings.games_folder_description", AppIdentity.name))
-                if !folder.isConnected {
-                    Label(L10n.string("ui.settings.games_folder_disconnected"), systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                }
-                FolderPath(path: folder.path)
-            }
+            Text(L10n.string("ui.settings.games_folder_description", AppIdentity.name))
         } accessory: {
             HStack(spacing: 8) {
-                StorefrontGlassButton(systemName: "folder", size: 13, label: L10n.string("ui.settings.show_in_finder"),
-                                      identifier: "settings-show-games-folder") {
-                    NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: folder.path)
+                GlassCapsuleButton(title: L10n.string("ui.settings.libraries_add"), systemImage: "plus",
+                                   identifier: "settings-add-library-folder") {
+                    pickLibraryFolderToAdd()
                 }
-                .help(L10n.string("ui.settings.show_in_finder"))
                 if folder.isDefault {
                     GlassCapsuleButton(title: L10n.string("ui.settings.games_folder_change"),
                                        identifier: "settings-change-games-folder") { picksGamesFolder = true }
@@ -381,6 +380,99 @@ struct SettingsView: View {
                 }
             }
             .disabled(isMoving)
+        }
+    }
+
+    private func libraryEntryRow(_ entry: LibraryFolderInfo, isMoving: Bool) -> some View {
+        let url = URL(filePath: entry.path, directoryHint: .isDirectory)
+        let volume = entry.isConnected ? GamesFolderProposal.volume(of: url) : nil
+        let isInternal = entry.isBuiltIn || !entry.path.hasPrefix("/Volumes/")
+        let title = volume?.name ?? url.lastPathComponent
+        let hasActions = (!entry.isPrimary && entry.isConnected) || !entry.isBuiltIn
+        return HStack(alignment: .center, spacing: 14) {
+            SymbolTile(name: isInternal ? "laptopcomputer" : "externaldrive.fill",
+                       colors: entry.isPrimary ? TileColors.blue : TileColors.grey)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                    if entry.isPrimary {
+                        Text(L10n.string("ui.settings.libraries_default_badge"))
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(.primary.opacity(0.08), in: Capsule())
+                    }
+                    if let available = volume?.available {
+                        Text("·")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.tertiary)
+                        Text(L10n.string("ui.settings.libraries_free_space", GameFormatting.bytes(available)))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                }
+                if !entry.isConnected {
+                    Label(L10n.string("ui.settings.games_folder_disconnected"), systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.orange)
+                }
+                FolderPath(path: entry.path)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 8) {
+                StorefrontGlassButton(systemName: "folder", size: 13, label: L10n.string("ui.settings.show_in_finder"),
+                                      identifier: entry.isPrimary ? "settings-show-games-folder"
+                                                                  : "settings-show-library-folder") {
+                    NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: entry.path)
+                }
+                .help(L10n.string("ui.settings.show_in_finder"))
+                .disabled(!entry.isConnected)
+                if hasActions {
+                    GlassCapsuleMenu(title: L10n.string("ui.settings.games_folder_change"),
+                                     identifier: "settings-library-actions") {
+                        if !entry.isPrimary && entry.isConnected {
+                            Button(L10n.string("ui.settings.libraries_set_default")) {
+                                model.gamesFolder.setPrimaryLibrary(entry.path)
+                            }
+                            Button(L10n.string("ui.settings.libraries_move_all_here")) {
+                                if entry.isBuiltIn {
+                                    model.gamesFolder.proposeDefault()
+                                } else {
+                                    model.gamesFolder.propose(url)
+                                }
+                            }
+                        }
+                        if !entry.isBuiltIn {
+                            if !entry.isPrimary && entry.isConnected {
+                                Divider()
+                            }
+                            Button(L10n.string("ui.settings.libraries_remove"), role: .destructive) {
+                                model.gamesFolder.removeLibrary(entry.path)
+                            }
+                        }
+                    }
+                    .disabled(isMoving)
+                }
+            }
+            .padding(.leading, 10)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 13)
+    }
+
+    private func pickLibraryFolderToAdd() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(filePath: "/Volumes", directoryHint: .isDirectory)
+        panel.message = L10n.string("ui.settings.games_folder_pick", AppIdentity.name)
+        panel.prompt = L10n.string("ui.settings.libraries_add")
+        if panel.runModal() == .OK, let folder = panel.url {
+            model.gamesFolder.addLibrary(folder)
         }
     }
 
