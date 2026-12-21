@@ -7,6 +7,7 @@ use obelisk_core::{testing::reaching, transfer::CdnClient};
 
 use super::*;
 use crate::client::Client;
+use crate::workshop::wire;
 use test_server::TestServer;
 
 const ACCOUNT: u64 = 76_561_198_000_000_000;
@@ -38,6 +39,64 @@ pub(crate) enum Request {
         depot: u32,
         app: u32,
     },
+    WorkshopGetDetails {
+        app: u32,
+        ids: Vec<u64>,
+        short_description: bool,
+        strip_bbcode: bool,
+    },
+    WorkshopQueryFiles {
+        app: u32,
+        query_type: u32,
+        page: u32,
+        numperpage: u32,
+        search: String,
+        days: u32,
+        return_short_description: bool,
+        return_details: bool,
+        strip_bbcode: bool,
+    },
+    WorkshopGetUserFiles {
+        app: u32,
+        steam_id: u64,
+        page: u32,
+        numperpage: u32,
+        kind: String,
+        return_short_description: bool,
+        strip_bbcode: bool,
+    },
+    WorkshopSubscribe {
+        app: i32,
+        file: u64,
+        list_type: u32,
+        notify_client: bool,
+    },
+    WorkshopUnsubscribe {
+        app: i32,
+        file: u64,
+        list_type: u32,
+        notify_client: bool,
+    },
+    WorkshopMembership {
+        app: u32,
+        ids: Vec<u64>,
+        list_type: u32,
+    },
+}
+
+/// The Workshop items and account subscriptions the scripted Steam knows.
+#[derive(Default)]
+pub(crate) struct WorkshopWorld {
+    pub(crate) items: Vec<wire::PublishedFileDetails>,
+    /// The account's subscriptions for each app.
+    pub(crate) subscriptions: HashMap<u32, BTreeSet<u64>>,
+    /// A non-1 EResult for Subscribe/Unsubscribe/Membership, when set.
+    pub(crate) subscribe_result: Option<i32>,
+    pub(crate) unsubscribe_result: Option<i32>,
+    pub(crate) membership_result: Option<i32>,
+    /// When set, the service answers success without changing subscriptions.
+    pub(crate) ignore_subscribe: bool,
+    pub(crate) ignore_unsubscribe: bool,
 }
 
 /// What the scripted Steam knows.
@@ -54,6 +113,8 @@ pub(crate) struct World {
     pub(crate) key_errors: HashMap<(u32, u32), i32>,
     /// The depots whose manifests Steam refuses a request code for.
     pub(crate) refused_manifests: Vec<u32>,
+    /// Workshop items, subscriptions and service answers.
+    pub(crate) workshop: WorkshopWorld,
 }
 
 impl World {
@@ -65,6 +126,7 @@ impl World {
             restricted_hosts: Vec::new(),
             key_errors: HashMap::new(),
             refused_manifests: Vec::new(),
+            workshop: WorkshopWorld::default(),
         }
     }
 
@@ -130,6 +192,8 @@ pub(crate) struct AppSpec {
     parent: Option<u32>,
     /// Its branches: name, build id, when it was updated, password required.
     branches: Vec<(String, u64, i64, bool)>,
+    /// PICS `depots.workshopdepot` when the app states one.
+    workshop_depot: Option<u32>,
 }
 
 impl AppSpec {
@@ -145,7 +209,14 @@ impl AppSpec {
             install_script: None,
             parent: None,
             branches: Vec::new(),
+            workshop_depot: None,
         }
+    }
+
+    /// The depot holding the app's Workshop item manifests.
+    pub(crate) fn workshop_depot(mut self, depot: u32) -> Self {
+        self.workshop_depot = Some(depot);
+        self
     }
 
     /// A branch serving build `build_id` since `updated_at`.
@@ -238,6 +309,9 @@ impl AppSpec {
         }
         for depot in &self.depots {
             text.push_str(&depot.pics());
+        }
+        if let Some(depot) = self.workshop_depot {
+            write!(text, r#" "workshopdepot" "{depot}""#).unwrap();
         }
         if !self.branches.is_empty() {
             text.push_str(r#" "branches" {"#);
@@ -644,6 +718,226 @@ impl Steam {
                     expiration: 0,
                 };
                 self.server.reply(packet, SERVICE_RESPONSE, &response).await;
+            }
+            Some(
+                "PublishedFile.GetDetails#1"
+                | "PublishedFile.QueryFiles#1"
+                | "PublishedFile.GetUserFiles#1"
+                | "PublishedFile.Subscribe#1"
+                | "PublishedFile.Unsubscribe#1"
+                | "PublishedFile.AreFilesInSubscriptionList#1",
+            ) => self.workshop_service(packet).await,
+            other => panic!("Obelisk called {other:?}, which Steam does not answer here"),
+        }
+    }
+
+    async fn workshop_service(&mut self, packet: &Packet) {
+        let target = packet.header.target_name.as_deref().unwrap_or_default();
+        match target {
+            "PublishedFile.GetDetails#1" => {
+                let request = wire::GetDetailsRequest::decode(packet.body.clone()).unwrap();
+                self.requests.push(Request::WorkshopGetDetails {
+                    app: request.appid,
+                    ids: request.publishedfileids.clone(),
+                    short_description: request.short_description,
+                    strip_bbcode: request.strip_description_bbcode,
+                });
+                let details = request
+                    .publishedfileids
+                    .iter()
+                    .map(|id| {
+                        self.world
+                            .workshop
+                            .items
+                            .iter()
+                            .find(|item| item.publishedfileid == Some(*id))
+                            .cloned()
+                            .unwrap_or(wire::PublishedFileDetails {
+                                result: Some(9),
+                                publishedfileid: Some(*id),
+                                ..Default::default()
+                            })
+                    })
+                    .collect();
+                let response = wire::GetDetailsResponse {
+                    publishedfiledetails: details,
+                };
+                self.server.reply(packet, SERVICE_RESPONSE, &response).await;
+            }
+            "PublishedFile.QueryFiles#1" => {
+                let request = wire::QueryFilesRequest::decode(packet.body.clone()).unwrap();
+                self.requests.push(Request::WorkshopQueryFiles {
+                    app: request.appid,
+                    query_type: request.query_type,
+                    page: request.page,
+                    numperpage: request.numperpage,
+                    search: request.search_text.clone(),
+                    days: request.days,
+                    return_short_description: request.return_short_description,
+                    return_details: request.return_details,
+                    strip_bbcode: request.strip_description_bbcode,
+                });
+                let search = request.search_text.to_ascii_lowercase();
+                let matched: Vec<_> = self
+                    .world
+                    .workshop
+                    .items
+                    .iter()
+                    .filter(|item| item.consumer_appid == Some(request.appid))
+                    .filter(|item| {
+                        search.is_empty()
+                            || item
+                                .title
+                                .as_deref()
+                                .unwrap_or_default()
+                                .to_ascii_lowercase()
+                                .contains(&search)
+                            || item
+                                .short_description
+                                .as_deref()
+                                .unwrap_or_default()
+                                .to_ascii_lowercase()
+                                .contains(&search)
+                    })
+                    .cloned()
+                    .collect();
+                let total = matched.len() as u32;
+                let page = request.page.max(1) as usize;
+                let per_page = request.numperpage.max(1) as usize;
+                let start = (page - 1).saturating_mul(per_page);
+                let details = matched.into_iter().skip(start).take(per_page).collect();
+                let response = wire::QueryFilesResponse {
+                    total: Some(total),
+                    publishedfiledetails: details,
+                    next_cursor: None,
+                };
+                self.server.reply(packet, SERVICE_RESPONSE, &response).await;
+            }
+            "PublishedFile.GetUserFiles#1" => {
+                let request = wire::GetUserFilesRequest::decode(packet.body.clone()).unwrap();
+                self.requests.push(Request::WorkshopGetUserFiles {
+                    app: request.appid,
+                    steam_id: request.steamid,
+                    page: request.page,
+                    numperpage: request.numperpage,
+                    kind: request.r#type.clone(),
+                    return_short_description: request.return_short_description,
+                    strip_bbcode: request.strip_description_bbcode,
+                });
+                let subscribed = self
+                    .world
+                    .workshop
+                    .subscriptions
+                    .get(&request.appid)
+                    .cloned()
+                    .unwrap_or_default();
+                let matched: Vec<_> = self
+                    .world
+                    .workshop
+                    .items
+                    .iter()
+                    .filter(|item| {
+                        item.publishedfileid
+                            .is_some_and(|id| subscribed.contains(&id))
+                    })
+                    .cloned()
+                    .collect();
+                let total = matched.len() as u32;
+                let page = request.page.max(1) as usize;
+                let per_page = request.numperpage.max(1) as usize;
+                let start = (page - 1).saturating_mul(per_page);
+                let details = matched.into_iter().skip(start).take(per_page).collect();
+                let response = wire::GetUserFilesResponse {
+                    total: Some(total),
+                    startindex: Some(start.min(u32::MAX as usize) as u32),
+                    publishedfiledetails: details,
+                };
+                self.server.reply(packet, SERVICE_RESPONSE, &response).await;
+            }
+            "PublishedFile.Subscribe#1" => {
+                let request = wire::SubscribeRequest::decode(packet.body.clone()).unwrap();
+                self.requests.push(Request::WorkshopSubscribe {
+                    app: request.appid,
+                    file: request.publishedfileid,
+                    list_type: request.list_type,
+                    notify_client: request.notify_client,
+                });
+                let result = self.world.workshop.subscribe_result.unwrap_or(1);
+                if result == 1 && !self.world.workshop.ignore_subscribe && request.appid >= 0 {
+                    self.world
+                        .workshop
+                        .subscriptions
+                        .entry(request.appid as u32)
+                        .or_default()
+                        .insert(request.publishedfileid);
+                }
+                self.server
+                    .reply_result(
+                        packet,
+                        SERVICE_RESPONSE,
+                        result,
+                        &wire::SubscriptionResponse {},
+                    )
+                    .await;
+            }
+            "PublishedFile.Unsubscribe#1" => {
+                let request = wire::UnsubscribeRequest::decode(packet.body.clone()).unwrap();
+                self.requests.push(Request::WorkshopUnsubscribe {
+                    app: request.appid,
+                    file: request.publishedfileid,
+                    list_type: request.list_type,
+                    notify_client: request.notify_client,
+                });
+                let result = self.world.workshop.unsubscribe_result.unwrap_or(1);
+                if result == 1
+                    && !self.world.workshop.ignore_unsubscribe
+                    && request.appid >= 0
+                    && let Some(subscribed) = self
+                        .world
+                        .workshop
+                        .subscriptions
+                        .get_mut(&(request.appid as u32))
+                {
+                    subscribed.remove(&request.publishedfileid);
+                }
+                self.server
+                    .reply_result(
+                        packet,
+                        SERVICE_RESPONSE,
+                        result,
+                        &wire::SubscriptionResponse {},
+                    )
+                    .await;
+            }
+            "PublishedFile.AreFilesInSubscriptionList#1" => {
+                let request =
+                    wire::AreFilesInSubscriptionListRequest::decode(packet.body.clone()).unwrap();
+                self.requests.push(Request::WorkshopMembership {
+                    app: request.appid,
+                    ids: request.publishedfileids.clone(),
+                    list_type: request.listtype,
+                });
+                let result = self.world.workshop.membership_result.unwrap_or(1);
+                let subscribed = self
+                    .world
+                    .workshop
+                    .subscriptions
+                    .get(&request.appid)
+                    .cloned()
+                    .unwrap_or_default();
+                let response = wire::AreFilesInSubscriptionListResponse {
+                    files: request
+                        .publishedfileids
+                        .iter()
+                        .map(|id| wire::InSubscriptionList {
+                            publishedfileid: Some(*id),
+                            inlist: Some(subscribed.contains(id)),
+                        })
+                        .collect(),
+                };
+                self.server
+                    .reply_result(packet, SERVICE_RESPONSE, result, &response)
+                    .await;
             }
             other => panic!("Obelisk called {other:?}, which Steam does not answer here"),
         }

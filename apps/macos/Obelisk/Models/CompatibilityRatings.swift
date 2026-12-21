@@ -17,6 +17,15 @@ struct RatedGame: Codable, Hashable {
 }
 
 /// Only resolved controls and filtered switches, never the full command line or environment.
+/// Why submitting a rating through the service failed.
+enum CompatibilityRatingFailure: Error {
+    case noRun
+    case invalid
+    case unchanged
+    case tooMany
+    case refused
+}
+
 struct RatingOptions: Codable, Equatable {
     let engine: String
     let graphics: String
@@ -49,6 +58,27 @@ struct RatingOptions: Codable, Equatable {
         case "d3dmetal": .d3dMetal
         default: nil
         }
+    }
+
+    /// Builds options from explicit fields, for a review the client supplies.
+    init(engine: String, graphics: String, rayTracing: Bool, compatibility: Bool, renderPercent: UInt32,
+         metalfxSpatial: Bool, lowLatency: Bool, emulateModes: Bool, scrollPercent: UInt16,
+         performanceHud: Bool, gameMode: Bool, frameCap: UInt32?, profileArguments: [String]?,
+         customArguments: [String]?) {
+        self.engine = engine
+        self.graphics = graphics
+        self.rayTracing = rayTracing
+        self.compatibility = compatibility
+        self.renderPercent = renderPercent
+        self.metalfxSpatial = metalfxSpatial
+        self.lowLatency = lowLatency
+        self.emulateModes = emulateModes
+        self.scrollPercent = scrollPercent
+        self.performanceHud = performanceHud
+        self.gameMode = gameMode
+        self.frameCap = frameCap
+        self.profileArguments = profileArguments
+        self.customArguments = customArguments
     }
 
     init?(_ choices: LaunchChoices, profileArguments: [String] = [], customArguments: [String] = []) {
@@ -537,6 +567,41 @@ final class CompatibilityRatings {
     private func remember(_ run: RatedRun) {
         runs[run.game] = run
         defaults.set(try? JSONEncoder().encode(run), forKey: run.game.key)
+    }
+
+    /// Submits the player's rating for `game` using the last run recorded for
+    /// it, and returns the server's score. Throws when no run was recorded or
+    /// the server refuses the review.
+    func rate(_ game: RatedGame, rating: Int, comment: String?) async throws -> CompatibilityScore {
+        guard let run = lastRun(game) else { throw CompatibilityRatingFailure.noRun }
+        guard (1...5).contains(rating), comment == nil || comment!.count <= RatingDraft.commentLimit
+        else { throw CompatibilityRatingFailure.invalid }
+        let trimmed = comment?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = trimmed?.isEmpty == true ? nil : trimmed
+        guard rating != run.rating || text != run.comment else { throw CompatibilityRatingFailure.unchanged }
+        var updated = run
+        updated.rating = rating
+        updated.ratingBeforeChange = nil
+        updated.comment = text
+        let review = CompatibilityReview(game: updated.game, name: updated.name, reviewId: updated.reviewId,
+                                         rating: updated.rating, comment: updated.comment,
+                                         launchOptions: updated.options, chip: updated.chip,
+                                         macosVersion: updated.macosVersion, obeliskVersion: updated.obeliskVersion,
+                                         voileVersion: updated.voile)
+        let score: CompatibilityScore
+        do {
+            score = try await submit(review)
+        } catch CompatibilityAPI.Failure.tooMany {
+            throw CompatibilityRatingFailure.tooMany
+        } catch {
+            throw CompatibilityRatingFailure.refused
+        }
+        guard score.isValid, score.game == game else { throw CompatibilityRatingFailure.refused }
+        scores[game] = score
+        if recentList?.game == game { recentList = nil }
+        confirmedAt[game] = .now
+        if lastRun(game) == run { remember(updated) }
+        return score
     }
 
     /// Save the session before prompting so dismissing the sheet counts as having been asked.

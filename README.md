@@ -105,6 +105,12 @@ Obelisk is signed and notarized by Apple, so it opens without a security warning
 - A game's page shows your playtime, when you last played, its size, its achievements, its news on Steam and its details on Epic Games, GOG and Xbox.
 - See the game's **Compatibility** rating under Play. Learn [how games run](#how-games-run).
 
+### Steam Workshop
+
+Open **Workshop** on a Steam game’s page to browse or search items and manage subscriptions. Subscribing updates Steam; downloading makes that revision available on this Mac. A failed update keeps the previous download. Retry the same revision without subscribing again. Removing a subscription only affects the selected account. A downloaded item may still need to be enabled in the game.
+
+MCP clients can follow the game’s `workshop` link to `items?query=map&page=1`, `subscriptions`, and `items/{publishedFileId}/content`.
+
 ### Downloads and updates
 
 - **Download** prefers the Mac version when it runs natively on Apple silicon. Otherwise, Obelisk downloads the Windows version if available. When both versions are offered, use the arrow on the button to choose one, then click **Download**.
@@ -137,6 +143,12 @@ Press **Shift+Tab** during a game to open the overlay without leaving it; Settin
 
 <img src="https://github.com/user-attachments/assets/77b7c3f4-f817-4640-be39-c06bd8f6d4c0" />
 
+
+### Model Context Protocol
+
+Open **Settings → MCP server** to let a client control Obelisk. The server is off by default. Set a Bearer token (or use **Generate and copy**), then turn on **Allow connections**. The default address is `http://127.0.0.1:8765/mcp`. Use **Apply** after editing the host, port or authentication. Anyone who can reach the server can control Obelisk if you turn off **Require token**. Use a trusted network; the endpoint uses plain HTTP.
+
+Use a Streamable HTTP client for MCP `2026-07-28`. Start with `inspect` on `obelisk://` and follow the returned links. A resource lists the actions available now and the arguments they take. Call `perform` with its `uri`, `action` and `arguments`. For example, `obelisk://stores/steam/accounts/{account}/games/{game}/installations` addresses one account’s copies even when you switch tabs. Closing the listener leaves running games alone.
 
 ### Controllers
 
@@ -222,7 +234,7 @@ Obelisk has no account of its own and does not track what you do in it. It talks
 ## Known limitations
 
 - Other: Windows programs and packages built for ARM, and Mac applications built only for Intel Macs, are not supported yet. Games added there do not show in the in-game overlay yet.
-- Steam: Workshop content and beta branches are not available yet.
+- Steam: Beta branches are not available yet.
 - GOG: Cloud saves, friends and GOG Galaxy's online features are not available yet. Games only offered in GOG's older download format cannot be installed yet.
 - Xbox: this store is new, and many of its games do not start yet. Voile's Xbox runtime answers only part of what a game may ask of Xbox, so a game may stop at its first screen. Only the games the Microsoft Store packages for PC in its MSIXVC format appear: older Microsoft Store games, games in the newer MSIXVC2 format, and games that start through their publisher's own launcher, such as EA's or Ubisoft's, cannot be installed yet. Cloud saves, playtime, achievements in Obelisk and friends are not available yet. An edition that bundles games, such as a game with its expansions, appears as the games it bundles. With PC Game Pass or Game Pass Ultimate, the library lists every PC Game Pass game Obelisk can install; another subscription's games are those your account already claimed. A game you hold through a subscription plays for as long as the subscription includes it.
 - Games whose anti-cheat does not accept Wine or Linux do not run yet (see [Windows games](#windows-games)).

@@ -69,6 +69,7 @@ final class SteamModel {
     /// Signs the account in, showing it to its friends as the status says.
     @ObservationIgnored private let connectSession: @Sendable (SteamCredentials, OnlineStatus) async throws -> any SteamSessionProtocol
     @ObservationIgnored private let loadNews: @Sendable (UInt32) async throws -> [SteamNews]
+    @ObservationIgnored private let makeWorkshopService: @MainActor (any SteamSessionProtocol) -> any WorkshopService
     @ObservationIgnored private let loadWebCookies: @Sendable (any SteamSessionProtocol) async throws -> [SteamWebCookie]
     /// The account's web sign-in, kept a while: its access token lasts a day.
     @ObservationIgnored private var webSignIn: (steamId: UInt64, date: Date, cookies: [HTTPCookie])?
@@ -82,6 +83,8 @@ final class SteamModel {
     @ObservationIgnored private let makeInstallations: MakeInstallations
     let cloud: SteamCloudModel
     let rosetta: SteamRosettaModel
+    /// The account's Steam Workshop state, subscriptions and staged content.
+    let workshop: WorkshopModel
     let libraryArtwork = SteamLibraryArtwork()
     /// Chat and game invitations, through the session the friends list follows.
     let chat: SteamChatModel
@@ -153,6 +156,7 @@ final class SteamModel {
         gameSessions: SteamGameSessions = .shared,
         libraryCache: LibraryCache? = nil,
         installations makeInstallations: MakeInstallations? = nil,
+        workshopService makeWorkshopService: (@MainActor (any SteamSessionProtocol) -> any WorkshopService)? = nil,
         chat: SteamChatModel? = nil,
         onlineStatus: OnlineStatusChoice? = nil
     ) {
@@ -167,6 +171,7 @@ final class SteamModel {
             }
         }
         self.loadNews = news
+        self.makeWorkshopService = makeWorkshopService ?? { SteamWorkshopService(session: $0) }
         self.loadWebCookies = webCookies
         self.beginLogin = beginLogin
         self.language = steamLanguage(locale: localeIdentifier)
@@ -183,6 +188,7 @@ final class SteamModel {
         }
         self.cloud = SteamCloudModel(sessions: gameSessions)
         self.rosetta = SteamRosettaModel(sessions: gameSessions)
+        self.workshop = WorkshopModel(directory: directory)
         self.installations = SteamInstallations(sessions: gameSessions, cloud: cloud)
         self.library = AccountLibrary(history: gameSessions.history, cache: libraryCache,
                                       installations: installations)
@@ -515,6 +521,7 @@ final class SteamModel {
             isLoadingGames = false
             transport = 0
             sessionCredentials = credentials
+            workshop.bind(service: makeWorkshopService(connected), account: account)
             displayName = nil
             avatarURL = nil
             friends = Self.emptyFriends(accountID: credentials.steamId)
@@ -562,6 +569,18 @@ final class SteamModel {
                 if current == generation { storageWarning = error.localizedDescription }
             }
         }
+    }
+
+    /// Read a game's catalog data without changing the page shown in the window.
+    func gameDetails(for game: SteamGame) async throws -> SteamGameDetails {
+        guard let session, transport != nil else {
+            throw SteamError.Failure(reason: "backend.steam.runtime.invalidSession")
+        }
+        return try await session.details(appId: game.appId, language: language)
+    }
+
+    func gameNews(for game: SteamGame) async throws -> [SteamNews] {
+        try await loadNews(game.appId)
     }
 
     func refresh() {
@@ -962,6 +981,7 @@ final class SteamModel {
         libraryArtwork.reset()
         rosetta.connect(accountId: nil)
         installations.signedOut()
+        workshop.invalidateIdentity()
         cloud.signedOut()
         generation += 1
         detailGeneration += 1
@@ -1010,6 +1030,7 @@ final class SteamModel {
     /// The sign-out before it ended the sign-in under way: only the QR
     /// code it offers next is left to stop.
     func retire() {
+        workshop.invalidateIdentity()
         retired = true
     }
 
@@ -1021,6 +1042,7 @@ final class SteamModel {
         detailsError = nil
         newsError = nil
         isLoadingNews = true
+        workshop.prepare(appId: game.appId)
         detailGeneration += 1
         let request = detailGeneration
         let current = generation

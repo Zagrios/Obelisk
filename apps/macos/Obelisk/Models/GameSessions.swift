@@ -276,6 +276,8 @@ final class GameSessions<Store: GameStorefront> {
     }
 
     private(set) var active: Session?
+    /// The last session observed, kept after it ends, as Rust publishes it.
+    private(set) var last: Session?
     /// Changes with `active`'s game, phase and awaited runtime only, not with
     /// how far that runtime downloaded.
     private(set) var activeGame: ActiveGame?
@@ -286,7 +288,8 @@ final class GameSessions<Store: GameStorefront> {
     /// stops running.
     private(set) var quitRequest: QuitRequest?
     @ObservationIgnored let quitting: GameQuitting
-    private var revokedAccounts: [Store.AccountID] = []
+    /// Accounts signed out since the last admission.
+    private(set) var revokedAccounts: [Store.AccountID] = []
     private var rosetta: RosettaPrompt?
     /// Rust's Game sessions, which the account's installations admit launches into.
     @ObservationIgnored let core: any StorefrontSessionsProtocol
@@ -351,6 +354,7 @@ final class GameSessions<Store: GameStorefront> {
             didPlay?(last.game, played)
         }
         // Repeated states do not invalidate unchanged presentation.
+        if self.last != last { self.last = last }
         if self.active != active { self.active = active }
         let activeGame = active.map {
             ActiveGame(game: $0.game, account: $0.account, running: $0.running,

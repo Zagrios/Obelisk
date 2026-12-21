@@ -66,6 +66,16 @@ impl AppInfo {
         self.common("store_asset_mtime").is_some()
     }
 
+    /// The depot holding the app's Workshop items: PICS
+    /// `depots.workshopdepot` when nonzero, else the app ID itself, as
+    /// DepotDownloader chooses it.
+    pub(crate) fn workshop_depot(&self) -> u32 {
+        let root = self.tree.get("appinfo").unwrap_or(&self.tree);
+        number_at::<u32>(root, &["depots", "workshopdepot"])
+            .filter(|id| *id != 0)
+            .unwrap_or(self.app_id)
+    }
+
     /// The folder Steam installs the app in, under its library's
     /// `steamapps/common`, as its publisher names it.
     pub(crate) fn install_dir(&self) -> Option<&str> {

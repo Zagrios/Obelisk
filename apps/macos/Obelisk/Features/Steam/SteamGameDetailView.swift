@@ -37,6 +37,8 @@ struct SteamGameDetailView: View {
 
             GameOperationStatus(installations: installations, game: game.appId)
 
+            WorkshopSectionView(workshop: model.workshop, appId: game.appId, gameName: game.name)
+
             newsSection
         }
     }
