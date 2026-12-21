@@ -24,6 +24,8 @@ mod web_account;
 pub use web_account::*;
 mod cloud;
 pub use cloud::*;
+mod cloud_archive;
+pub use cloud_archive::*;
 mod game_session;
 pub use game_session::*;
 mod added;

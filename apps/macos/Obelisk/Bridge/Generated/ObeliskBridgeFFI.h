@@ -1248,6 +1248,11 @@ uint64_t uniffi_obelisk_bridge_fn_method_xboxsignin_posted(uint64_t ptr, RustBuf
 RustBuffer uniffi_obelisk_bridge_fn_method_xboxsignin_user_agent(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_CLOUD_SAVE_VERSIONS
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_CLOUD_SAVE_VERSIONS
+RustBuffer uniffi_obelisk_bridge_fn_func_cloud_save_versions(RustBuffer library, RustBuffer store, RustBuffer account, RustBuffer game, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_DIAGNOSTIC_FILES
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_DIAGNOSTIC_FILES
 RustBuffer uniffi_obelisk_bridge_fn_func_diagnostic_files(RustBuffer locations, RustBuffer subject, RustBuffer now, RustCallStatus *_Nonnull out_status
@@ -1603,6 +1608,12 @@ void ffi_obelisk_bridge_rust_future_free_void(uint64_t handle
 #ifndef UNIFFI_FFIDEF_FFI_OBELISK_BRIDGE_RUST_FUTURE_COMPLETE_VOID
 #define UNIFFI_FFIDEF_FFI_OBELISK_BRIDGE_RUST_FUTURE_COMPLETE_VOID
 void ffi_obelisk_bridge_rust_future_complete_void(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_CLOUD_SAVE_VERSIONS
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_CLOUD_SAVE_VERSIONS
+uint16_t uniffi_obelisk_bridge_checksum_func_cloud_save_versions(void
+    
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_DIAGNOSTIC_FILES

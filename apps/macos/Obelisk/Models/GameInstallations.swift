@@ -809,6 +809,14 @@ final class GameInstallations<Store: InstallationStorefront> {
         act { $0.maintainCloud(selection.game, installed: installed) }
     }
 
+    /// Syncs `game`'s Cloud saves without reading the game on screen: of its
+    /// first installation, or of the uninstalled game.
+    func syncCloud(for game: Store.GameID) {
+        guard account != nil, canMaintainCloud(game) else { return }
+        let installed = receipts.first { $0.gameID == game }
+        act { $0.maintainCloud(game, installed: installed) }
+    }
+
     /// Asks Rust again for the Cloud indicator of the game on screen.
     func refreshCloudIndicator() {
         guard Store.syncsCloud, let game = selection()?.game else { return }
@@ -873,7 +881,7 @@ final class GameInstallations<Store: InstallationStorefront> {
     /// Whether `game` may be installed: no build of it is installed of
     /// `version`, or not the `build` its player chose, and no operation
     /// holds it.
-    private func canInstall(_ game: Store.GameID, build: GamePlatform?, version: GameVersion) -> Bool {
+    func canInstall(_ game: Store.GameID, build: GamePlatform?, version: GameVersion) -> Bool {
         account != nil && canModify(game)
             && !receipts.contains { $0.gameID == game && $0.version == version && (build == nil || $0.platform == build) }
     }
