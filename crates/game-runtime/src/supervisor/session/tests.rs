@@ -4,6 +4,7 @@
 //! record one vocabulary of events. Only process inspection is replaced.
 use super::*;
 use crate::supervisor::client::Client;
+use serde::{Deserialize, Serialize};
 use std::{fs, path::Path, process::Command as Process};
 
 mod gog;
@@ -601,7 +602,7 @@ pub(crate) fn a_launch_prepares_in_order_then_runs_its_game_and_settles_cloud<H:
         .expect("a game that ran reports what it played");
     assert_eq!((played.exit_code, played.exit_signal), (Some(5), None));
     assert!(!played.ended_by_obelisk, "the game exited by itself");
-    assert_eq!(played.frames.count, 0, "without a log, no frames are known");
+    assert!(played.launch_options.is_some());
     assert!(run.ran());
     assert_eq!(
         run.events(),
@@ -845,6 +846,10 @@ const STRAY: &str = "trap '' TERM\ncp /bin/sleep stray && /usr/bin/codesign -s -
 
 pub(crate) fn force_quitting_ends_what_the_game_left_running_apart_from_it<H: Harness>() {
     let run = launch::<H>(script(STRAY));
+    force_quit_and_check_stray(&run);
+}
+
+fn force_quit_and_check_stray<H: Harness>(run: &Run<H>) {
     run.until(|r| r.phase == Phase::Running);
     run.wait_for("started");
     let stray: u32 = fs::read_to_string(run.directory.join("started"))

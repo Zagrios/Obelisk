@@ -31,6 +31,8 @@ pub(super) struct ReceiptBook<S: Storefront> {
     incomplete: Shelf<S>,
     folder: Arc<GamesFolder>,
     warnings: Vec<&'static str>,
+    /// Discovery alone must not replace an index that could not be read.
+    unreadable: bool,
 }
 
 /// One file's receipts: those shown, and those whose disk is not connected.
@@ -97,6 +99,7 @@ impl<S: Storefront> ReceiptBook<S> {
             incomplete: Shelf::new(incomplete_file),
             folder,
             warnings: Vec::new(),
+            unreadable: false,
         };
         match load(&book.installed.file) {
             Ok(receipts) => {
@@ -109,7 +112,10 @@ impl<S: Storefront> ReceiptBook<S> {
                     book.save_installed();
                 }
             }
-            Err(_) => book.warnings.push(S::RECEIPTS_UNAVAILABLE),
+            Err(_) => {
+                book.unreadable = true;
+                book.warnings.push(S::RECEIPTS_UNAVAILABLE);
+            }
         }
         let incomplete = load(&book.incomplete.file).unwrap_or_default();
         if book.incomplete.refile(incomplete, None) {
@@ -156,6 +162,21 @@ impl<S: Storefront> ReceiptBook<S> {
             .iter()
             .chain(&self.incomplete.shown)
             .find(|kept| transfer.lands_on(kept))
+    }
+
+    /// Only fill gaps. A previously held receipt, even on an offline disk,
+    /// and an interrupted installation both take precedence over discovery.
+    pub(super) fn recover(&mut self, receipts: Vec<Receipt<S>>) {
+        let before = self.installed.shown.len();
+        for receipt in receipts {
+            let id = receipt.id();
+            if self.kept(&id).is_none() && !self.incomplete().iter().any(|kept| kept.id() == id) {
+                self.installed.shown.push(receipt);
+            }
+        }
+        if !self.unreadable && self.installed.shown.len() != before {
+            self.save_installed();
+        }
     }
 
     /// A Transfer succeeded with `receipt`: it is now the installation of its
@@ -289,7 +310,7 @@ impl<S: Storefront> ReceiptBook<S> {
     /// stay as they are.
     pub(super) fn refresh_installed(&mut self) {
         let kept = self.installed.kept();
-        if self.installed.refile(kept, Some(&self.folder)) {
+        if self.installed.refile(kept, Some(&self.folder)) && !self.unreadable {
             self.save_installed();
         }
     }
@@ -303,6 +324,8 @@ impl<S: Storefront> ReceiptBook<S> {
     fn save_installed(&mut self) {
         if self.installed.save().is_err() {
             self.warnings.push(S::RECEIPTS_NOT_SAVED);
+        } else {
+            self.unreadable = false;
         }
     }
 
@@ -344,8 +367,13 @@ fn sort<S: Storefront>(
     let (mut present, mut offline, mut changed) = (Vec::new(), Vec::new(), false);
     for mut receipt in receipts {
         let directory = PathBuf::from(&receipt.directory);
-        if directory.is_dir() {
+        let metadata = directory.symlink_metadata();
+        if metadata.as_ref().is_ok_and(|entry| entry.is_dir()) {
             present.push(receipt);
+        } else if metadata.is_err_and(|error| error.kind() != io::ErrorKind::NotFound) {
+            // A permissions prompt, I/O error or an unavailable mount
+            // must not permanently erase a previously completed Transfer.
+            offline.push(receipt);
         } else if let Some(found) =
             folder.and_then(|folder| folder.installation(S::GAMES_DIRECTORY, &directory))
         {

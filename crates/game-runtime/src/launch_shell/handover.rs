@@ -29,7 +29,7 @@ pub(crate) trait SignIn<G: Launchable>: Send + Sync + 'static {
 /// `G::Error::session()`. Separate from `hand_off`, so a storefront acts only on
 /// the hand-off (Epic saves the credentials it rotated, but not after a launch
 /// that never began) and a test hands over a resolved `Installation`.
-pub(crate) async fn windows<G: Launchable>(
+pub(crate) async fn windows<G: Launchable + crate::installations::Storefront>(
     receipt: &Receipt<G>,
     locations: &Locations,
 ) -> Result<Option<wine::Installation>, Failure> {

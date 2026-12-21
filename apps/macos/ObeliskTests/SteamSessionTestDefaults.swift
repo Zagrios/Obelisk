@@ -73,6 +73,18 @@ extension SteamSessionProtocol {
         for await _ in stream {}
         return SteamReceivedInvites(revision: afterRevision + 1, connected: false, invites: [])
     }
+    func workshopItems(appId: UInt32) async throws -> [WorkshopItemInfo] { [] }
+    func workshopSnapshot(directory: String) -> WorkshopSnapshot {
+        WorkshopSnapshot(revision: 0, installed: [], transfer: nil)
+    }
+    func workshopChanged(after: UInt64, directory: String) async -> WorkshopSnapshot {
+        let stream = AsyncStream<Void>(bufferingPolicy: .bufferingNewest(1)) { _ in }
+        for await _ in stream {}
+        return WorkshopSnapshot(revision: after, installed: [], transfer: nil)
+    }
+    func workshopInstall(appId: UInt32, itemId: UInt64, directory: String) {}
+    func workshopCancel() {}
+    func workshopRemove(appId: UInt32, itemId: UInt64, directory: String) throws {}
 }
 
 /// Saves as Rust does: now, then after every rotation, in order.

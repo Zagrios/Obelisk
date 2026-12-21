@@ -1,5 +1,6 @@
 use super::{CloudError, CloudFile, CloudMetadata};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     fs,
     os::unix::fs::MetadataExt,
@@ -25,11 +26,23 @@ pub enum CloudPlatform {
 }
 
 impl CloudPlatform {
+    const WINDOWS: u32 = 1;
+
+    /// Only the local projection uses normalized Windows separators. A
+    /// download, upload or tombstone must retain Steam's exact remote key.
+    pub(super) fn local_name(mask: u32, name: &str) -> Cow<'_, str> {
+        if mask == Self::WINDOWS && name.contains('\\') {
+            Cow::Owned(name.replace('\\', "/"))
+        } else {
+            Cow::Borrowed(name)
+        }
+    }
+
     /// This platform's bit in a Cloud file's platform mask.
     pub fn mask(&self) -> u32 {
         match self {
             Self::Mac { .. } => 2,
-            Self::Windows { .. } => 1,
+            Self::Windows { .. } => Self::WINDOWS,
         }
     }
 
@@ -154,11 +167,11 @@ struct Rule {
 }
 
 impl Rule {
-    /// What `name` adds to this rule's directory when it spells that directory
-    /// in another case, as a server's older files can. The two spellings are
-    /// one directory only if the filesystem shows it; anything else is an
-    /// error, never a guess.
+    /// Older remote names may differ in case from a Windows rule. Existing
+    /// spellings must identify one directory. For a fresh prefix, verify
+    /// that the volume folds case before using the rule's spelling.
     fn case_alias_suffix(&self, name: &str) -> Result<Option<String>, CloudError> {
+        const UNPROVEN: CloudError = CloudError::Invalid("unproven Auto-Cloud directory alias");
         let Some(base) = &self.alias_base else {
             return Ok(None);
         };
@@ -167,16 +180,27 @@ impl Rule {
         else {
             return Ok(None);
         };
-        let alias_path = base.join(spelled);
-        if !plain_path(&alias_path)? || !plain_path(&self.destination)? {
-            return Err(CloudError::Invalid("unproven Auto-Cloud directory alias"));
+        let alias = base.join(spelled);
+        plain_path(&alias)?;
+        plain_path(&self.destination)?;
+        // Both paths start at the same root and differ only in ASCII case.
+        // Compare the deepest existing pair, even when a child is missing.
+        for (alias, rule) in alias.ancestors().zip(self.destination.ancestors()) {
+            match (directory(alias)?, directory(rule)?) {
+                (None, None) => continue,
+                (Some(a), Some(b)) if a == b => {
+                    if alias != rule || folds_case(rule, b)? {
+                        return Ok(Some(suffix));
+                    }
+                    return Err(UNPROVEN);
+                }
+                (Some(_), Some(_)) => {
+                    return Err(CloudError::Invalid("ambiguous Auto-Cloud directory alias"));
+                }
+                _ => return Err(UNPROVEN),
+            }
         }
-        let alias = fs::metadata(&alias_path).map_err(|_| CloudError::Storage)?;
-        let rule = fs::metadata(&self.destination).map_err(|_| CloudError::Storage)?;
-        if !rule.is_dir() || (alias.dev(), alias.ino()) != (rule.dev(), rule.ino()) {
-            return Err(CloudError::Invalid("ambiguous Auto-Cloud directory alias"));
-        }
-        Ok(Some(suffix))
+        Err(UNPROVEN)
     }
 
     /// The file at `path`, under this rule, as the storefront names it.
@@ -249,6 +273,78 @@ pub struct LocalCloudFile {
     pub name: String,
     pub path: PathBuf,
     pub platforms: u32,
+}
+
+/// A Windows game can replace slot.sav with Slot.sav on a case-insensitive
+/// volume. Prefer Steam's spelling only when both paths identify the same
+/// single-link file. Two remote keys must never be merged.
+pub(super) struct LocalFileIndex {
+    mask: u32,
+    files: Vec<LocalCloudFile>,
+    identities: BTreeMap<(u64, u64), usize>,
+}
+
+impl LocalFileIndex {
+    pub(super) fn build(
+        mask: u32,
+        candidates: impl IntoIterator<Item = LocalCloudFile>,
+        known: impl Fn(&LocalCloudFile) -> bool,
+    ) -> Result<Self, CloudError> {
+        let mut index = Self {
+            mask,
+            files: Vec::new(),
+            identities: BTreeMap::new(),
+        };
+        for file in candidates {
+            if plain_path(&file.path)? {
+                let metadata = fs::symlink_metadata(&file.path).map_err(|_| CloudError::Storage)?;
+                let identity = Self::identity(&metadata)?;
+                if let Some(&slot) = index.identities.get(&identity) {
+                    let previous = &index.files[slot];
+                    let from_steam = known(&file);
+                    if !index.matches(slot, &file.path) || known(previous) == from_steam {
+                        return Err(CloudError::Invalid("ambiguous Cloud file alias"));
+                    }
+                    if from_steam {
+                        index.files[slot] = file;
+                    }
+                    continue;
+                }
+                index.identities.insert(identity, index.files.len());
+            }
+            index.files.push(file);
+        }
+        Ok(index)
+    }
+
+    fn identity(metadata: &fs::Metadata) -> Result<(u64, u64), CloudError> {
+        if !metadata.is_file() || metadata.nlink() != 1 {
+            return Err(CloudError::Invalid("Cloud file alias"));
+        }
+        Ok((metadata.dev(), metadata.ino()))
+    }
+
+    fn matches(&self, slot: usize, path: &Path) -> bool {
+        let indexed = &self.files[slot].path;
+        indexed == path
+            || (self.mask == CloudPlatform::WINDOWS
+                && indexed.as_os_str().eq_ignore_ascii_case(path.as_os_str()))
+    }
+
+    pub(super) fn contains(
+        &self,
+        path: &Path,
+        metadata: &fs::Metadata,
+    ) -> Result<bool, CloudError> {
+        Ok(self
+            .identities
+            .get(&Self::identity(metadata)?)
+            .is_some_and(|&slot| self.matches(slot, path)))
+    }
+
+    pub(super) fn into_files(self) -> Vec<LocalCloudFile> {
+        self.files
+    }
 }
 
 /// Steam's `siblings` field lists other extensions of files to take beside a
@@ -561,12 +657,13 @@ impl AutoCloudPaths {
         if platforms & self.mask == 0 {
             return Ok(None);
         }
-        if let Some(path) = self.path_for_name(name)? {
+        let name = CloudPlatform::local_name(self.mask, name);
+        if let Some(path) = self.path_for_name(&name)? {
             return Ok(Some(path));
         }
         // Older files may carry an all-platform mask even though the current
         // publisher rule explicitly confines their namespace to another OS.
-        if self.is_foreign(name)? {
+        if self.is_foreign(&name)? {
             return Ok(None);
         }
         Err(CloudError::Invalid("unmapped Auto-Cloud file"))
@@ -614,7 +711,7 @@ impl AutoCloudPaths {
             let path = if file.persist_state != 0 && file.platforms & self.mask != 0 {
                 // A recreated save keeps its deleted remote identity, including
                 // its platform mask and historical wildcard exceptions.
-                self.path_for_name(&file.name)?
+                self.path_for_name(&CloudPlatform::local_name(self.mask, &file.name))?
             } else {
                 self.existing_file(file)?
             };
@@ -630,7 +727,9 @@ impl AutoCloudPaths {
                 {
                     return Err(CloudError::Invalid("aliased Auto-Cloud identity"));
                 }
-            } else if let Some(path) = self.path_for_name(&file.name)? {
+            } else if let Some(path) =
+                self.path_for_name(&CloudPlatform::local_name(self.mask, &file.name))?
+            {
                 // Foreign-platform identities are outside the managed set.
                 // Ignore matching local files instead of reclassifying them.
                 excluded.insert(path);
@@ -718,22 +817,13 @@ impl AutoCloudPaths {
             }
         }
         let mut names = BTreeSet::new();
-        let mut identities = BTreeSet::new();
-        for file in selected.values() {
-            if !names.insert(&file.name) {
-                return Err(CloudError::Invalid("ambiguous Auto-Cloud remote name"));
-            }
-            if plain_path(&file.path)? {
-                let metadata = fs::symlink_metadata(&file.path).map_err(|_| CloudError::Storage)?;
-                if !metadata.is_file()
-                    || metadata.nlink() != 1
-                    || !identities.insert((metadata.dev(), metadata.ino()))
-                {
-                    return Err(CloudError::Invalid("Auto-Cloud file alias"));
-                }
-            }
+        if selected.values().any(|file| !names.insert(&file.name)) {
+            return Err(CloudError::Invalid("ambiguous Auto-Cloud remote name"));
         }
-        Ok(selected.into_values().collect())
+        let index = LocalFileIndex::build(self.mask, selected.into_values(), |file| {
+            known_paths.contains(&file.path)
+        })?;
+        Ok(index.into_files())
     }
 }
 
@@ -759,6 +849,29 @@ fn take(
         Some(_) => return Err(CloudError::Invalid("ambiguous Auto-Cloud source")),
     }
     Ok(())
+}
+
+/// Check the nearest existing folder without creating anything in it.
+/// A new directory accepted on a case-sensitive volume would be refused
+/// by the very next sync, once only the rule's spelling existed.
+fn folds_case(path: &Path, identity: (u64, u64)) -> Result<bool, CloudError> {
+    let Some(name) = path.file_name() else {
+        return Ok(false);
+    };
+    let mut other = name.to_ascii_lowercase();
+    if other == name {
+        other.make_ascii_uppercase();
+    }
+    Ok(other != name && directory(&path.with_file_name(other))? == Some(identity))
+}
+
+fn directory(path: &Path) -> Result<Option<(u64, u64)>, CloudError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => Ok(Some((metadata.dev(), metadata.ino()))),
+        Ok(_) => Err(CloudError::Invalid("ambiguous Auto-Cloud directory alias")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(CloudError::Storage),
+    }
 }
 
 pub(super) fn plain_path(path: &Path) -> Result<bool, CloudError> {
@@ -849,17 +962,112 @@ mod tests {
                 .local_files(&[historical, file("%GameInstall%Id1/config.cfg")])
                 .is_err()
         );
-    }
-    #[test]
-    fn a_case_alias_of_a_directory_that_is_not_there_is_refused() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().canonicalize().unwrap();
-        let resolver = windows_install_rules(&[("Id1", "config.cfg", "all")], &root);
+        // A second key from Steam is never just a directory-scan spelling.
         assert!(
             resolver
-                .existing_file(&file("%GameInstall%id1/config.cfg"))
+                .local_files(&[
+                    file("%GameInstall%Id1/config.cfg"),
+                    file("%GameInstall%Id1/Config.cfg"),
+                ])
                 .is_err()
         );
+    }
+    // Tropico 4's rules (app 57690) and the names its files have on the
+    // server, which spell the rules' directory in lowercase.
+    fn tropico(profile: &Path) -> AutoCloudPaths {
+        let rule = |path, pattern, recursive| {
+            object(vec![
+                ("root", value("WinAppDataRoaming")),
+                ("path", value(path)),
+                ("pattern", value(pattern)),
+                ("platforms", object(vec![("1", value("Windows"))])),
+                ("recursive", value(recursive)),
+            ])
+        };
+        let metadata = object(vec![(
+            "savefiles",
+            object(vec![
+                ("1", rule("Tropico 4", "users.lua", "0")),
+                ("2", rule("Tropico 4/users", "*", "1")),
+            ]),
+        )]);
+        let platform = CloudPlatform::Windows {
+            profile: profile.to_owned(),
+        };
+        AutoCloudPaths::new(&metadata, 0x011000010000002a, &platform, profile).unwrap()
+    }
+    const TROPICO_NAMES: [(&str, &str); 2] = [
+        (
+            "%WinAppDataRoaming%tropico 4/users.lua",
+            "Tropico 4/users.lua",
+        ),
+        (
+            "%WinAppDataRoaming%tropico 4/users/user1/save.lua",
+            "Tropico 4/users/user1/save.lua",
+        ),
+    ];
+    fn tropico_destinations(profile: &Path) -> Result<Vec<PathBuf>, CloudError> {
+        let resolver = tropico(profile);
+        TROPICO_NAMES
+            .iter()
+            .map(|(name, _)| Ok(resolver.existing_file(&file(name))?.unwrap()))
+            .collect()
+    }
+    #[test]
+    fn a_case_alias_in_a_new_prefix_uses_the_rules_spelling_only_on_insensitive_volumes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().canonicalize().unwrap();
+        let roaming = profile.join("AppData/Roaming");
+        let expected = TROPICO_NAMES.map(|(_, path)| roaming.join(path));
+        // A new prefix: the game has made nothing under the root.
+        fs::create_dir_all(&roaming).unwrap();
+        if !profile.join("AppData/roaming").is_dir() {
+            assert!(tropico_destinations(&profile).is_err());
+            return;
+        }
+        assert_eq!(tropico_destinations(&profile).unwrap(), expected);
+        // The game's launcher has run: its directory is there, `users` is not.
+        fs::create_dir(roaming.join("Tropico 4")).unwrap();
+        assert_eq!(tropico_destinations(&profile).unwrap(), expected);
+        // The game has saved: both are there.
+        fs::create_dir(roaming.join("Tropico 4/users")).unwrap();
+        assert_eq!(tropico_destinations(&profile).unwrap(), expected);
+    }
+    #[test]
+    fn a_case_alias_there_in_one_spelling_only_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().canonicalize().unwrap();
+        let roaming = profile.join("AppData/Roaming");
+        fs::create_dir_all(roaming.join("tropico 4")).unwrap();
+        // Only a case-sensitive volume keeps the two spellings apart.
+        if roaming.join("Tropico 4").is_dir() {
+            return;
+        }
+        assert!(tropico_destinations(&profile).is_err());
+        fs::create_dir(roaming.join("Tropico 4")).unwrap();
+        assert!(tropico_destinations(&profile).is_err());
+    }
+    #[test]
+    fn a_case_alias_cannot_follow_a_symlink_above_a_missing_child() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().canonicalize().unwrap();
+        let roaming = profile.join("AppData/Roaming");
+        fs::create_dir_all(&roaming).unwrap();
+        std::os::unix::fs::symlink(&profile, roaming.join("Tropico 4")).unwrap();
+        assert!(
+            tropico(&profile)
+                .existing_file(&file(TROPICO_NAMES[1].0))
+                .is_err()
+        );
+    }
+    #[test]
+    fn a_case_alias_of_a_directory_that_is_a_file_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().canonicalize().unwrap();
+        let roaming = profile.join("AppData/Roaming");
+        fs::create_dir_all(&roaming).unwrap();
+        fs::write(roaming.join("Tropico 4"), b"fixture").unwrap();
+        assert!(tropico_destinations(&profile).is_err());
     }
     #[test]
     fn a_case_alias_is_only_read_for_a_windows_rule_no_override_moved() {

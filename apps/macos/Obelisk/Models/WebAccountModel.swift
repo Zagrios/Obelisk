@@ -1,5 +1,9 @@
 import Foundation
 import Observation
+import OSLog
+
+/// What a bug report's log shows of a failed account call.
+private let accountFailures = Logger(subsystem: AppIdentity.storageIdentifier, category: "Accounts")
 
 /// A game of a storefront whose account signs in on the storefront's web
 /// page. Its id names it in receipts, Game sessions, the Library cache and
@@ -309,6 +313,7 @@ final class WebAccountModel<Store: WebStorefront> {
                 // Closing the storefront's window is a normal cancellation.
             } catch {
                 guard isCurrent(current) else { return }
+                logFailure(error, of: "sign-in")
                 errorMessage = Store.describe(error)
             }
         }
@@ -443,6 +448,7 @@ final class WebAccountModel<Store: WebStorefront> {
             await accept(connected, generation: current)
         } catch {
             guard isCurrent(current) else { return }
+            logFailure(error, of: "restore")
             library.dropCache()
             errorMessage = Store.describe(error)
             if isUnauthorized(error) {
@@ -544,6 +550,7 @@ final class WebAccountModel<Store: WebStorefront> {
             }
         } catch {
             guard isCurrent(current) else { return }
+            logFailure(error, of: "library")
             // Without the games, the playtimes failed too: the library offers the retry.
             report(error)
         }
@@ -629,6 +636,18 @@ final class WebAccountModel<Store: WebStorefront> {
     private func report(_ error: Error) {
         if isUnauthorized(error) { signOut() }
         errorMessage = Store.describe(error)
+    }
+
+    /// Keeps a failed `call` of the session in the unified log, such as a
+    /// sign-out's cause, or what a service that refused a request said of
+    /// why, which Rust adds to its message. The session's own errors alone:
+    /// they never hold an address a sign-in page carried.
+    private func logFailure(_ error: Error, of call: String) {
+        guard let error = error as? WebAccountError else { return }
+        accountFailures.error("""
+            \(String(describing: Store.self), privacy: .public) \(call, privacy: .public): \
+            \(String(describing: error), privacy: .public)
+            """)
     }
 
     /// The game on screen, for its installation actions.

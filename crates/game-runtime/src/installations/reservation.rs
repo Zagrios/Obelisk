@@ -155,6 +155,15 @@ impl<G: Clone + PartialEq> Reservation<G> {
         self.signed_out || self.diagnostic || self.maintaining || self.recovering
     }
 
+    /// Rediscovery only reads a completed installation. It may take place
+    /// during session recovery, but never race a change to the same files.
+    pub(super) fn can_recover(&self, game: &G) -> bool {
+        !self.signed_out
+            && self.uninstalling.as_ref() != Some(game)
+            && self.transferring.as_ref() != Some(game)
+            && !self.queued.contains(game)
+    }
+
     /// What may start now, as the state shows it.
     pub(super) fn gate(&self) -> Gate<G> {
         let held = self.held();

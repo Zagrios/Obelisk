@@ -17,6 +17,17 @@ So does a part only one storefront's games need, when their launch looks for it 
 
 A release of a new contract reaches only the Obelisk builds of that contract. Older builds stay on the last release of theirs until Sparkle updates them.
 
+## Optional Rosetta process rules, version 1
+
+The presence of `lib/obelisk/process-v1/EpicGamesLauncher.exe` identifies the matching Wine implementation. A profile that needs the Epic parent or an Agility SDK checks for it before creating its prefix. Profiles with only image rules keep the original launch on earlier runtimes. Earlier Obelisk builds skip profiles with this unknown field.
+
+- The Epic parent takes a checked absolute Windows executable path on Z: and the original arguments. It inherits the working directory, waits for the child and propagates its exit code. The receipt and the supervisor still name the original game program.
+- With an Epic updater, the parent temporarily registers the Epic protocol in the game's Wine prefix if it has no handler. It accepts only `com.epicgames.launcher://apps/<app>?action=launch` for `WINE_OBELISK_EPIC_APP`. After the child exits, it allows one second for handoff and waits up to a minute for the image matching `WINE_OBELISK_EPIC_UPDATER`. A request creates an empty file at `WINE_OBELISK_EPIC_SIGNAL` in a private temporary directory. Following a successful exit, the supervisor can request one fresh launch plan for that same game, keeping one cloud session. It never uses the URL as a command or replays credentials.
+- `WINE_OBELISK_PROCESSES` carries newline-separated rows of three tab-separated fields. The first field is a Windows image suffix starting with a backslash. The second is empty, `wined3d` or `dxmt`. The third is a space-separated list of simple switches. Wine applies the first case-insensitive match per image. A command line containing `--type=` receives no extra switches. An existing `-key=value` takes precedence over a default for the same key, even if the value differs. A backend affects only the matching process. Compatibility mode suppresses backend changes.
+- `WINE_OBELISK_AGILITY` names a single absolute game image on Z: under D3DMetal. Only this process prefers the native D3D12 core and loads its adjacent `D3D12-REDIST/D3D12Core.dll` at startup.
+
+These keys belong to the game session. They are reserved against overrides from the profile table. Wineboot and prerequisite installers run without them.
+
 ## What it covers
 
 ### Paths inside a release
@@ -37,6 +48,15 @@ A release of a new contract reaches only the Obelisk builds of that contract. Ol
 - `linux/graphics/libexec/virgl_render_server`, `linux/graphics/dxmt-native.framework`
 - `linux/graphics/x86_64/{bin/virgl_test_server, libexec/virgl_render_server, lib/libd3dmetal-native.dylib}`
 - `lib/wine/x86_64-windows/xgameruntime.dll` and `linux/wine/lib/wine/x86_64-windows/xgameruntime.dll`, the Xbox runtime of each engine's Wine: an Xbox game's launch refuses a release without it
+
+### Wine macOS ARM
+
+An optional `arm64/` directory in the same release adds Mach9 to contract 1. Obelisk offers it on macOS 27 or newer when the selected Voile build contains it, except for Xbox games. Older releases still run their existing engines. A saved ARM choice keeps its own prefix if that engine becomes unavailable.
+
+- `arm64/bin/wine` and `arm64/bin/wineserver` start through the original links into the signed `wine.app`. Its files stay unchanged.
+- Mach9 uses Wine Mono from `share/wine/mono` at the root of the same Voile release. Obelisk sets the prefix’s Mono `RuntimePath` and installs the matching Windows support MSI. Moving to a new release with the same Mono version only changes the path.
+- `arm64/steam` links to `../steam`. Obelisk places the Windows Steam bridge from `arm64/bridge/{aarch64-windows,i386-windows}/{lsteamclient.dll,steam.exe}` in system32 and syswow64. Mach9 finds `aarch64-unix/lsteamclient.so` through `WINEDLLPATH` pointing to `arm64/bridge`.
+- `USER=crossover` gives the ARM prefix the same Windows account name that Cloud uses in the other engines.
 
 ### What Obelisk's Wine reads
 
@@ -75,7 +95,7 @@ On either engine, for an Xbox game alone, each a path as the unix side of that e
 ### The Steam bridge
 
 - Voile's ntdll sends the exports of `steamclient(64).dll` to lsteamclient.
-- lsteamclient loads the Intel slice of Obelisk's `steamclient.dylib` from `STEAM_COMPAT_CLIENT_INSTALL_PATH`.
+- On macOS, lsteamclient loads the matching slice of Obelisk's `steamclient.dylib` (Intel on Rosetta, ARM64 on Mach9) from `STEAM_COMPAT_CLIENT_INSTALL_PATH`.
 - `steam.exe` starts the game, which gets `SteamAppId`, `SteamGameId` and `SteamOS`.
 - In the Linux engine, `~/.steam/sdk64` leads to `/opt/steam/linux64`.
 

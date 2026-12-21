@@ -92,7 +92,7 @@ pub(crate) trait RuntimeDownload: Send + Sync {
 pub(crate) trait RuntimeSource: Send + Sync {
     /// Where `runtime` stands for a game whose profile needs `voile` or a
     /// newer Voile release. It reads a few files, never a whole runtime.
-    fn standing(&self, runtime: Runtime, voile: Option<&str>) -> Standing;
+    fn standing(&self, runtime: Runtime, voile: Option<crate::voile::Requirement>) -> Standing;
     /// The download of the release a launch wants: for Voile, the newest its
     /// feed offers once read again.
     fn download(&self, runtime: Runtime) -> Arc<dyn RuntimeDownload>;
@@ -170,7 +170,7 @@ impl Runtimes {
     pub(crate) async fn get_for_launch<P: sessions::Storefront>(
         &self,
         platform: Platform,
-        voile: Option<&'static str>,
+        voile: Option<crate::voile::Requirement>,
         cancel: &CancelToken,
         shown: impl Fn(Progress) + Send,
         ask: impl Fn(Update) -> oneshot::Receiver<Answer> + Send,
@@ -200,7 +200,7 @@ impl Runtimes {
     async fn standing(
         &self,
         runtime: Runtime,
-        voile: Option<&'static str>,
+        voile: Option<crate::voile::Requirement>,
     ) -> Result<Standing, Failure> {
         let source = self.source.clone();
         blocking(storage_failed(runtime), move || {
@@ -288,7 +288,7 @@ fn storage_failed(runtime: Runtime) -> String {
 struct Downloads(crate::Locations);
 
 impl RuntimeSource for Downloads {
-    fn standing(&self, runtime: Runtime, voile: Option<&str>) -> Standing {
+    fn standing(&self, runtime: Runtime, voile: Option<crate::voile::Requirement>) -> Standing {
         match runtime {
             Runtime::Voile => crate::voile::standing(&self.0.voile, voile),
             Runtime::SteamComponents => {

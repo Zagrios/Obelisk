@@ -23,6 +23,7 @@ use rsa::{
 use thiserror::Error;
 
 const AUTH_API: &str = "https://api.steampowered.com/IAuthenticationService";
+const AUTH_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_RESPONSE_BYTES: usize = 1_048_576;
 const MAX_TOKEN_BYTES: usize = 32_768;
 /// Steam's sites that read its login cookie.
@@ -283,16 +284,20 @@ impl AuthClient {
         if account_name.is_empty() || account_name.len() > 256 || password.is_empty() {
             return Err(AuthError::InvalidCredentialsInput);
         }
-        let key: wire::PasswordKeyResponse = self
-            .call(
-                Method::GET,
-                "GetPasswordRSAPublicKey",
-                &wire::PasswordKeyRequest {
-                    account_name: account_name.into(),
-                },
-                false,
-            )
-            .await?;
+        // Only the public key lookup is safe to repeat here. Keep both reads
+        // within one timeout and never replay the password submission.
+        let request = wire::PasswordKeyRequest {
+            account_name: account_name.into(),
+        };
+        let lookup = || self.call(Method::GET, "GetPasswordRSAPublicKey", &request, false);
+        let key: wire::PasswordKeyResponse = tokio::time::timeout(AUTH_TIMEOUT, async {
+            match lookup().await {
+                Err(AuthError::Network) => lookup().await,
+                result => result,
+            }
+        })
+        .await
+        .map_err(|_| AuthError::Network)??;
         let encrypted_password = encrypt_password(&password, &key)?;
         let response: wire::BeginCredentialsResponse = self
             .call(
@@ -397,7 +402,7 @@ impl AuthClient {
         let request = self
             .http
             .request(method.clone(), format!("{}/{operation}/v1/", self.endpoint))
-            .timeout(Duration::from_secs(30));
+            .timeout(AUTH_TIMEOUT);
         let request = if method == Method::GET {
             request.query(&fields)
         } else {

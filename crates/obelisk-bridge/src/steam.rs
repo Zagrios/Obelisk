@@ -1,7 +1,7 @@
 //! Asynchronous, account-scoped Steam API for Swift. Secrets cross this seam only
 //! for authentication and the macOS Keychain; they are never part of a catalog.
 use crate::{
-    GamePlatform, LibraryCache, OfferedVersion,
+    GamePlatform, LibraryCache, OfferedVersion, WorkshopItemInfo, WorkshopSnapshot,
     installations::Named,
     library_cache::{self, GameAchievements, LibraryAchievement, SteamLibrary},
 };
@@ -307,6 +307,8 @@ pub struct SteamSession {
     pub(crate) account: Arc<AccountSession>,
     /// Where the account's library is kept as it loads.
     library: Option<SteamLibrary>,
+    /// The one Workshop download under way and its snapshots' revision.
+    workshop: Arc<crate::workshop::Workshop>,
 }
 
 impl SteamSession {
@@ -375,7 +377,13 @@ impl SteamSession {
             status.into(),
         )
         .await?;
-        Ok(Arc::new(Self { account, library }))
+        Ok(Arc::new(Self {
+            account,
+            library,
+            workshop: Arc::new(crate::workshop::Workshop::on(
+                tokio::runtime::Handle::current(),
+            )),
+        }))
     }
     pub async fn games(&self) -> Result<Vec<SteamGame>, SteamError> {
         let games = self.client().games().await?;
@@ -454,6 +462,7 @@ impl SteamSession {
     /// Stops reconnecting and ends the CM connection. Also wakes UniFFI
     /// futures, whose Swift wrappers do not cancel Rust awaits.
     pub fn shutdown(&self) {
+        self.workshop.cancel();
         self.account.close();
     }
     /// Replaces the CM connection, live or not, and connects again, as on the
@@ -522,6 +531,53 @@ impl SteamSession {
             windows_bytes: details.windows_bytes,
             macos_bytes: details.macos_bytes,
         })
+    }
+
+    /// The Workshop items the account subscribes to of `app_id`, with the
+    /// items of its subscribed collections in place of the collections.
+    pub async fn workshop_items(&self, app_id: u32) -> Result<Vec<WorkshopItemInfo>, SteamError> {
+        Ok(self
+            .client()
+            .workshop_items(app_id)
+            .await?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+    /// The downloaded Workshop items in the library's Workshop `directory`
+    /// and the one download under way.
+    pub fn workshop_snapshot(&self, directory: String) -> WorkshopSnapshot {
+        self.workshop.snapshot(Path::new(&directory))
+    }
+    /// The snapshot once its revision passes `after`; after a wait, the
+    /// current one, unchanged, so a cancelled Swift task ends.
+    pub async fn workshop_changed(&self, after: u64, directory: String) -> WorkshopSnapshot {
+        self.workshop.changed(after, Path::new(&directory)).await
+    }
+    /// Downloads `item_id` of `app_id` into the library's Workshop
+    /// `directory`, one download at a time.
+    pub fn workshop_install(&self, app_id: u32, item_id: u64, directory: String) {
+        self.workshop.install(
+            self.client(),
+            app_id,
+            item_id,
+            Path::new(&directory).to_path_buf(),
+        );
+    }
+    /// Stops the Workshop download under way, if any.
+    pub fn workshop_cancel(&self) {
+        self.workshop.cancel();
+    }
+    /// Forgets a downloaded Workshop item and deletes its content.
+    pub fn workshop_remove(
+        &self,
+        app_id: u32,
+        item_id: u64,
+        directory: String,
+    ) -> Result<(), SteamError> {
+        self.workshop
+            .remove(app_id, item_id, Path::new(&directory))
+            .map_err(|reason| SteamError::Failure { reason })
     }
 
     /// The versions of the game's `platform` build the account may install

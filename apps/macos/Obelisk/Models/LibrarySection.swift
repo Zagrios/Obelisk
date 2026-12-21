@@ -1,7 +1,7 @@
 import Foundation
 
 enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
-    case home, steam, epic, gog, xbox, settings
+    case home, steam, epic, gog, xbox, other, settings
 
     var id: String { rawValue }
 
@@ -12,6 +12,7 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
         case .epic: L10n.string("model.section.epic.title")
         case .gog: L10n.string("model.section.gog.title")
         case .xbox: L10n.string("model.section.xbox.title")
+        case .other: L10n.string("model.section.other.title")
         case .settings: L10n.string("model.section.settings.title")
         }
     }
@@ -23,6 +24,7 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
         case .epic: "shield.lefthalf.filled"
         case .gog: "square.stack.3d.up"
         case .xbox: "xbox.logo"
+        case .other: "square.grid.2x2"
         case .settings: "gearshape"
         }
     }
@@ -44,7 +46,17 @@ enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
         case .epic: L10n.string("model.section.epic.subtitle")
         case .gog: L10n.string("model.section.gog.subtitle")
         case .xbox: L10n.string("model.section.xbox.subtitle")
+        case .other: L10n.string("model.section.other.subtitle")
         default: nil
+        }
+    }
+
+    /// How many games the section's library holds, as its header and its Home
+    /// tile tell it: the Other section holds applications too.
+    func gameCount(_ count: Int) -> String {
+        switch self {
+        case .other: L10n.string("ui.added.count", Int64(count))
+        default: L10n.string("ui.library.game_count", Int64(count))
         }
     }
 
@@ -77,6 +89,7 @@ extension SessionStorefront {
         case .epic: .epic
         case .gog: .gog
         case .xbox: .xbox
+        case .added: .other
         }
     }
 
@@ -88,6 +101,7 @@ extension SessionStorefront {
         case .epic: "epic"
         case .gog: "gog"
         case .xbox: "xbox"
+        case .added: "other"
         }
     }
 }

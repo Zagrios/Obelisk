@@ -18,15 +18,23 @@ mod package;
 pub mod play;
 mod upstream;
 
+pub use http::Refusal;
+
 /// Why an Xbox request failed. A variant's message is the key of what the
 /// player reads.
 #[derive(Debug, thiserror::Error)]
 pub enum XboxError {
     #[error("backend.xbox.network")]
     Network,
-    /// Microsoft wants the account to sign in again.
+    /// Microsoft wants the account to sign in again: its sign-in or Xbox
+    /// Live's authorization refused the account's own credentials.
     #[error("backend.xbox.unauthorized")]
     Unauthorized,
+    /// A service of Xbox or of the Store refused a request. The account's
+    /// session is not at fault, even on a 401 or a 403: the player is told
+    /// the status, and the message carries what the log keeps of why.
+    #[error("{0}")]
+    Refused(Refusal),
     #[error("backend.xbox.invalid_response")]
     Protocol,
     #[error("backend.xbox.cancelled")]

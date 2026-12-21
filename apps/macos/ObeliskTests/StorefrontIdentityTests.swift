@@ -23,8 +23,14 @@ final class StorefrontIdentityTests: XCTestCase {
 
     func testEachStorefrontIsNamedTheSameWayByEveryLookupOfItsIdentity() async throws {
         XCTAssertEqual(LibrarySection.storefronts, [.steam, .epic, .gog, .xbox], "The sidebar's order")
-        XCTAssertEqual(LibrarySection.allCases.map(\.rawValue), ["home", "steam", "epic", "gog", "xbox", "settings"],
+        XCTAssertEqual(LibrarySection.allCases.map(\.rawValue),
+                       ["home", "steam", "epic", "gog", "xbox", "other", "settings"],
                        "The accessibility identifiers are built from the sections' raw values")
+        // The Added programs' section, which no storefront sells.
+        XCTAssertFalse(LibrarySection.other.isStorefront)
+        XCTAssertEqual(SessionStorefront.added.section, .other)
+        XCTAssertEqual(SessionStorefront.added.siteName, "other")
+        XCTAssertEqual(AddedGames.storefront, .added)
         let fixture = StorefrontsFixture(.init(steam: [], epic: [], gog: [], xbox: []))
         defer { fixture.finish() }
         await fixture.signIn()

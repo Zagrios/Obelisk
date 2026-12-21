@@ -17,6 +17,8 @@ final class FakeInstallations<Store: InstallationStorefront>: InstallationsBacke
         case automaticUpdates(Bool)
         case lists([Store.GameID])
         case launch(InstallationReceipt<Store.GameID>)
+        case launchSettings(InstallationReceipt<Store.GameID>)
+        case setLaunchSettings(InstallationReceipt<Store.GameID>, LaunchChoices)
         case join(InstallationReceipt<Store.GameID>, SteamGameInvite)
         case uninstall(InstallationReceipt<Store.GameID>)
         case discard(InstallationReceipt<Store.GameID>)
@@ -96,9 +98,15 @@ final class FakeInstallations<Store: InstallationStorefront>: InstallationsBacke
         indicatorRequests += 1
         return indicators
     }
-    func launchSettings(_ receipt: InstallationReceipt<Store.GameID>) async throws -> LaunchSettings? { nil }
+    func launchSettings(_ receipt: InstallationReceipt<Store.GameID>) async throws -> LaunchSettings? {
+        record(.launchSettings(receipt))
+        return nil
+    }
     func setLaunchSettings(_ receipt: InstallationReceipt<Store.GameID>, choices: LaunchChoices) async throws
-        -> LaunchSettings? { nil }
+        -> LaunchSettings? {
+        record(.setLaunchSettings(receipt, choices))
+        return nil
+    }
 
     /// The actions Swift forwarded, without diagnostics or update settings
     /// and checks.
@@ -212,6 +220,7 @@ extension WebAccountModel {
 
 extension CloudIndicator {
     static let neverSynced = CloudIndicator(state: .neverSynced, gameSession: false, syncedAt: nil,
+                                            uploadedAt: nil, failureKey: nil,
                                             pendingUpload: false, installationRemoved: false)
 }
 

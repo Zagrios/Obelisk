@@ -3,7 +3,7 @@
 //! is kept under, a Mac build that has none, and Steam describing a game
 //! anew within the minute its PICS metadata is remembered. These reach
 //! `prepare_depots`, `OwnedApp` and the `app_infos` field.
-use std::sync::PoisonError;
+use std::sync::{Arc, PoisonError};
 
 use obelisk_core::build_choice::GameBuilds;
 
@@ -25,7 +25,7 @@ async fn a_cancelled_download_prepares_no_depot() {
 }
 
 #[tokio::test]
-async fn the_mac_builds_key_is_its_game_and_the_public_manifests_of_its_selected_depots() {
+async fn the_mac_builds_key_includes_its_program_and_selected_manifests() {
     let (client, mut steam) = account().await;
     let game = OwnedApp {
         client: &client,
@@ -36,17 +36,46 @@ async fn the_mac_builds_key_is_its_game_and_the_public_manifests_of_its_selected
     let offered = steam.during(game.builds()).await.unwrap();
     assert!(offered.windows.is_some());
     let mac = offered.mac.expect("the account can install the Mac build");
-    let key = steam.during(game.key(&mac)).await.unwrap();
+    let (revision, program) = steam.during(game.key(&mac)).await.unwrap().unwrap();
+    assert_eq!(program, "Game.app/Contents/MacOS/Game");
     // Depot 302 has its source app's manifest, in the app's order. A key
     // shows what it holds only as it prints it.
     assert_eq!(
-        format!("{:?}", key.expect("a key")),
+        format!("{revision:?}"),
         format!(
             "Revision {{ app_id: {SHARED_GAME}, manifests: [(302, 3502), (303, 3003), (304, 3004)] }}"
         )
     );
     assert_eq!(steam.app_queries(), [vec![SHARED_GAME], vec![BASE]]);
     assert!(steam.depot_keys().is_empty());
+}
+
+#[tokio::test]
+async fn a_dlc_can_change_the_mac_program_without_changing_the_manifests() {
+    let (client, mut steam) = account().await;
+    let game = OwnedApp {
+        client: &client,
+        app_id: GAME,
+        language: ENGLISH,
+        branch: None,
+    };
+    let mut mac = steam.during(game.builds()).await.unwrap().mac.unwrap();
+    let app = Arc::make_mut(&mut mac.app);
+    let mut extra = app
+        .launch_configs
+        .iter()
+        .find(|c| c.os_list == ["macos"])
+        .unwrap()
+        .clone();
+    extra.executable = "Expansion.app".into();
+    extra.required_dlc = Some(DLC);
+    app.launch_configs.insert(0, extra);
+
+    let base = steam.during(game.key(&mac)).await.unwrap().unwrap();
+    Arc::make_mut(&mut mac.owned).apps.insert(DLC);
+    let expansion = steam.during(game.key(&mac)).await.unwrap().unwrap();
+    assert_eq!(base.0, expansion.0);
+    assert_ne!(base.1, expansion.1);
 }
 
 #[tokio::test]

@@ -219,6 +219,7 @@ pub(crate) async fn a_launch_with_equal_saves_is_ready_and_records_a_cloud_sync<
 
     assert_eq!(status(&game).phase, Phase::Ready);
     assert!(sync.vault.synced_at().is_some());
+    assert_eq!(record(&game).uploaded_at, None);
     assert_eq!(game.uploads(), 0);
 }
 
@@ -231,6 +232,7 @@ pub(crate) async fn a_launch_downloads_a_newer_cloud_save<H: Harness>() {
 
     assert_eq!(status(&game).phase, Phase::Ready);
     assert_eq!(fs::read(game.save()).unwrap(), b"from another device");
+    assert_eq!(record(&game).uploaded_at, None);
 }
 
 pub(crate) async fn an_unconfirmed_game_exit_only_captures_its_save<H: Harness>() {
@@ -277,6 +279,8 @@ pub(crate) async fn a_game_exit_uploads_local_progress<H: Harness>() {
     assert_eq!(status(&game).phase, Phase::Synced);
     assert_eq!(game.cloud().unwrap(), b"new progress");
     assert_eq!(game.uploads(), 1);
+    assert!(record(&game).uploaded_at.is_some());
+    assert_eq!(record(&game).uploaded_at, sync.vault.synced_at());
     assert_eq!(pending(&game), None);
 }
 
@@ -301,6 +305,8 @@ pub(crate) async fn a_failed_exit_upload_keeps_the_exit_save_pending<H: Harness>
     played_offline(&game, b"new progress").await;
 
     assert_eq!(status(&game).error, Some(game.failure_key()));
+    assert_eq!(record(&game).problem.unwrap().key, game.failure_key());
+    assert_eq!(record(&game).uploaded_at, None);
     assert_eq!(game.cloud().unwrap(), b"old");
     assert!(uploading(pending(&game)).is_some());
     assert!(listed(&game));
@@ -317,10 +323,7 @@ pub(crate) async fn a_game_without_cloud_rules_is_unavailable_until_they_return<
         record(&game).unavailable.map(|marker| marker.reason),
         Some(H::NO_RULES)
     );
-    assert_eq!(
-        indicator(&game, true).unwrap().state,
-        SavedState::Unavailable
-    );
+    assert_eq!(indicator(&game, true).unwrap().state, SavedState::NoCloud);
     game.set_rules(true);
     synced(&game, b"progress").await;
     assert_eq!(record(&game).unavailable, None);
@@ -594,6 +597,27 @@ pub(crate) async fn maintenance_leaves_unchanged_saves_unqueued_when_it_fails<H:
     assert_eq!(problem.key, game.failure_key());
     assert_eq!(pending(&game), None);
     assert!(!listed(&game));
+}
+
+pub(crate) async fn a_failed_sync_is_noted_in_the_game_diagnostics_until_the_next_one<
+    H: Harness,
+>() {
+    use record::Configuration as _;
+    let game = H::game();
+    let note = game.configuration().note();
+    synced(&game, b"old").await;
+    game.fail_next(false);
+
+    maintain(&game).await.unwrap_err();
+
+    let noted = fs::read_to_string(&note).unwrap();
+    assert!(noted.starts_with("Cloud sync failed at "), "{noted}");
+    assert!(noted.contains(&game.failure_key()), "{noted}");
+    synced(&game, b"new").await;
+    assert!(
+        !note.exists(),
+        "a sync that reached the Cloud forgets the failure"
+    );
 }
 
 pub(crate) async fn maintenance_clears_the_guard_of_a_dead_game_session<H: Harness>() {
@@ -924,6 +948,7 @@ macro_rules! cloud_suite {
             maintenance_downloads_a_newer_cloud_save,
             maintenance_asks_about_a_conflict_and_cancel_keeps_the_work_pending,
             maintenance_leaves_unchanged_saves_unqueued_when_it_fails,
+            a_failed_sync_is_noted_in_the_game_diagnostics_until_the_next_one,
             maintenance_clears_the_guard_of_a_dead_game_session,
             maintenance_keeps_the_guard_of_a_game_session_that_still_runs,
             maintenance_sends_the_exit_save_of_an_uninstalled_game,

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Every sheet's header: its symbol on a tile, as Settings' rows show theirs,
@@ -45,6 +46,34 @@ extension SheetHeader where Tile == SymbolTile {
         self.init(title: title, subtitle: subtitle, close: close, closeIdentifier: closeIdentifier) {
             SymbolTile(name: symbol, colors: colors, size: 44)
         }
+    }
+}
+
+/// The achievements and ratings lists keep their header and summary at the
+/// top. Only the area below them centers empty, loading and error states.
+struct GameListSheet<Summary: View, Content: View>: View {
+    let title: String
+    let subtitle: String
+    let symbol: String
+    let closeIdentifier: String
+    let close: () -> Void
+    @ViewBuilder let summary: Summary
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 18) {
+                SheetHeader(title: title, subtitle: subtitle, symbol: symbol, colors: TileColors.gold,
+                            close: close, closeIdentifier: closeIdentifier)
+                summary
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 24)
+            .padding(.bottom, 18)
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .tint(ObeliskStyle.accent)
+        .background { GameListSheetDismissal(dismiss: close) }
     }
 }
 
@@ -146,5 +175,50 @@ struct SheetFieldLabel: View {
         Text(text)
             .font(.system(size: 12, weight: .semibold))
             .accessibilityHidden(true)
+    }
+}
+
+/// Keep the native sheet's keyboard/focus behavior, and consume clicks on its
+/// parent window so dismissing cannot also activate a control underneath it.
+private struct GameListSheetDismissal: NSViewRepresentable {
+    let dismiss: () -> Void
+
+    func makeNSView(context: Context) -> OutsideClickView {
+        let view = OutsideClickView()
+        view.dismiss = dismiss
+        return view
+    }
+
+    func updateNSView(_ view: OutsideClickView, context: Context) {
+        view.dismiss = dismiss
+    }
+
+    static func dismantleNSView(_ view: OutsideClickView, coordinator: ()) {
+        view.stopMonitoring()
+    }
+
+    final class OutsideClickView: NSView {
+        var dismiss: (() -> Void)?
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stopMonitoring()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+                let consumed = MainActor.assumeIsolated {
+                    guard let self, let sheet = self.window,
+                          let parent = sheet.sheetParent, event.window === parent else { return false }
+                    self.dismiss?()
+                    return true
+                }
+                return consumed ? nil : event
+            }
+        }
+
+        func stopMonitoring() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
     }
 }

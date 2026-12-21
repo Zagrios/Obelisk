@@ -247,6 +247,33 @@ fn test_server(replies: Vec<Reply>) -> (AuthClient, thread::JoinHandle<Vec<Captu
 }
 
 #[tokio::test]
+async fn a_lost_password_key_reply_retries_the_lookup_once_and_respects_the_server_result() {
+    let (client, server) = test_server(vec![
+        Reply {
+            result: Some(1),
+            body: vec![],
+            advertised_length: Some(10),
+        },
+        Reply {
+            result: Some(84),
+            body: vec![],
+            advertised_length: None,
+        },
+    ]);
+    assert!(matches!(
+        client.begin_credentials("fixture-user", "fixture").await,
+        Err(AuthError::RateLimited)
+    ));
+    let requests = server.join().unwrap();
+    assert!(requests.iter().all(|request| {
+        request
+            .first_line
+            .starts_with("GET /IAuthenticationService/GetPasswordRSAPublicKey/v1/")
+    }));
+    assert_eq!(requests[0].payload, requests[1].payload);
+}
+
+#[tokio::test]
 async fn credentials_encrypt_password_then_handle_guard_retry_and_completion() {
     let private_key = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
     let key = private_key.to_public_key();

@@ -52,7 +52,7 @@ struct SettingsView: View {
                             ObeliskCardDivider()
                             overlay
                             ObeliskCardDivider()
-                            sharePerformance
+                            ratingPrompts
                         }
                     }
                     GamePageSection(title: L10n.string("ui.settings.storage")) {
@@ -213,17 +213,17 @@ struct SettingsView: View {
             : DownloadFormatting.speed(Double(downloads.speedLimit), in: downloads.speedUnit)
     }
 
-    private var sharePerformance: some View {
-        ObeliskRow(title: L10n.string("ui.settings.share_performance")) {
-            SymbolTile(name: "chart.bar.fill", colors: TileColors.violet)
+    private var ratingPrompts: some View {
+        ObeliskRow(title: L10n.string("ui.settings.rating_prompts")) {
+            SymbolTile(name: "star.fill", colors: TileColors.gold)
         } detail: {
-            Text(L10n.string("ui.settings.share_performance_description"))
+            Text(L10n.string("ui.settings.rating_prompts_description"))
         } accessory: {
-            Toggle(L10n.string("ui.settings.share_performance"), isOn: $model.sharesGamePerformance)
+            Toggle(L10n.string("ui.settings.rating_prompts"), isOn: Bindable(model.ratings).promptsEnabled)
                 .toggleStyle(.switch)
                 .labelsHidden()
                 .pointerCursor()
-                .accessibilityIdentifier("settings-share-performance")
+                .accessibilityIdentifier("settings-rating-prompts")
         }
     }
 
@@ -1054,7 +1054,7 @@ private struct SettingsStoreRow: View {
                         .foregroundStyle(.primary)
                     Text(verbatim: "·")
                 }
-                Text([L10n.string("ui.library.game_count", Int64(games)),
+                Text([section.gameCount(games),
                       installed > 0 ? L10n.string("ui.home.installed_count", Int64(installed)) : nil]
                     .compactMap { $0 }
                     .joined(separator: " · "))

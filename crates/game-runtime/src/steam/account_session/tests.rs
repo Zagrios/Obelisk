@@ -10,6 +10,7 @@ use crate::{
     runtimes::tests::ready,
     sessions::Sessions,
     steam::{Product, content::Content},
+    supervisor::rosetta::Gate,
 };
 use std::{
     collections::VecDeque,
@@ -359,7 +360,11 @@ impl Account {
             Path::new("/Applications/Obelisk.app"),
             &library.join("home"),
         );
-        let sessions = Arc::new(Sessions::<Steam>::new(Box::new(|| Ok(None)), ready()));
+        let sessions = Arc::new(Sessions::<Steam>::with(
+            Box::new(|| Ok(None)),
+            ready(),
+            Gate::installed(),
+        ));
         eventually(|| !sessions.state().recovering).await;
         let receipts = library.join("steam-installations-42.json");
         let credentials = Credentials {

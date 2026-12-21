@@ -1,16 +1,21 @@
-# Every two hours, builds a beta of Obelisk when main changed since the
+# After each push to main, builds a beta of Obelisk when main changed since the
 # highest version published, release or beta, beyond the files a build never
 # reads and the tables players read from main anyway (scripts/beta.sh names
-# them). The beta continues the newest beta's version, else takes the next
-# patch's first number, such as 0.6.3.beta1 after 0.6.2, or main's newer
-# MARKETING_VERSION's; it is published at once as a pre-release with the
-# commits since as notes, then written into the appcast: only players who take
-# beta versions get it. A beta
-# whose build failed is built again once main changed. Run it from the Actions
-# tab to check now, or to build again after a failure.
+# them). A beta comes two hours after the previous one at the soonest, and a
+# quarter of an hour after the push, for the commits pushed with it; the beta
+# then builds main as it is. GitHub's schedule, which skips most of its
+# slots, only catches what a push did not start. The beta continues the newest
+# beta's version, else takes the next patch's first number, such as 0.6.3.beta1
+# after 0.6.2, or main's newer MARKETING_VERSION's; it is published at once as a
+# pre-release with the commits since as notes, then written into the appcast:
+# only players who take beta versions get it. A beta whose build failed is
+# built again once main changed. Run it from the Actions tab to build at once,
+# or to build again after a failure.
 name: Beta
 
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: "47 */2 * * *"
   workflow_dispatch:
@@ -30,18 +35,36 @@ jobs:
       version: ${{ steps.decide.outputs.version }}
       since: ${{ steps.decide.outputs.since }}
       stale: ${{ steps.decide.outputs.stale }}
+      commit: ${{ steps.decide.outputs.commit }}
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: main
           fetch-depth: 0
 
+      # Pushes that come while this run waits queue one run, which finds what
+      # this beta already built.
       - name: Look for changes since the newest release or beta
         id: decide
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -o pipefail
-          scripts/beta.sh | tee -a "$GITHUB_OUTPUT"
+          set -euo pipefail
+          scripts/beta.sh | tee "$RUNNER_TEMP/decision"
+          due="$(sed -n 's/^due=//p' "$RUNNER_TEMP/decision")"
+          wait="$(sed -n 's/^wait=//p' "$RUNNER_TEMP/decision")"
+          if [[ "$due" == true && "$GITHUB_EVENT_NAME" == push ]] && (( wait < 900 )); then
+            wait=900
+          fi
+          if (( wait > 0 )); then
+            echo "Building in $(( (wait + 59) / 60 )) min, from main as it is then."
+            sleep "$wait"
+            git fetch --quiet --force --tags origin +refs/heads/main:refs/remotes/origin/main
+            git checkout --quiet --detach origin/main
+            scripts/beta.sh | tee "$RUNNER_TEMP/decision"
+          fi
+          cat "$RUNNER_TEMP/decision" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   build:
     needs: decide
@@ -50,6 +73,7 @@ jobs:
     with:
       version: ${{ needs.decide.outputs.version }}
       since: ${{ needs.decide.outputs.since }}
+      commit: ${{ needs.decide.outputs.commit }}
     secrets: inherit
 
   # A release made with the workflow's own token starts no workflow. With no

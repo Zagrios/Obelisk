@@ -60,6 +60,13 @@
       "executable": "start_protected_game.exe"
     },
     {
+      "name": "MY HERO ULTRA RUMBLE",
+      "note": "Easy Anti-Cheat, as Rocket League's, with its Linux support turned on. Unreal renders it with Direct3D 11, through DXMT as Rocket League. Steam's launch already starts its bootstrapper, start_protected_game.exe. An installation where Obelisk found no anti-cheat ran on Rosetta's Wine, where it says no anti-cheat module exists for the platform.",
+      "steam": 1607250,
+      "engine": "Linux",
+      "graphics": "Dxmt"
+    },
+    {
       "name": "THE FINALS",
       "note": "Embark's THEIA packer refuses Rosetta's Wine (E111000D) and runs on the Linux engine, with Denuvo Anti-Cheat. Unreal renders it with Direct3D 12, through D3DMetal: with Direct3D 11 through DXMT, matches held the frame each time DXMT compiled a new pipeline.",
       "steam": 2073850,
@@ -71,6 +78,67 @@
       "note": "Renders through DXMT rather than D3DMetal.",
       "steam": 730,
       "path": "game/bin/win64/cs2.exe",
+      "graphics": "Dxmt"
+    },
+    {
+      "name": "Grand Theft Auto V Enhanced",
+      "note": "Story Mode on Epic. Rockstar needs its Epic parent, Direct3D 10 for the launcher and software compositing for the Social Club interface. The game checks the version of its own Agility SDK with D3DMetal.",
+      "epic": {
+        "namespace": "b0cd075465c44f87be3b505ac04a2e46",
+        "app_name": "8769e24080ea413b8ebca3f1b8c50951"
+      },
+      "graphics": "D3DMetal",
+      "processes": {
+        "epic_parent": "PlayGTAV.exe",
+        "epic_updater": "Rockstar Games/Launcher/Launcher.exe",
+        "agility_sdk": "GTA5_Enhanced.exe",
+        "rules": [
+          {
+            "path_suffix": "Rockstar Games/Launcher/Launcher.exe",
+            "graphics": "WineD3D"
+          },
+          {
+            "path_suffix": "Rockstar Games/Social Club/SocialClubHelper.exe",
+            "arguments": ["--in-process-gpu", "--disable-gpu", "--disable-gpu-compositing", "--disable-software-rasterizer"]
+          },
+          {
+            "path_suffix": "PlayGTAV.exe",
+            "arguments": ["-nobattleye"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "Grand Theft Auto V Enhanced",
+      "note": "Story Mode on Steam. Steam starts PlayGTAV.exe directly. Rockstar needs Direct3D 10 for its launcher and software compositing for Social Club. The game checks its own Agility SDK with D3DMetal.",
+      "steam": 3240220,
+      "graphics": "D3DMetal",
+      "processes": {
+        "agility_sdk": "GTA5_Enhanced.exe",
+        "rules": [
+          {
+            "path_suffix": "Rockstar Games/Launcher/Launcher.exe",
+            "graphics": "WineD3D"
+          },
+          {
+            "path_suffix": "Rockstar Games/Social Club/SocialClubHelper.exe",
+            "arguments": ["--in-process-gpu", "--disable-gpu", "--disable-gpu-compositing", "--disable-software-rasterizer"]
+          },
+          {
+            "path_suffix": "PlayGTAV.exe",
+            "arguments": ["-nobattleye"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "Grand Theft Auto V Legacy",
+      "note": "Renders through DXMT rather than D3DMetal. Its process asks for a Direct3D 10 device, which D3DMetal does not offer: with D3DMetal, DXMT's d3d10core.dll asked D3DMetal's d3d11.dll for D3D11CoreCreateDevice, which it lacks, and Wine stopped the game. DXMT renders its Direct3D 11 and offers Direct3D 10. GTA Online does not run: Rockstar's BattlEye runs only in online sessions and is a Windows kernel driver that Rockstar enables on no other platform, so Obelisk never starts it.",
+      "steam": 271590,
+      "epic": {
+        "namespace": "0584d2013f0149a791e7b9bad0eec102",
+        "app_name": "9d2d0eb64d5c44529cece33fe2a46482"
+      },
       "graphics": "Dxmt"
     },
     {
@@ -89,6 +157,18 @@
       "epic": {
         "namespace": "879b0d8776ab46a59a129983ba78f0ce",
         "app_name": "41869934302e4b8cafac2d3c0e7c293d"
+      },
+      "arguments": [
+        "--in-process-gpu"
+      ]
+    },
+    {
+      "name": "Zenless Zone Zero",
+      "note": "Steam and Epic start the HoYoPlay launcher, HYP.exe, as Genshin Impact's Epic build does, and its window stays white the same way: Chromium's separate GPU process crashes. With --in-process-gpu, the launcher's own process draws it.",
+      "steam": 4162040,
+      "epic": {
+        "namespace": "6827387b744d4a46bd70ea8a145e595b",
+        "app_name": "525aa0efd70f4399b9f64bcd2a5b38c7"
       },
       "arguments": [
         "--in-process-gpu"
@@ -118,6 +198,22 @@
         "x3daudio1_7": "n,b",
         "xaudio2_6": "n,b",
         "xaudio2_7": "n,b"
+      }
+    },
+    {
+      "name": "Scrap Mechanic",
+      "note": "Prefers Microsoft's concrt140 when available. Wine leaves the TaskCollection constructor unimplemented.",
+      "steam": 387990,
+      "dll_overrides": {
+        "concrt140": "n,b"
+      }
+    },
+    {
+      "name": "AC Sailing",
+      "note": "Prefers Microsoft's msvcp140_2 when available. Wine leaves __std_smf_expint unimplemented.",
+      "steam": 2706370,
+      "dll_overrides": {
+        "msvcp140_2": "n,b"
       }
     },
     {
@@ -406,9 +502,379 @@
       }
     },
     {
-      "name": "Grand Theft Auto V",
-      "note": "Its Story Mode should run, though it hasn't been tried with Obelisk yet. GTA Online does not, since Rockstar's BattlEye runs only in online sessions and is a Windows kernel driver that Rockstar enables on no other platform. Nothing here changes how it runs: the entry records what is known of the game, and leaves the rest to the defaults until its Story Mode is tried here.",
-      "steam": 271590
+      "name": "Red Dead Redemption 2",
+      "note": "Steam starts PlayRDR2.exe. The Rockstar launcher needs WineD3D and Social Club uses software compositing. Only RDR2.exe selects Direct3D 12 for D3DMetal, leaving the launcher's arguments intact.",
+      "steam": 1174180,
+      "graphics": "D3DMetal",
+      "processes": {
+        "rules": [
+          {
+            "path_suffix": "Rockstar Games/Launcher/Launcher.exe",
+            "graphics": "WineD3D"
+          },
+          {
+            "path_suffix": "Rockstar Games/Social Club/SocialClubHelper.exe",
+            "arguments": [
+              "--in-process-gpu",
+              "--disable-gpu",
+              "--disable-gpu-compositing",
+              "--disable-software-rasterizer"
+            ]
+          },
+          {
+            "path_suffix": "RDR2.exe",
+            "arguments": [
+              "-sgadriver=d3d12"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "Baldur's Gate 3",
+      "note": "Start the Direct3D 11 build when Steam selects the Larian launcher and that build is installed. Preserve other launch targets.",
+      "steam": 1086940,
+      "executable": "bin/bg3_dx11.exe",
+      "replace_only": "Launcher/LariLauncher.exe"
+    },
+    {
+      "name": "Cyberpunk 2077",
+      "note": "Limit Wine to ten logical processors on larger machines. The limit leaves machines with ten or fewer unchanged.",
+      "steam": 1091500,
+      "epic": {
+        "namespace": "77f2b98e2cef40c8a7437518bf420e47",
+        "app_name": "Ginger"
+      },
+      "variables": {
+        "WINENCPU": "10"
+      }
+    },
+    {
+      "name": "Marvel Rivals",
+      "note": "Use software rendering for the Qt Quick interface in the Steam launch. The game keeps its own Direct3D renderer.",
+      "steam": 2767030,
+      "variables": {
+        "QMLSCENE_DEVICE": "softwarecontext"
+      }
+    },
+    {
+      "name": "Mewgenics",
+      "note": "Request the forward-compatible OpenGL context required by the macOS driver.",
+      "steam": 686060,
+      "variables": {
+        "CX_FWD_COMPAT_GL_CTX": "1"
+      }
+    },
+    {
+      "name": "Absolum",
+      "note": "Keep AVX and AVX2 hidden from the game under Rosetta.",
+      "steam": 1904480,
+      "hide_avx": true
+    },
+    {
+      "name": "Euro Truck Simulator 2",
+      "note": "Prefer the 64-bit Direct3D 11 launch unless Steam or the player selects a device, safe mode or the 32-bit build.",
+      "steam": 227300,
+      "arguments": [
+        "-rdevice",
+        "dx11",
+        "-64bit"
+      ],
+      "arguments_unless": [
+        "-rdevice",
+        "-safe",
+        "-32bit",
+        "-64bit"
+      ]
+    },
+    {
+      "name": "Anno 1800",
+      "note": "Request Direct3D 12 alongside the Ubisoft launch arguments when no device type was selected.",
+      "steam": 916440,
+      "arguments": [
+        "/devicetype",
+        "DX12"
+      ],
+      "arguments_unless": [
+        "/devicetype",
+        "-devicetype"
+      ]
+    },
+    {
+      "name": "Europa Universalis V",
+      "note": "Select Direct3D 12 unless the launch already specifies a renderer.",
+      "steam": 3450310,
+      "arguments": [
+        "-dx12"
+      ],
+      "arguments_unless": [
+        "-dx11",
+        "-d3d11",
+        "-dx12",
+        "-d3d12",
+        "-vulkan"
+      ]
+    },
+    {
+      "name": "Tokyo Xtreme Racer",
+      "note": "Prefer the installed Visual C++ libraries and select Direct3D 11 unless the launch already specifies a renderer.",
+      "steam": 2634950,
+      "arguments": [
+        "-dx11"
+      ],
+      "arguments_unless": [
+        "-dx11",
+        "-d3d11",
+        "-dx12",
+        "-d3d12",
+        "-vulkan"
+      ],
+      "dll_overrides": {
+        "msvcp140_2": "n,b",
+        "vcruntime140_1": "n,b"
+      }
+    },
+    {
+      "name": "StarRupture",
+      "note": "Prefer the installed Visual C++ libraries and select Direct3D 11 unless the launch already specifies a renderer.",
+      "steam": 1631270,
+      "arguments": [
+        "-dx11"
+      ],
+      "arguments_unless": [
+        "-dx11",
+        "-d3d11",
+        "-dx12",
+        "-d3d12",
+        "-vulkan"
+      ],
+      "dll_overrides": {
+        "msvcp140_2": "n,b",
+        "vcruntime140_1": "n,b"
+      }
+    },
+    {
+      "name": "Manor Lords",
+      "note": "Prefer the installed Visual C++ libraries, falling back to Wine's copies.",
+      "steam": 1363080,
+      "dll_overrides": {
+        "msvcp140_2": "n,b",
+        "vcruntime140_1": "n,b"
+      }
+    },
+    {
+      "name": "ENDER MAGNOLIA: Bloom in the Mist",
+      "note": "Prefer the installed Visual C++ libraries, falling back to Wine's copies.",
+      "steam": 2725260,
+      "dll_overrides": {
+        "msvcp140_2": "n,b",
+        "vcruntime140_1": "n,b"
+      }
+    },
+    {
+      "name": "The Last Caretaker",
+      "note": "Prefer the installed Visual C++ libraries, falling back to Wine's copies.",
+      "steam": 1783560,
+      "dll_overrides": {
+        "msvcp140_2": "n,b",
+        "vcruntime140_1": "n,b"
+      }
+    },
+    {
+      "name": "Drop Duchy",
+      "note": "Prefer the installed Visual C++ libraries, falling back to Wine's copies.",
+      "steam": 2525310,
+      "dll_overrides": {
+        "msvcp140_2": "n,b",
+        "vcruntime140_1": "n,b"
+      }
+    },
+    {
+      "name": "Badlanders",
+      "note": "Prefer Microsoft's shader compiler when the game or its prerequisites provide it.",
+      "steam": 1560500,
+      "dll_overrides": {
+        "d3dcompiler_47": "n,b"
+      }
+    },
+    {
+      "name": "Star Hunter - Infinite Lagrange",
+      "note": "Prefer Microsoft's shader compiler when the game or its prerequisites provide it.",
+      "steam": 1755920,
+      "dll_overrides": {
+        "d3dcompiler_47": "n,b"
+      }
+    },
+    {
+      "name": "METAL GEAR SOLID - Master Collection Version",
+      "note": "Prefer Microsoft's shader compiler when the game or its prerequisites provide it.",
+      "steam": 2131630,
+      "dll_overrides": {
+        "d3dcompiler_47": "n,b"
+      }
+    },
+    {
+      "name": "Banished",
+      "note": "Prefer the X3DAudio and XAudio2 libraries installed by DirectX when available.",
+      "steam": 242920,
+      "dll_overrides": {
+        "x3daudio1_6": "n,b",
+        "x3daudio1_7": "n,b",
+        "xaudio2_6": "n,b",
+        "xaudio2_7": "n,b"
+      }
+    },
+    {
+      "name": "Tempest Rising",
+      "note": "Prefer Microsoft's Universal C runtime when installed.",
+      "steam": 1486920,
+      "dll_overrides": {
+        "ucrtbase": "n,b"
+      }
+    },
+    {
+      "name": "Diablo IV",
+      "note": "Keep the Battle.net overlay components out of the Steam game session.",
+      "steam": 2344520,
+      "dll_overrides": {
+        "battlenet.overlay.runtime.exe": "",
+        "battlenet.overlay.ui": "",
+        "battlenet.overlay.client.v1": ""
+      }
+    },
+    {
+      "name": "Tower Wizard",
+      "note": "Use WineD3D for the game's own executable. Leave the Steam helper and other processes on their usual backend.",
+      "steam": 3372980,
+      "processes": {
+        "rules": [
+          {
+            "path_suffix": "Tower Wizard.exe",
+            "graphics": "WineD3D"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Fruit Stand Fortune",
+      "note": "Use WineD3D for the game's own executable. Leave the Steam helper and other processes on their usual backend.",
+      "steam": 3306030,
+      "processes": {
+        "rules": [
+          {
+            "path_suffix": "Fruit Stand Fortune.exe",
+            "graphics": "WineD3D"
+          }
+        ]
+      }
+    },
+    {
+      "name": "EverQuest Free-to-Play",
+      "note": "Use DXMT for the Windows build.",
+      "steam": 205710,
+      "graphics": "Dxmt"
+    },
+    {
+      "name": "The Expanse: A Telltale Series",
+      "note": "Use DXMT for the Windows build.",
+      "steam": 1708010,
+      "graphics": "Dxmt"
+    },
+    {
+      "name": "Outer Wilds",
+      "note": "Use DXMT for the Windows build.",
+      "steam": 753640,
+      "graphics": "Dxmt"
+    },
+    {
+      "name": "Where Winds Meet",
+      "note": "Use DXMT for the Windows build.",
+      "steam": 3564740,
+      "graphics": "Dxmt"
+    },
+    {
+      "name": "Far Cry 4",
+      "note": "Use DXMT for the Windows build.",
+      "steam": 298110,
+      "graphics": "Dxmt"
+    },
+    {
+      "name": "Clash: Artifacts of Chaos",
+      "note": "Use DXMT for the Windows build.",
+      "steam": 1430680,
+      "graphics": "Dxmt"
+    },
+    {
+      "name": "Spirit of the North",
+      "note": "Use DXMT for the Windows build.",
+      "steam": 1213700,
+      "graphics": "Dxmt"
+    },
+    {
+      "name": "Foxhole",
+      "note": "Use DXMT for the Windows build.",
+      "steam": 505460,
+      "graphics": "Dxmt"
+    },
+    {
+      "name": "Dread Delusion",
+      "note": "Use DXMT for the Windows build.",
+      "steam": 1574240,
+      "graphics": "Dxmt"
+    },
+    {
+      "name": "New Arc Line",
+      "note": "Use DXMT for the Windows build.",
+      "steam": 2458310,
+      "graphics": "Dxmt"
+    },
+    {
+      "name": "WARNO",
+      "note": "Use DXMT for the Windows build.",
+      "steam": 1611600,
+      "graphics": "Dxmt"
+    },
+    {
+      "name": "Greak: Memories of Azur",
+      "note": "Use DXMT for the Windows build.",
+      "steam": 1311070,
+      "graphics": "Dxmt"
+    },
+    {
+      "name": "Have a Nice Death",
+      "note": "Use DXMT for the Windows build.",
+      "steam": 1740720,
+      "graphics": "Dxmt"
+    },
+    {
+      "name": "ENDER LILIES: Quietus of the Knights",
+      "note": "Use DXMT for the Windows build.",
+      "steam": 1369630,
+      "graphics": "Dxmt"
+    },
+    {
+      "name": "Stellaris",
+      "note": "Use DXMT for the Windows build.",
+      "steam": 281990,
+      "graphics": "Dxmt"
+    },
+    {
+      "name": "METAL GEAR & METAL GEAR 2: Solid Snake",
+      "note": "Use DXMT for the Windows build.",
+      "steam": 2131680,
+      "graphics": "Dxmt"
+    },
+    {
+      "name": "Minoria",
+      "note": "Use DXMT for the Windows build.",
+      "steam": 940910,
+      "graphics": "Dxmt"
+    },
+    {
+      "name": "Nuclear Throne",
+      "note": "Use DXMT for the Windows build.",
+      "steam": 242680,
+      "graphics": "Dxmt"
     }
   ]
 }

@@ -214,7 +214,9 @@ struct LaunchSettingsSheet: View {
                             gameModeRow(settings)
                         }
                     }
-                    ObeliskCard { scrollPercentRow(settings) }
+                    if settings.engine != .arm64 {
+                        ObeliskCard { scrollPercentRow(settings) }
+                    }
                     SheetSection(title: L10n.string("ui.launch_settings.cpu")) {
                         ObeliskCard { translatorRow }
                     }
@@ -500,6 +502,7 @@ struct LaunchSettingsSheet: View {
         switch engine {
         case .rosetta: L10n.string("ui.launch_settings.engine.rosetta")
         case .linux: L10n.string("ui.launch_settings.engine.linux")
+        case .arm64: L10n.string("ui.launch_settings.engine.arm64")
         }
     }
 
@@ -507,6 +510,7 @@ struct LaunchSettingsSheet: View {
         switch engine {
         case .rosetta: L10n.string("ui.launch_settings.engine.rosetta_detail")
         case .linux: L10n.string("ui.launch_settings.engine.linux_detail")
+        case .arm64: L10n.string("ui.launch_settings.engine.arm64_detail")
         }
     }
 

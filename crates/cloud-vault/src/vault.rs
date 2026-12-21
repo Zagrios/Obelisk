@@ -110,6 +110,7 @@ pub struct Vault {
     owners_wait: Duration,
     clock: fn() -> u64,
     syncs: u64,
+    confirmed_upload_at: Option<u64>,
     _lock: File,
 }
 
@@ -225,6 +226,7 @@ impl Vault {
             owners_wait: disk::OWNERS_WAIT,
             clock: unix_now,
             syncs: 0,
+            confirmed_upload_at: None,
             _lock: lock,
         })
     }
@@ -239,6 +241,15 @@ impl Vault {
         }
         if std::mem::take(&mut next.stamped) {
             self.syncs += 1;
+            // Only a verified sync retiring a dispatched request confirms
+            // an upload. Another device can match an unsent queue too.
+            if next.pending.is_none()
+                && self
+                    .pending()
+                    .is_some_and(|pending| pending.may_have_committed)
+            {
+                self.confirmed_upload_at = next.synced_at;
+            }
         }
         self.state = next;
         Ok(())
@@ -305,6 +316,12 @@ impl Vault {
     /// still differ here.
     pub fn syncs(&self) -> u64 {
         self.syncs
+    }
+
+    /// Last upload confirmed since this vault was opened, in Unix seconds.
+    /// Like the sync count, this is for display and never chooses a save.
+    pub fn confirmed_upload_at(&self) -> Option<u64> {
+        self.confirmed_upload_at
     }
 
     pub fn baseline(&self) -> Option<&RemoteView> {

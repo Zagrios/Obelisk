@@ -1,22 +1,23 @@
-//! Voile's Wine for macOS, which Rosetta runs: the engine of every Windows
-//! game whose Launch settings name no other.
-use super::{Adapter, Additions, Config, Facts, Furnisher, Game, Graphics, Prerequisite, Programs};
+//! Both macOS engines run Wine directly and share the prefix lifecycle.
+//! Mach9 runs the game through FEX and keeps its Steam bridge outside
+//! the signed Wine bundle.
+use super::{
+    Adapter, Additions, Config, Engine, Facts, Furnisher, Game, Graphics, Prerequisite, Program,
+    Programs, prerequisites,
+};
 use crate::{
     launch::Error,
     supervisor::{Target, architecture::Architecture},
 };
 use obelisk_core::launch::LaunchTarget;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::HashMap,
     fs,
     io::Read as _,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::Duration,
 };
 
-/// The prerequisites a prefix ran, one id per line.
-const PREREQUISITES: &str = "obelisk-prerequisites";
 /// The Wine Mono whose .NET registration the prefix holds.
 const MONO: &str = "obelisk-mono";
 /// The runtime's graphics backends whose DLLs the prefix holds placeholders
@@ -30,21 +31,24 @@ const DXMT_DLLS: &str = "lib/dxmt";
 const WINE_DLLS: &str = "lib/wine";
 /// Each architecture's DLLs in a runtime's folder, and where a prefix keeps
 /// their placeholders.
-const PLACEHOLDERS: [(&str, &str); 2] = [
-    ("x86_64-windows", "drive_c/windows/system32"),
-    ("i386-windows", "drive_c/windows/syswow64"),
-];
+const fn system_folders(engine: Engine) -> [(&'static str, &'static str); 2] {
+    let native = match engine {
+        Engine::Arm64 => "aarch64-windows",
+        _ => "x86_64-windows",
+    };
+    [
+        (native, "drive_c/windows/system32"),
+        ("i386-windows", "drive_c/windows/syswow64"),
+    ]
+}
+
 /// How much of a launch's log is searched for a DLL it did not find: Wine
 /// stops a program for one as the program starts.
 const LOADER_LOG_BYTES: u64 = 1024 * 1024;
 /// D3DMetal's library, which its unix libraries load.
 const D3DMETAL_FRAMEWORK: &str = "lib/external/D3DMetal.framework/D3DMetal";
-/// Their output, rewritten by each launch that runs one.
-const PREREQUISITES_LOG: &str = "obelisk-prerequisites.log";
 /// The registry GStreamer keeps of the runtime's plugins.
 const GSTREAMER_REGISTRY: &str = "obelisk-gstreamer-registry.bin";
-/// An installer still running after this long is stopped.
-const PREREQUISITE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// Success, "a newer version is already installed" and "restart required".
 const INSTALLED: [i32; 3] = [0, 1638, 3010];
 /// DXMT's options, `key=value` each, separated by `;`.
@@ -54,15 +58,19 @@ const DXMT_CONFIG: &str = "DXMT_CONFIG";
 const DXMT_SHADER_CACHE: &str = "obelisk-dxmt-cache";
 /// The game's application bundle, in its prefix.
 const GAME_BUNDLE: &str = "obelisk-game.app";
+/// Windows Installer's program in a prefix, which installs a package.
+const WINDOWS_INSTALLER: &str = "drive_c/windows/system32/msiexec.exe";
 /// The runtime's folder of Wine's loader and the ntdll.so it loads.
 const WINE_UNIX: &str = "lib/wine/x86_64-unix";
 /// Wine starts the game again from its bundle's loader, at this path.
 const GAME_BUNDLE_VARIABLE: &str = "WINE_OBELISK_GAME_BUNDLE";
 
-/// Wine for macOS, under Rosetta.
-pub(super) struct RosettaWine;
+pub(super) enum MacWine {
+    Rosetta,
+    Arm64,
+}
 
-static FACTS: Facts = Facts {
+const ROSETTA: Facts = Facts {
     name: "wine-macos",
     // It ships with the Linux engine's host programs, in every runtime.
     input_service: Some("linux/engine/obelisk-input"),
@@ -82,6 +90,13 @@ static FACTS: Facts = Facts {
             "CX_APPLEGPTK_LIBD3DSHARED_PATH",
             "D3DMETAL_FRAMEWORK_PATH",
             "WINEDLLPATH_PREPEND",
+            process::RULES,
+            process::AGILITY,
+            process::EPIC_APP,
+            process::EPIC_SIGNAL,
+            process::EPIC_UPDATER,
+            "WINEDLLPATH",
+            "USER",
             "CX_ACTIVE_GRAPHICS_BACKEND",
             "D3DM_SUPPORT_DXR",
             "WINE_D3D_CONFIG",
@@ -95,36 +110,74 @@ static FACTS: Facts = Facts {
             // The Game session adds these to the game's own.
             crate::input::SOCKET,
             crate::metal_hud::ENABLED,
-            crate::metal_hud::LOG_ENABLED,
-            crate::metal_hud::OPACITY,
+            "MTL_HUD_LOG_ENABLED",
+            "MTL_HUD_OPACITY",
             crate::metal_hud::DISABLE_MENU_BAR,
         ],
-        dlls: &["mscoree", "mshtml", "winemenubuilder.exe"],
+        dlls: &[
+            "mscoree",
+            "mshtml",
+            "winemenubuilder.exe",
+            "lsteamclient",
+            "steamclient",
+            "steamclient64",
+        ],
     },
     programs: Programs::All,
 };
 
-impl Adapter for RosettaWine {
+static ARM64: Facts = Facts {
+    name: "wine-arm64",
+    input_service: None,
+    graphics: Graphics::Dxmt,
+    ..ROSETTA
+};
+
+/// Keep the engine before the installation name. A Steam branch called
+/// "arm64" already gives Rosetta a prefix ending in "-arm64".
+pub(super) fn arm_prefix(rosetta: &Path) -> std::io::Result<PathBuf> {
+    let mut name = std::ffi::OsString::from("arm64-");
+    name.push(
+        rosetta
+            .file_name()
+            .ok_or(std::io::ErrorKind::InvalidInput)?,
+    );
+    Ok(rosetta.with_file_name(name))
+}
+
+impl Adapter for MacWine {
     fn facts(&self) -> &'static Facts {
-        &FACTS
+        match self {
+            Self::Rosetta => &ROSETTA,
+            Self::Arm64 => &ARM64,
+        }
     }
 
-    /// Wine is an Intel program: Rosetta runs it and the Windows game
-    /// inside it.
-    fn architecture(&self, _config: &Config) -> Architecture {
-        Architecture::Intel
+    fn architecture(&self, _settings: &crate::launch_settings::Settings) -> Architecture {
+        match self {
+            Self::Rosetta => Architecture::Intel,
+            Self::Arm64 => Architecture::Arm64,
+        }
     }
 
     fn runtime(&self, voile: &Path) -> Option<PathBuf> {
-        crate::voile::runtime(voile)
+        match self {
+            Self::Rosetta => crate::voile::runtime(voile),
+            Self::Arm64 if mach9::supported() => crate::voile::arm64_runtime(voile),
+            Self::Arm64 => None,
+        }
     }
 
     fn libraries(&self, config: &Config) -> PathBuf {
-        config.runtime.join("lib/wine/x86_64-windows")
+        let [(native, _), _] = system_folders(config.settings.engine);
+        config.runtime.join(WINE_DLLS).join(native)
     }
 
     fn prefix(&self, rosetta: &Path) -> Result<PathBuf, Error> {
-        Ok(rosetta.to_owned())
+        Ok(match self {
+            Self::Rosetta => rosetta.to_owned(),
+            Self::Arm64 => arm_prefix(rosetta)?,
+        })
     }
 
     /// The prefix is created or updated for the runtime, the storefront
@@ -133,11 +186,31 @@ impl Adapter for RosettaWine {
         &self,
         config: &Config,
         locations: &crate::Locations,
+        install: &Path,
         storefront: &dyn Furnisher,
     ) -> Result<(), Error> {
+        let additions = storefront.additions();
+        let bridge =
+            matches!(self, Self::Arm64) && (additions.helper.is_some() || additions.steam_client);
+        if bridge && !mach9::has_bridge(&config.runtime) {
+            return Err(Error::WineUnavailable);
+        }
+        process::support(config)?;
         boot(config, &locations.home)?;
         storefront.furnish_prefix(config)?;
-        install_prerequisites(config, &locations.home, &storefront.prerequisites_to_run()?)?;
+        if bridge {
+            mach9::prepare_steam(config, &locations.home)?;
+        }
+        if prerequisites::install(
+            &config.prefix,
+            install,
+            &storefront.prerequisites_to_run()?,
+            Some,
+            |step, log| run_prerequisite(config, &locations.home, step, log),
+        )? {
+            // The game must not start while an installer's processes still run.
+            wineserver(&config.runtime, &config.prefix, "-w")?;
+        }
         match config.log.parent() {
             Some(logs) => Ok(crate::files::private_directory(logs)?),
             None => Err(Error::Storage),
@@ -149,18 +222,52 @@ impl Adapter for RosettaWine {
         config: &Config,
         game: &Game<'_>,
         launched: &LaunchTarget,
-        program: PathBuf,
+        program: Program,
         additions: Additions,
         environment: HashMap<String, String>,
         shared: Option<&super::Shared<'_>>,
     ) -> Result<Target, Error> {
         let mut arguments: Vec<String> = additions.helper.map(str::to_owned).into_iter().collect();
-        arguments.push(program.to_string_lossy().into_owned());
-        arguments.extend(launched.arguments.iter().cloned());
         let mut environment = environment;
         environment.extend(self::environment(config));
+        if config.settings.hide_avx {
+            environment.remove("ROSETTA_ADVERTISE_AVX");
+        }
+        let program = match program {
+            Program::Executable(program) => {
+                let parent = match self {
+                    Self::Rosetta => {
+                        process::apply(config, game.install, &program, &mut environment)?
+                    }
+                    Self::Arm64 => None,
+                };
+                if let Some(parent) = parent {
+                    if !arguments.is_empty() {
+                        return Err(Error::NotExecutable);
+                    }
+                    arguments.push(parent.to_string_lossy().into_owned());
+                    arguments.push(super::windows_path(&program));
+                } else {
+                    arguments.push(program.to_string_lossy().into_owned());
+                }
+                program
+            }
+            // Windows Installer installs it, reading it through the Z:
+            // drive; quitting asks Windows Installer to close.
+            Program::Package(package) => {
+                arguments.extend([
+                    "msiexec".to_owned(),
+                    "/i".to_owned(),
+                    super::windows_path(&package),
+                ]);
+                config.prefix.join(WINDOWS_INSTALLER)
+            }
+        };
+        arguments.extend(launched.arguments.iter().cloned());
         let name = super::app_name(game.title, &launched.executable);
-        if let Some(bundle) = game_bundle(config, &name) {
+        if matches!(self, Self::Rosetta)
+            && let Some(bundle) = game_bundle(config, &name)
+        {
             environment.insert(
                 GAME_BUNDLE_VARIABLE.into(),
                 bundle.to_string_lossy().into_owned(),
@@ -191,7 +298,7 @@ impl Adapter for RosettaWine {
         })
     }
 
-    /// Rosetta's Wine reads it on the Mac's disk, through its Z: drive.
+    /// Wine for macOS reads it on the Mac's disk, through its Z: drive.
     fn private_file(
         &self,
         _config: &Config,
@@ -422,14 +529,30 @@ fn gstreamer_plugins(config: &Config) -> Option<PathBuf> {
     plugins.is_dir().then_some(plugins)
 }
 
-/// The Wine Mono the runtime carries, such as `wine-mono-10.4.1`.
-fn mono(config: &Config) -> Option<String> {
-    fs::read_dir(config.runtime.join("share/wine/mono"))
+/// Mach9's signed bundle has no Mono. Both engines use the copy at the
+/// root of the selected Voile release, including a development release.
+fn mono(config: &Config) -> Option<PathBuf> {
+    let arm = config.settings.engine == Engine::Arm64;
+    let runtime = if arm {
+        config.runtime.parent()?
+    } else {
+        &config.runtime
+    };
+    fs::read_dir(runtime.join("share/wine/mono"))
         .ok()?
-        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-        .filter(|name| name.starts_with("wine-mono-"))
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with("wine-mono-"))
+        })
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir() && (!arm || mach9::has_mono(path)))
         .max()
 }
+
+const WITHOUT_MONO: &str = "mscoree,mshtml=;winemenubuilder.exe=d";
 
 /// No Gecko installer prompt and no menu entries. .NET games run on the Wine
 /// Mono a runtime carries; without it, mscoree stays off so that no Mono
@@ -438,7 +561,7 @@ fn overrides(config: &Config) -> String {
     let own = if mono(config).is_some() {
         "mshtml=;winemenubuilder.exe=d"
     } else {
-        "mscoree,mshtml=;winemenubuilder.exe=d"
+        WITHOUT_MONO
     };
     config.with_profile_overrides(own)
 }
@@ -458,13 +581,21 @@ fn environment(config: &Config) -> HashMap<String, String> {
         // 32-bit games get 4 GB of address space, as on 64-bit Windows, even
         // when their executable does not ask for it.
         ("WINE_LARGE_ADDRESS_AWARE".to_owned(), "1".to_owned()),
-        // Rosetta translates AVX and AVX2 but hides them from CPUID unless
-        // asked, and some games refuse to start without them.
-        ("ROSETTA_ADVERTISE_AVX".to_owned(), "1".to_owned()),
-        // CrossOver turns off the W^X mode in which .NET 7 and 8 map their
-        // JIT code: it breaks those programs under Rosetta.
-        ("DOTNET_EnableWriteXorExecute".to_owned(), "0".to_owned()),
     ]);
+    if config.settings.engine == Engine::Arm64 {
+        // Unlike CrossOver, Mach9 takes the Windows account from USER.
+        // Cloud and the isolation of Documents both rely on this name.
+        environment.insert("USER".into(), super::USER.into());
+        environment.insert(
+            "WINEDLLPATH".into(),
+            config.runtime.join("bridge").to_string_lossy().into_owned(),
+        );
+    } else {
+        // Rosetta hides AVX and AVX2 from CPUID unless asked. Its .NET
+        // JIT also needs CrossOver's W^X workaround.
+        environment.insert("ROSETTA_ADVERTISE_AVX".into(), "1".into());
+        environment.insert("DOTNET_EnableWriteXorExecute".into(), "0".into());
+    }
     // Only the runtime's plugins load, never a GStreamer installed on the Mac
     // or in the home, and the prefix keeps their registry.
     if let Some(plugins) = gstreamer_plugins(config) {
@@ -604,7 +735,13 @@ fn boot(config: &Config, home: &Path) -> Result<(), Error> {
         .map(|name| name.to_string_lossy().into_owned())
         .collect::<Vec<_>>()
         .join(" ");
-    let records = [(MONO, mono(config)), (BACKENDS, Some(backends))];
+    let mono = mono(config);
+    let bundled = mono
+        .as_ref()
+        .filter(|_| config.settings.engine == Engine::Rosetta)
+        .and_then(|path| path.file_name()?.to_str())
+        .map(str::to_owned);
+    let records = [(MONO, bundled), (BACKENDS, Some(backends))];
     let stale: Vec<_> = records
         .into_iter()
         .filter_map(|(record, value)| Some((config.prefix.join(record), value?)))
@@ -617,6 +754,11 @@ fn boot(config: &Config, home: &Path) -> Result<(), Error> {
         for (record, value) in stale {
             fs::write(record, value)?;
         }
+    }
+    if config.settings.engine == Engine::Arm64
+        && let Some(path) = mono
+    {
+        mach9::prepare_mono(config, home, &path, created)?;
     }
     unlink_home_folders(&super::profile(&config.prefix))
 }
@@ -636,16 +778,29 @@ fn lost_placeholder(config: &Config) -> bool {
         .lines()
         .filter_map(dll_not_found)
         .any(|dll| {
-            PLACEHOLDERS.iter().any(|(architecture, placeholders)| {
-                let carried = |folder: &PathBuf| folder.join(architecture).join(&dll).is_file();
-                folders.iter().any(carried) && !config.prefix.join(placeholders).join(&dll).exists()
-            })
+            system_folders(config.settings.engine)
+                .iter()
+                .any(|(architecture, placeholders)| {
+                    let carried = |folder: &PathBuf| folder.join(architecture).join(&dll).is_file();
+                    folders.iter().any(carried)
+                        && !config.prefix.join(placeholders).join(&dll).exists()
+                })
         })
 }
 
 /// The DLL's file name, when `line` of Wine's log says a program did not
 /// find it.
 fn dll_not_found(line: &str) -> Option<String> {
+    if let Some((_, forward)) =
+        line.split_once(":err:module:find_forwarded_export module not found for forward '")
+    {
+        let (module, _) = forward.split_once('.')?;
+        return (!module.is_empty()
+            && module
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')))
+        .then(|| format!("{}.dll", module.to_ascii_lowercase()));
+    }
     let (_, found) = line.split_once(":err:module:import_dll Library ")?;
     let (dll, _) = found.split_once(" (which is needed by ")?;
     (found.ends_with(") not found") && !dll.contains(['/', '\\'])).then(|| dll.to_ascii_lowercase())
@@ -656,6 +811,14 @@ fn dll_not_found(line: &str) -> Option<String> {
 /// comes first, so that the prefix gets a placeholder for each of their DLLs.
 fn wineboot(config: &Config, home: &Path, argument: &str) -> Result<(), Error> {
     let mut environment = environment(config);
+    if config.settings.engine == Engine::Arm64 {
+        // Mach9's automatic installer looks for its own Mono version before
+        // the prefix can point at Voile's copy. Register it after wineboot.
+        environment.insert(
+            "WINEDLLOVERRIDES".into(),
+            config.with_profile_overrides(WITHOUT_MONO),
+        );
+    }
     if let Some(folders) = search_path(&backends(config)) {
         environment.insert("WINEDLLPATH_PREPEND".into(), folders);
     }
@@ -698,63 +861,6 @@ fn unlink_home_folders(profile: &Path) -> Result<(), Error> {
             }
         }
     }
-    Ok(())
-}
-
-/// The prerequisites `prefix` ran, as its record keeps them.
-fn ran_prerequisites(prefix: &Path) -> std::io::Result<BTreeSet<String>> {
-    match fs::read_to_string(prefix.join(PREREQUISITES)) {
-        Ok(text) => Ok(text.lines().map(str::to_owned).collect()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeSet::new()),
-        Err(error) => Err(error),
-    }
-}
-
-/// Records `ran` as the prerequisites `prefix` ran.
-fn record_prerequisites(prefix: &Path, ran: &BTreeSet<String>) -> std::io::Result<()> {
-    let text: Vec<_> = ran.iter().map(String::as_str).collect();
-    obelisk_core::write_atomic(&prefix.join(PREREQUISITES), text.join("\n").as_bytes())
-}
-
-/// Forgets the prerequisites `forget` picks among those `prefix` ran.
-pub(super) fn forget_prerequisites(
-    prefix: &Path,
-    forget: impl Fn(&str) -> bool,
-) -> std::io::Result<()> {
-    let mut ran = ran_prerequisites(prefix)?;
-    let before = ran.len();
-    ran.retain(|id| !forget(id));
-    if ran.len() == before {
-        return Ok(());
-    }
-    record_prerequisites(prefix, &ran)
-}
-
-/// Runs, in order, the prerequisites this prefix has not run yet. One that
-/// fails or outlasts its timeout runs again on the next launch; the game still
-/// starts, and may tell what it misses.
-fn install_prerequisites(
-    config: &Config,
-    home: &Path,
-    prerequisites: &[Prerequisite],
-) -> Result<(), Error> {
-    let mut ran = ran_prerequisites(&config.prefix)?;
-    let pending: Vec<_> = prerequisites
-        .iter()
-        .filter(|prerequisite| !prerequisite.id.contains('\n') && !ran.contains(&prerequisite.id))
-        .collect();
-    if pending.is_empty() {
-        return Ok(());
-    }
-    let log = fs::File::create(config.prefix.join(PREREQUISITES_LOG))?;
-    for prerequisite in pending {
-        if run_prerequisite(config, home, prerequisite, &log)? {
-            ran.insert(prerequisite.id.clone());
-            record_prerequisites(&config.prefix, &ran)?;
-        }
-    }
-    // The game must not start while an installer's processes still run.
-    wineserver(&config.runtime, &config.prefix, "-w")?;
     Ok(())
 }
 
@@ -801,7 +907,7 @@ fn run_prerequisite(
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log.try_clone()?);
-        let code = super::wait(command.spawn()?, PREREQUISITE_TIMEOUT)?;
+        let code = super::wait(command.spawn()?, prerequisites::TIMEOUT)?;
         if code.is_none() {
             wineserver(&config.runtime, &config.prefix, "-k")?;
         }
@@ -834,6 +940,9 @@ fn wineserver(runtime: &Path, prefix: &Path, argument: &str) -> Result<(), Error
         .status()?;
     Ok(())
 }
+
+pub(super) mod mach9;
+pub(super) mod process;
 
 #[cfg(test)]
 mod tests;

@@ -1,11 +1,12 @@
 #!/bin/bash
-# Decides Obelisk's automatic beta, which the Beta workflow builds every two hours: whether main changed since the
+# Decides Obelisk's automatic beta, which the Beta workflow builds after a push to main: whether main changed since the
 # highest version published, release or beta, beyond what a build never reads and the tables players read from main
 # anyway; and the version it takes: the next beta of that beta's version, else of the next patch, or of main's
 # MARKETING_VERSION when that is newer, such as 0.6.3.beta2 after the release 0.6.2 and its beta 1 (scripts/version.sh
 # says how Sparkle orders them). A beta whose build failed is built again only once main changed, or when the workflow
 # is run by hand ($GITHUB_EVENT_NAME workflow_dispatch). Prints `due`, `version` (without its v), `since` (that
-# highest version's tag) and `stale` (whether the feed misses the beta `since`) as KEY=VALUE lines for $GITHUB_OUTPUT.
+# highest version's tag), `stale` (whether the feed misses the beta `since`) and `wait` (the seconds to wait before
+# building, so that players get one beta every two hours at most) as KEY=VALUE lines for $GITHUB_OUTPUT.
 #
 # With --notes SINCE, prints the beta's notes instead: the subject of each commit since the tag SINCE.
 #
@@ -124,4 +125,11 @@ if [[ "$since" == *.beta* ]] &&
     [[ "$feed" != *"/releases/download/$since/"* ]]; then
     stale=true
 fi
-printf 'due=%s\nversion=%s\nsince=%s\nstale=%s\n' "$due" "$version" "$since" "$stale"
+
+# Two hours after the newest beta was published, if they have not passed yet. A run by hand builds at once.
+wait=0
+if [[ "$due" == true && "${GITHUB_EVENT_NAME:-}" != workflow_dispatch ]]; then
+    wait="$(jq '[.[] | select((.isDraft | not) and (.tagName | test("\\.beta[0-9]+$"))) | .publishedAt | fromdateiso8601]
+        | max // 0 | 7200 - (now - .) | if . > 0 then floor else 0 end' <<<"$releases")"
+fi
+printf 'due=%s\nversion=%s\nsince=%s\nstale=%s\nwait=%s\n' "$due" "$version" "$since" "$stale" "$wait"

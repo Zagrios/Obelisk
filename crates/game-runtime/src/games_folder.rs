@@ -307,12 +307,21 @@ impl GamesFolder {
             .collect()
     }
 
+    /// Only real directories inside the configured games folder participate
+    /// in discovery. Don't follow an alias to a different library.
+    pub(crate) fn storefront(&self, storefront: &str) -> Option<PathBuf> {
+        let games = self.path();
+        let directory = games.join(storefront);
+        (games.symlink_metadata().ok()?.is_dir() && directory.symlink_metadata().ok()?.is_dir())
+            .then_some(directory)
+    }
+
     /// The installation `name` of a storefront whose games go in `storefront`,
     /// once moved into the games folder.
     pub(crate) fn installation(&self, storefront: &str, name: &Path) -> Option<PathBuf> {
         let name = name.file_name()?;
-        let found = self.path().join(storefront).join(name);
-        found.is_dir().then_some(found)
+        let found = self.storefront(storefront)?.join(name);
+        found.symlink_metadata().ok()?.is_dir().then_some(found)
     }
 
     /// Removes the storefront's folder an installation left, `storefront`,

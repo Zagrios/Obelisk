@@ -53,6 +53,8 @@ struct SteamGameDetailView: View {
 
             GameOperationStatus(installations: installations, game: game.appId)
 
+            workshopSection
+
             newsSection
         }
     }
@@ -61,6 +63,124 @@ struct SteamGameDetailView: View {
     private var sizeText: String {
         let bytes = installations.selectedReceipt?.totalBytes ?? estimatedBytes
         return bytes > 0 ? GameFormatting.bytes(bytes) : "—"
+    }
+
+    @ViewBuilder
+    private var workshopSection: some View {
+        let workshop = model.workshop
+        if workshop.showsSection {
+            GamePageSection(title: L10n.string("ui.steam.workshop")) {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let error = workshop.error {
+                        HStack {
+                            Text(L10n.message(error)).font(.system(size: 12)).foregroundStyle(.secondary)
+                            Button(L10n.string("ui.common.retry"), action: workshop.retry)
+                                .obeliskButtonStyle(.glass)
+                                .controlSize(.small)
+                        }
+                    } else if !workshop.items.isEmpty {
+                        ObeliskCard {
+                            ForEach(Array(workshop.items.enumerated()), id: \.element.id) { index, item in
+                                if index > 0 { ObeliskCardDivider() }
+                                workshopRow(item)
+                            }
+                        }
+                    }
+                    if let error = workshop.itemError {
+                        Text(L10n.message(error)).font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityIdentifier("game-workshop")
+            }
+        }
+    }
+
+    private func workshopRow(_ item: WorkshopItemInfo) -> some View {
+        let workshop = model.workshop
+        let installed = workshop.installed[item.id]
+        let transfer = workshop.transfer(for: item.id)
+        let downloading = transfer.map { SteamWorkshopModel.isActive($0.state) } ?? false
+        let active = workshop.downloadingItem != nil
+        return ObeliskRow(title: item.title) {
+            SymbolTile(name: "puzzlepiece.extension.fill", colors: TileColors.blue)
+        } detail: {
+            VStack(alignment: .leading, spacing: 4) {
+                if !item.description.isEmpty {
+                    Text(item.description).lineLimit(2)
+                }
+                Text(workshopDetail(item, installed: installed))
+                if downloading, let transfer {
+                    if transfer.totalBytes > 0 {
+                        let completed = min(transfer.completedBytes, transfer.totalBytes)
+                        ProgressView(value: Double(completed), total: Double(transfer.totalBytes))
+                            .progressViewStyle(.linear)
+                            .frame(maxWidth: 260)
+                        Text(L10n.string("ui.steam.workshop_progress",
+                                         GameFormatting.bytes(completed),
+                                         GameFormatting.bytes(transfer.totalBytes)))
+                    } else {
+                        ProgressView().controlSize(.mini)
+                    }
+                } else if let transfer, transfer.state == .failed || transfer.state == .cancelled,
+                          !transfer.message.isEmpty {
+                    Text(L10n.message(transfer.message))
+                }
+            }
+        } accessory: {
+            HStack(spacing: 8) {
+                if downloading {
+                    GlassCapsuleButton(title: L10n.string("ui.common.cancel"), systemImage: "xmark",
+                                       accessibilityLabel: L10n.string("ui.steam.workshop_cancel_named", item.title),
+                                       identifier: "workshop-item-cancel") {
+                        workshop.cancel()
+                    }
+                } else if item.manifestId == nil && installed == nil {
+                    Text(L10n.string("ui.steam.workshop_unavailable"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                } else {
+                    if let manifest = item.manifestId, installed?.manifestId != manifest {
+                        let updating = installed != nil
+                        AccentCapsuleButton(
+                            title: L10n.string(updating ? "model.game.update" : "model.game.download"),
+                            systemImage: "arrow.down",
+                            accessibilityLabel: L10n.string(updating ? "ui.steam.workshop_update_named"
+                                                                       : "ui.steam.workshop_download_named",
+                                                             item.title),
+                            identifier: "workshop-item-download"
+                        ) {
+                            workshop.download(item)
+                        }
+                        .disabled(active)
+                    }
+                    if installed != nil {
+                        GlassCapsuleButton(title: L10n.string("ui.steam.workshop_remove"), systemImage: "trash",
+                                           accessibilityLabel: L10n.string("ui.steam.workshop_remove_named", item.title),
+                                           identifier: "workshop-item-remove") {
+                            workshop.remove(item)
+                        }
+                        .disabled(active)
+                    }
+                }
+            }
+        }
+    }
+
+    private func workshopDetail(_ item: WorkshopItemInfo, installed: WorkshopInstalled?) -> String {
+        var parts: [String] = []
+        if let installed {
+            parts.append(L10n.string("ui.steam.workshop_installed"))
+            if installed.size > 0 { parts.append(GameFormatting.bytes(installed.size)) }
+            if let manifest = item.manifestId, manifest != installed.manifestId {
+                parts.append(L10n.string("ui.steam.workshop_update_available"))
+            }
+        } else {
+            if item.fileSize > 0 { parts.append(GameFormatting.bytes(item.fileSize)) }
+            if item.updatedAt > 0 {
+                parts.append(GameFormatting.lastPlayed(Date(timeIntervalSince1970: TimeInterval(item.updatedAt))))
+            }
+        }
+        return parts.map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }.joined(separator: " · ")
     }
 
     private var newsSection: some View {

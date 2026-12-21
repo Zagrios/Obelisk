@@ -1484,6 +1484,7 @@ dependencies = [
  "flate2",
  "gog-kit",
  "obelisk-core",
+ "regex",
  "reqwest 0.13.5",
  "serde",
  "serde_json",

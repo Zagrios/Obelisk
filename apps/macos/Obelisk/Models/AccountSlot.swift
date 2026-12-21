@@ -38,6 +38,8 @@ struct AccountSlot: Hashable, Sendable, Identifiable {
 enum LibraryTab: Hashable, Sendable {
     case home
     case account(AccountSlot)
+    /// The games and applications the player added, from no storefront.
+    case other
     case settings
 
     /// The tab's section: its account's storefront, or Obelisk's own.
@@ -45,6 +47,7 @@ enum LibraryTab: Hashable, Sendable {
         switch self {
         case .home: .home
         case .account(let slot): slot.section
+        case .other: .other
         case .settings: .settings
         }
     }

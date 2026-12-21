@@ -211,3 +211,24 @@ fn a_game_session_of_a_build_runs_in_its_prefix_from_xbox_s_session_folder() {
         fixture.locations.library.join("XboxSessions")
     );
 }
+
+#[tokio::test]
+async fn recovery_accepts_only_the_xbox_pc_build() {
+    use crate::installations::Storefront as _;
+    let fixture = Fixture::new();
+    let mut installed = fixture
+        .fake
+        .download(&fixture.transfer(), "fr-FR")
+        .await
+        .unwrap();
+    let directory = PathBuf::from(&installed.directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let file = directory.join(obelisk_core::install::RECEIPT_FILE);
+    std::fs::write(&file, serde_json::to_vec(&installed).unwrap()).unwrap();
+    let receipt = Xbox::recover(&directory).unwrap();
+    assert_eq!(receipt.game(), PRODUCT);
+    assert!(receipt.needs_verification);
+    installed.platform = Platform::Mac;
+    std::fs::write(&file, serde_json::to_vec(&installed).unwrap()).unwrap();
+    assert!(Xbox::recover(&directory).is_none());
+}

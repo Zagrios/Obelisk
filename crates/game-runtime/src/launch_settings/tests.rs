@@ -44,7 +44,7 @@ fn chosen(game: Game<'_>, choices: Choices) -> View {
     choose(
         directory.path(),
         game,
-        Path::new("/library/Games/game"),
+        Install::new(Path::new("/library/Games/game")),
         None,
         None,
         choices,
@@ -64,18 +64,87 @@ fn publisher(executable: &str, arguments: &[&str]) -> LaunchTarget {
 }
 
 #[test]
+fn renderer_defaults_yield_to_the_store_and_the_player_without_dropping_other_options() {
+    let launch = |app_id, store: &[&str], custom: &str| {
+        let choices = Choices {
+            arguments: Some(custom.into()),
+            ..Choices::default()
+        };
+        chosen(Game::Steam { app_id }, choices)
+            .settings
+            .started(nowhere(), &publisher("/game/game.exe", store))
+            .arguments
+    };
+    assert_eq!(launch(227300, &[], ""), ["-rdevice", "dx11", "-64bit"]);
+    assert_eq!(
+        launch(227300, &["-rdevice", "gl"], "-foo"),
+        ["-rdevice", "gl", "-foo"]
+    );
+    assert_eq!(launch(227300, &["-safe"], ""), ["-safe"]);
+    assert_eq!(
+        launch(916440, &["-uplay_steam_mode"], ""),
+        ["-uplay_steam_mode", "/devicetype", "DX12"]
+    );
+    assert_eq!(
+        launch(916440, &[], "/DeviceType DX11"),
+        ["/DeviceType", "DX11"]
+    );
+    assert_eq!(launch(3450310, &["-dx12"], ""), ["-dx12"]);
+    assert_eq!(
+        launch(3450310, &["-graphic_preset=low"], ""),
+        ["-graphic_preset=low", "-dx12"]
+    );
+    for app_id in [1631270, 2634950] {
+        assert_eq!(launch(app_id, &[], ""), ["-dx11"]);
+        assert_eq!(launch(app_id, &[], "-DX12 -log"), ["-DX12", "-log"]);
+        assert_eq!(launch(app_id, &["-d3d11"], ""), ["-d3d11"]);
+        assert_eq!(launch(app_id, &[], "-dx12debug"), ["-dx11", "-dx12debug"]);
+    }
+}
+
+#[test]
+fn only_the_larian_launcher_can_give_way_to_an_installed_direct3d_build() {
+    let directory = tempfile::tempdir().unwrap();
+    let install = directory.path().canonicalize().unwrap();
+    let settings = chosen(Game::Steam { app_id: 1086940 }, Choices::default()).settings;
+    let launch = |path: &str| publisher(install.join(path).to_str().unwrap(), &["two words"]);
+    let publisher = launch("Launcher/LariLauncher.exe");
+    let alternative = install.join("bin/bg3_dx11.exe");
+    fs::create_dir(install.join("bin")).unwrap();
+    assert_eq!(settings.started(&install, &publisher), publisher);
+    fs::write(&alternative, b"unfinished").unwrap();
+    assert_eq!(settings.started(&install, &publisher), publisher);
+    let other = launch("bin/bg3.exe");
+    fs::write(
+        &other.executable,
+        crate::pe::tests::Fixture::default().bytes(),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&other.executable, install.join("bin/link.exe")).unwrap();
+    fs::rename(install.join("bin/link.exe"), &alternative).unwrap();
+    assert_eq!(settings.started(&install, &publisher), publisher);
+    fs::remove_file(&alternative).unwrap();
+    fs::copy(&other.executable, &alternative).unwrap();
+    assert_eq!(settings.started(&install, &other), other);
+    assert_eq!(
+        settings.started(&install, &publisher),
+        launch("bin/bg3_dx11.exe")
+    );
+}
+
+#[test]
 fn a_game_without_choices_runs_as_its_profile_says() {
     let directory = tempfile::tempdir().unwrap();
     let library = directory.path();
 
-    let settings = of(library, OTHER, nowhere(), None, None).settings;
+    let settings = of(library, OTHER, Install::new(nowhere()), None, None).settings;
     assert_eq!(settings, Settings::default());
     assert_eq!(settings.engine, Engine::Rosetta);
     assert_eq!(settings.graphics, Graphics::D3DMetal);
     assert!(settings.options.ray_tracing);
     assert_eq!(settings.render_percent, 100);
 
-    let settings = of(library, ELDEN_RING, nowhere(), None, None).settings;
+    let settings = of(library, ELDEN_RING, Install::new(nowhere()), None, None).settings;
     assert_eq!(settings.engine, Engine::Linux);
     assert_eq!(settings.graphics, Graphics::D3DMetal);
     assert_eq!(settings.render_percent, 100);
@@ -158,7 +227,7 @@ fn only_what_differs_from_the_profile_is_kept() {
     let library = directory.path();
     let install = Path::new("/library/Games/Steam/steam-42-windows");
     assert_eq!(
-        choose(library, OTHER, install, None, None, same)
+        choose(library, OTHER, Install::new(install), None, None, same)
             .unwrap()
             .choices,
         Choices::default()
@@ -192,19 +261,41 @@ fn choose_returns_what_the_next_launch_runs() {
     let install = Path::new("/library/Games/game");
     for game in [OTHER, ELDEN_RING, ROCKET_LEAGUE] {
         for choices in every_kind_of_choices() {
-            let chosen = choose(library, game, install, None, None, choices.clone()).unwrap();
+            let chosen = choose(
+                library,
+                game,
+                Install::new(install),
+                None,
+                None,
+                choices.clone(),
+            )
+            .unwrap();
             assert_eq!(
                 chosen,
-                of(library, game, install, None, None),
+                of(library, game, Install::new(install), None, None),
                 "{game:?} {choices:?}"
             );
         }
     }
     let [_, dxmt, ..] = every_kind_of_choices();
-    let chosen = choose(library, ROCKET_LEAGUE, install, Some("it_IT"), None, dxmt).unwrap();
+    let chosen = choose(
+        library,
+        ROCKET_LEAGUE,
+        Install::new(install),
+        Some("it_IT"),
+        None,
+        dxmt,
+    )
+    .unwrap();
     assert_eq!(
         chosen,
-        of(library, ROCKET_LEAGUE, install, Some("it_IT"), None)
+        of(
+            library,
+            ROCKET_LEAGUE,
+            Install::new(install),
+            Some("it_IT"),
+            None
+        )
     );
 }
 
@@ -222,7 +313,15 @@ fn choices_are_kept_per_installation_folder_and_none_leaves_no_file() {
         ..Choices::default()
     };
 
-    choose(library, OTHER, install, None, None, choices.clone()).unwrap();
+    choose(
+        library,
+        OTHER,
+        Install::new(install),
+        None,
+        None,
+        choices.clone(),
+    )
+    .unwrap();
 
     assert!(file.is_file());
     assert_eq!(
@@ -234,21 +333,32 @@ fn choices_are_kept_per_installation_folder_and_none_leaves_no_file() {
             "render_percent": 73
         })
     );
-    assert_eq!(of(library, OTHER, install, None, None).choices, choices);
+    assert_eq!(
+        of(library, OTHER, Install::new(install), None, None).choices,
+        choices
+    );
     assert_eq!(
         of(
             library,
             OTHER,
-            Path::new("/elsewhere/steam-43-windows"),
+            Install::new(Path::new("/elsewhere/steam-43-windows")),
             None,
             None
         )
         .choices,
         Choices::default()
     );
-    choose(library, OTHER, install, None, None, Choices::default()).unwrap();
+    choose(
+        library,
+        OTHER,
+        Install::new(install),
+        None,
+        None,
+        Choices::default(),
+    )
+    .unwrap();
     assert!(!file.exists());
-    remove(library, install).unwrap();
+    remove(library, Install::new(install)).unwrap();
 }
 
 #[test]
@@ -264,7 +374,14 @@ fn an_unreadable_file_means_no_choices() {
         write_choices_file(library, contents);
 
         assert_eq!(
-            of(library, OTHER, Path::new("/games/game"), None, None).choices,
+            of(
+                library,
+                OTHER,
+                Install::new(Path::new("/games/game")),
+                None,
+                None
+            )
+            .choices,
             Choices::default(),
             "{contents}"
         );
@@ -284,7 +401,7 @@ fn the_view_shows_each_engine_s_defaults_and_the_player_s_choices() {
     assert_eq!(view.default_engine, Engine::Linux);
     assert_eq!(
         view.default_graphics,
-        [Graphics::D3DMetal, Graphics::D3DMetal]
+        [Graphics::D3DMetal, Graphics::D3DMetal, Graphics::Dxmt]
     );
 }
 
@@ -431,7 +548,14 @@ fn an_unoffered_render_resolution_on_disk_runs_at_all_pixels_and_loses_no_other_
             ),
         );
 
-        let settings = of(library, OTHER, Path::new("/games/game"), None, None).settings;
+        let settings = of(
+            library,
+            OTHER,
+            Install::new(Path::new("/games/game")),
+            None,
+            None,
+        )
+        .settings;
 
         assert_eq!(settings.engine, Engine::Linux, "{percent}");
         assert_eq!(settings.arguments, ["-windowed"], "{percent}");
@@ -441,7 +565,13 @@ fn an_unoffered_render_resolution_on_disk_runs_at_all_pixels_and_loses_no_other_
 
     // A file from before the option has none.
     write_choices_file(library, r#"{"engine": "Linux"}"#);
-    let view = of(library, OTHER, Path::new("/games/game"), None, None);
+    let view = of(
+        library,
+        OTHER,
+        Install::new(Path::new("/games/game")),
+        None,
+        None,
+    );
     assert_eq!(view.settings.render_percent, 100);
     assert_eq!(view.choices.render_percent, None);
 }
@@ -463,10 +593,20 @@ fn each_engine_has_its_translator_and_each_backend_its_options() {
                     GraphicsOption::FrameCap,
                 ],
                 (Engine::Linux, _) => &[GraphicsOption::LowLatency, GraphicsOption::FrameCap],
+                (Engine::Arm64, _) => unreachable!("checked below"),
             };
             assert_eq!(options, expected, "{engine:?} {graphics:?}");
         }
     }
+    assert_eq!(offer(Engine::Arm64).translator, Translator::Fex);
+    assert_eq!(
+        offer(Engine::Arm64)
+            .graphics(Graphics::Dxmt)
+            .unwrap()
+            .options,
+        [GraphicsOption::MetalFxSpatial, GraphicsOption::FrameCap]
+    );
+    assert!(offer(Engine::Arm64).graphics(Graphics::D3DMetal).is_none());
 }
 
 #[test]
@@ -510,7 +650,7 @@ fn a_substitute_starts_with_the_storefront_s_then_the_profile_s_then_the_player_
         "/games/rl/Binaries/Win64/Launcher.exe",
         &["-AUTH_TYPE=exchangecode"],
     );
-    let started = of(library, ROCKET_LEAGUE, nowhere(), None, None)
+    let started = of(library, ROCKET_LEAGUE, Install::new(nowhere()), None, None)
         .settings
         .started(Path::new("/games/rl"), &launcher);
     assert_eq!(
@@ -523,7 +663,7 @@ fn a_substitute_starts_with_the_storefront_s_then_the_profile_s_then_the_player_
     let protected = publisher("/games/er/Game/start_protected_game.exe", &[]);
     let install = Path::new("/games/er");
     assert_eq!(
-        of(library, ELDEN_RING, nowhere(), None, None)
+        of(library, ELDEN_RING, Install::new(nowhere()), None, None)
             .settings
             .started(install, &protected),
         protected
@@ -555,13 +695,13 @@ fn the_profile_s_variables_and_dll_overrides_and_the_player_s_hud_are_carried() 
     let library = directory.path();
 
     assert_eq!(
-        of(library, MINDSEYE, nowhere(), None, None)
+        of(library, MINDSEYE, Install::new(nowhere()), None, None)
             .settings
             .dll_overrides["vcruntime140_1"],
         "n,b"
     );
     assert_eq!(
-        of(library, GOW_RAGNAROK, nowhere(), None, None)
+        of(library, GOW_RAGNAROK, Install::new(nowhere()), None, None)
             .settings
             .variables["SteamDeck"],
         "1"
@@ -590,7 +730,7 @@ fn on_the_linux_engine_a_launcher_it_cannot_run_gives_way_to_the_easy_anti_cheat
     write(&install, "launch.exe", &dotnet.bytes());
     write(&install, "native.exe", &Fixture::default().bytes());
     let launch = |name: &str| publisher(&install.join(name).to_string_lossy(), &["--no-vr"]);
-    let settings = of(&library, OTHER, &install, None, None).settings;
+    let settings = of(&library, OTHER, Install::new(&install), None, None).settings;
     assert_eq!(settings.engine, Engine::Linux);
 
     assert_eq!(
@@ -611,7 +751,7 @@ fn on_the_linux_engine_a_launcher_it_cannot_run_gives_way_to_the_easy_anti_cheat
         engine: Some(Engine::Rosetta),
         ..Choices::default()
     };
-    let settings = choose(&library, OTHER, &install, None, None, rosetta)
+    let settings = choose(&library, OTHER, Install::new(&install), None, None, rosetta)
         .unwrap()
         .settings;
     assert_eq!(
@@ -627,7 +767,7 @@ fn on_the_linux_engine_a_launcher_it_cannot_run_gives_way_to_the_easy_anti_cheat
     let bare = directory.path().join("bare");
     write(&bare, "launch.exe", &dotnet.bytes());
     let target = publisher(&bare.join("launch.exe").to_string_lossy(), &[]);
-    let settings = choose(&library, OTHER, &bare, None, None, linux)
+    let settings = choose(&library, OTHER, Install::new(&bare), None, None, linux)
         .unwrap()
         .settings;
     assert_eq!(settings.started(&bare, &target), target);
@@ -647,10 +787,10 @@ fn a_game_that_reads_its_language_from_its_command_line_gets_the_players() {
     let library = directory.path();
     // What its launch settings add after its profile's own arguments.
     let added = |game: Game<'static>, locale: Option<&'static str>| {
-        let profile = of(library, game, nowhere(), None, None)
+        let profile = of(library, game, Install::new(nowhere()), None, None)
             .settings
             .profile_arguments;
-        let arguments = of(library, game, nowhere(), locale, None)
+        let arguments = of(library, game, Install::new(nowhere()), locale, None)
             .settings
             .profile_arguments;
         assert_eq!(arguments[..profile.len()], profile[..], "{game:?}");
@@ -675,7 +815,7 @@ fn a_game_that_reads_its_language_from_its_command_line_gets_the_players() {
         let settings = choose(
             library,
             ROCKET_LEAGUE,
-            nowhere(),
+            Install::new(nowhere()),
             Some("it_IT"),
             None,
             choices,
@@ -694,14 +834,16 @@ fn the_players_locale_is_one_of_the_launch_settings_and_no_choice_of_theirs() {
     let install = Path::new("/library/Games/game");
     for game in [OTHER, ELDEN_RING, ROCKET_LEAGUE] {
         assert_eq!(
-            of(library, game, install, Some("it_IT"), None)
+            of(library, game, Install::new(install), Some("it_IT"), None)
                 .settings
                 .locale,
             Some("it_IT".to_owned()),
             "{game:?}"
         );
         assert_eq!(
-            of(library, game, install, None, None).settings.locale,
+            of(library, game, Install::new(install), None, None)
+                .settings
+                .locale,
             None,
             "{game:?}"
         );
@@ -711,7 +853,15 @@ fn the_players_locale_is_one_of_the_launch_settings_and_no_choice_of_theirs() {
         ..Choices::default()
     };
 
-    let chosen = choose(library, OTHER, install, Some("fr_FR"), None, hud).unwrap();
+    let chosen = choose(
+        library,
+        OTHER,
+        Install::new(install),
+        Some("fr_FR"),
+        None,
+        hud,
+    )
+    .unwrap();
 
     assert_eq!(chosen.settings.locale, Some("fr_FR".to_owned()));
     assert!(chosen.settings.performance_hud);
@@ -729,7 +879,7 @@ fn the_language_starts_after_the_profile_s_arguments_and_before_the_player_s() {
     let settings = choose(
         directory.path(),
         ROCKET_LEAGUE,
-        nowhere(),
+        Install::new(nowhere()),
         Some("fr_FR"),
         None,
         choices,
@@ -759,21 +909,28 @@ fn a_game_waits_for_the_voile_release_its_profile_names_whatever_the_player_chos
     };
 
     assert_eq!(
-        of(&library, FALL_GUYS, nowhere(), None, None).minimum_voile,
+        of(&library, FALL_GUYS, Install::new(nowhere()), None, None).minimum_voile,
         Some("v26.3.0-16")
     );
     assert_eq!(chosen(FALL_GUYS, rosetta).minimum_voile, Some("v26.3.0-16"));
     assert_eq!(
-        of(&library, ROCKET_LEAGUE_ON_STEAM, nowhere(), None, None).minimum_voile,
+        of(
+            &library,
+            ROCKET_LEAGUE_ON_STEAM,
+            Install::new(nowhere()),
+            None,
+            None
+        )
+        .minimum_voile,
         Some("v26.3.0-18")
     );
     assert_eq!(
-        of(&library, OTHER, nowhere(), None, None).minimum_voile,
+        of(&library, OTHER, Install::new(nowhere()), None, None).minimum_voile,
         None
     );
     let install = protected(directory.path());
     assert_eq!(
-        of(&library, OTHER, &install, None, None).minimum_voile,
+        of(&library, OTHER, Install::new(&install), None, None).minimum_voile,
         None
     );
 }
@@ -792,35 +949,39 @@ fn the_engine_alone_is_the_launch_settings_engine() {
         (GROUNDED, protected.as_path(), Engine::Rosetta),
     ] {
         assert_eq!(
-            engine(&library, game, install),
+            engine(&library, game, Install::new(install)),
             engine_without_choice,
             "{game:?} {install:?}"
         );
         assert_eq!(
-            of(&library, game, install, None, None).settings.engine,
+            of(&library, game, Install::new(install), None, None)
+                .settings
+                .engine,
             engine_without_choice,
             "{game:?} {install:?}"
         );
         let other = match engine_without_choice {
             Engine::Rosetta => Engine::Linux,
-            Engine::Linux => Engine::Rosetta,
+            Engine::Linux | Engine::Arm64 => Engine::Rosetta,
         };
         let choices = Choices {
             engine: Some(other),
             ..Choices::default()
         };
-        choose(&library, game, install, None, None, choices).unwrap();
+        choose(&library, game, Install::new(install), None, None, choices).unwrap();
         assert_eq!(
-            engine(&library, game, install),
+            engine(&library, game, Install::new(install)),
             other,
             "{game:?} {install:?}"
         );
         assert_eq!(
-            of(&library, game, install, None, None).settings.engine,
+            of(&library, game, Install::new(install), None, None)
+                .settings
+                .engine,
             other,
             "{game:?} {install:?}"
         );
-        remove(&library, install).unwrap();
+        remove(&library, Install::new(install)).unwrap();
     }
 }
 
@@ -979,12 +1140,23 @@ fn a_frame_cap_is_kept_as_chosen_and_applies_as_the_screen_allows() {
         ..Choices::default()
     };
 
-    let view = choose(library, OTHER, install, None, Some(144), capped(60, false)).unwrap();
+    let view = choose(
+        library,
+        OTHER,
+        Install::new(install),
+        None,
+        Some(144),
+        capped(60, false),
+    )
+    .unwrap();
     assert_eq!(view.settings.frame_cap, Some(48));
     assert_eq!(view.choices.frame_cap, Some(60));
-    assert_eq!(view, of(library, OTHER, install, None, Some(144)));
     assert_eq!(
-        of(library, OTHER, install, None, Some(120))
+        view,
+        of(library, OTHER, Install::new(install), None, Some(144))
+    );
+    assert_eq!(
+        of(library, OTHER, Install::new(install), None, Some(120))
             .settings
             .frame_cap,
         Some(60)
@@ -993,7 +1165,7 @@ fn a_frame_cap_is_kept_as_chosen_and_applies_as_the_screen_allows() {
     let view = choose(
         library,
         OTHER,
-        install,
+        Install::new(install),
         None,
         Some(120),
         capped(DISPLAY_FRAME_CAP, false),
@@ -1006,12 +1178,28 @@ fn a_frame_cap_is_kept_as_chosen_and_applies_as_the_screen_allows() {
         engine: Some(Engine::Linux),
         ..capped(60, false)
     };
-    let view = choose(library, OTHER, install, None, Some(120), linux).unwrap();
+    let view = choose(
+        library,
+        OTHER,
+        Install::new(install),
+        None,
+        Some(120),
+        linux,
+    )
+    .unwrap();
     assert_eq!(view.settings.frame_cap, Some(60));
     assert_eq!(view.choices.frame_cap, Some(60));
 
     // Wine's own Direct3D has none, and the cap waits for the backend.
-    let view = choose(library, OTHER, install, None, Some(120), capped(60, true)).unwrap();
+    let view = choose(
+        library,
+        OTHER,
+        Install::new(install),
+        None,
+        Some(120),
+        capped(60, true),
+    )
+    .unwrap();
     assert_eq!(view.settings.frame_cap, None);
     assert_eq!(view.choices.frame_cap, Some(60));
 }
@@ -1054,7 +1242,7 @@ fn a_file_with_the_newer_choices_still_opens_in_an_older_build_with_its_own_choi
     let library = directory.path();
     let choices = every_choice();
     // Kept as chosen, not through `choose`, which drops what the engine does not offer.
-    save(library, Path::new("/games/game"), &choices).unwrap();
+    save(library, Install::new(Path::new("/games/game")), &choices).unwrap();
     let file = fs::read(library.join("LaunchSettings/game.json")).unwrap();
 
     let older: ChoicesOf064 = serde_json::from_slice(&file).unwrap();
@@ -1071,7 +1259,10 @@ fn a_file_with_the_newer_choices_still_opens_in_an_older_build_with_its_own_choi
             game_mode: choices.game_mode,
         }
     );
-    assert_eq!(load(library, Path::new("/games/game")), choices);
+    assert_eq!(
+        load(library, OTHER, Install::new(Path::new("/games/game"))),
+        choices
+    );
 }
 
 #[test]
@@ -1084,7 +1275,7 @@ fn a_file_of_an_older_build_opens_without_the_newer_choices() {
     );
 
     assert_eq!(
-        load(library, Path::new("/games/game")),
+        load(library, OTHER, Install::new(Path::new("/games/game"))),
         Choices {
             arguments: Some("-windowed".into()),
             engine: Some(Engine::Linux),
@@ -1107,8 +1298,11 @@ fn a_chosen_engine_needs_no_profile() {
         engine: Some(Engine::Linux),
         ..Choices::default()
     };
-    choose(&library, OTHER, &missing, None, None, linux).unwrap();
-    assert_eq!(engine(&library, OTHER, &missing), Engine::Linux);
+    choose(&library, OTHER, Install::new(&missing), None, None, linux).unwrap();
+    assert_eq!(
+        engine(&library, OTHER, Install::new(&missing)),
+        Engine::Linux
+    );
 
     // Its Easy Anti-Cheat alone would put it on the Linux engine.
     let install = protected(directory.path());
@@ -1116,6 +1310,116 @@ fn a_chosen_engine_needs_no_profile() {
         engine: Some(Engine::Rosetta),
         ..Choices::default()
     };
-    choose(&library, OTHER, &install, None, None, rosetta).unwrap();
-    assert_eq!(engine(&library, OTHER, &install), Engine::Rosetta);
+    choose(&library, OTHER, Install::new(&install), None, None, rosetta).unwrap();
+    assert_eq!(
+        engine(&library, OTHER, Install::new(&install)),
+        Engine::Rosetta
+    );
+}
+
+#[test]
+fn a_rating_keeps_effective_controls_but_no_free_text() {
+    let settings = Settings {
+        arguments: vec!["-secret".into()],
+        profile_arguments: vec!["-profile".into()],
+        variables: BTreeMap::from([("PRIVATE".into(), "secret".into())]),
+        executable: Some("private.exe".into()),
+        render_percent: 66,
+        frame_cap: Some(60),
+        low_latency: true,
+        ..Settings::default()
+    };
+    let options = settings.rating_options();
+    assert_eq!(options.engine, Some(settings.engine));
+    assert_eq!(options.graphics, Some(settings.graphics));
+    assert_eq!(options.render_percent, Some(66));
+    assert_eq!(options.frame_cap, Some(60));
+    assert!(options.low_latency);
+    assert_eq!(options.arguments, None);
+    let json = serde_json::to_string(&options).unwrap();
+    for private in ["secret", "private.exe", "-profile", "PRIVATE"] {
+        assert!(!json.contains(private));
+    }
+}
+
+#[test]
+fn mach9_is_opt_in_and_xbox_keeps_an_engine_with_its_runtime() {
+    let pick = Choices {
+        engine: Some(Engine::Arm64),
+        ..Choices::default()
+    };
+    let view = chosen(OTHER, pick.clone());
+    assert!(!view.arm64_available, "no Mach9 installed in this library");
+    assert_eq!(view.settings.engine, Engine::Arm64);
+    assert_eq!(view.settings.graphics, Graphics::Dxmt);
+    assert_eq!(view.default_engine, Engine::Rosetta);
+    let xbox = chosen(Game::Xbox { product_id: "42" }, pick);
+    assert!(!xbox.arm64_available);
+    assert_eq!(xbox.settings.engine, Engine::Rosetta);
+    assert_eq!(xbox.choices.engine, None);
+}
+
+#[test]
+fn ratings_only_preview_filtered_profile_and_player_switches() {
+    let settings = Settings {
+        arguments: crate::wine::command_line(
+            r#"-customFix -token -hidden -password=secret -connect 10.1.2.3 -mod "/Users/name/file" -ResX=1920 -windowed -novid"#,
+        ),
+        profile_arguments: crate::wine::command_line("-dxlevel 95 -language=FRA --in-process-gpu"),
+        ..Settings::default()
+    };
+    let target = publisher("Game.exe", &["-dx12", "-AUTH_PASSWORD=private"]);
+    let launched = settings.started(Path::new("/game"), &target);
+    assert!(launched.arguments.starts_with(&target.arguments));
+    assert_eq!(
+        settings.rating_profile_arguments(),
+        ["-dxlevel", "95", "--in-process-gpu"]
+    );
+    assert_eq!(
+        settings.rating_custom_arguments(),
+        ["-customFix", "-ResX=1920", "-windowed", "-novid"]
+    );
+}
+
+#[test]
+fn ratings_accept_game_specific_arguments_without_a_list_of_known_switches() {
+    let args = crate::wine::command_line(
+        r#"-NoKeyboard -customFix=enabled -quality ultra -mod "My Mod" +fps_max 120 -bias -0.75 -language=FRA"#,
+    );
+    assert_eq!(rating_arguments(&args), args);
+    let long = args.iter().cycle().take(200).cloned().collect::<Vec<_>>();
+    assert_eq!(rating_arguments(&long), long);
+}
+
+#[test]
+fn ratings_remove_private_options_with_their_values_and_keep_other_switches() {
+    for value in [
+        "-AUTH_PASSWORD=private",
+        "-api-key 123",
+        "-apiKey=abc",
+        "-keyfile test.pem",
+        "+connect localhost",
+        "-pwd hunter2",
+        "-server=127.0.0.1",
+        "-name=player",
+        r"-mod C:\Users\player",
+        "-file=/tmp/log",
+        "-url https://example.com",
+        "-dest 192.168.1.1:8080",
+        "-dest 2001:db8::1",
+        "-player hello@example.com",
+        "-token secret",
+        "-token -hidden",
+        "-login first last",
+        "-steam_id 76561199999999999",
+        "-data 13b70f2c-1080-4753-9ba9-a8edef3c90bf7",
+        "-data 1234567890abcdef1234567890abcdef",
+    ] {
+        let line = format!("-dx11 {value} -novid");
+        assert_eq!(
+            rating_arguments(&crate::wine::command_line(&line)),
+            ["-dx11", "-novid"],
+            "{value}"
+        );
+    }
 }

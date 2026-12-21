@@ -28,6 +28,35 @@ final class GameInstallationsTests: XCTestCase {
         XCTAssertEqual(fixture.backend.actions, [.update(fixture.receipt)], "Rust repairs or updates the installed build")
     }
 
+    func testRatingProfileStaysWithTheSelectedWindowsInstallationAndAccount() async throws {
+        let fixture = InstallationsFixture()
+        defer { fixture.finish() }
+        let installations = fixture.connect(platform: .windows)
+        XCTAssertNil(installations.ratingInstallation(for: 620))
+        let receipt = InstallationReceipt<UInt32>.steam(appId: 620, name: "Portal 2", directory: "/fixture/windows",
+                                                        platform: .windows)
+        fixture.backend.publish { $0.receipts = [receipt] }
+        try await eventually { installations.selectedReceipt == receipt }
+        XCTAssertNil(installations.ratingInstallation(for: 999))
+        let target = try XCTUnwrap(installations.ratingInstallation(for: 620))
+        let choices = LaunchChoices(engine: .linux)
+        _ = try await target.load()
+        _ = try await target.save(choices)
+        XCTAssertEqual(fixture.backend.actions, [.launchSettings(receipt), .setLaunchSettings(receipt, choices)])
+
+        let other = fixture.selection(999, platform: .windows)
+        installations.selection = { other }
+        _ = try await target.save(choices)
+        XCTAssertEqual(fixture.backend.actions.count, 2)
+
+        _ = fixture.connect(platform: .windows)
+        fixture.backend.publish { $0.receipts = [receipt] }
+        try await eventually { installations.selectedReceipt == receipt }
+        _ = try await target.load()
+        _ = try await target.save(choices)
+        XCTAssertTrue(fixture.backend.actions.isEmpty)
+    }
+
     // MARK: Quitting the running game
 
     func testForceQuitIsOfferedForAWhileThenTheGameMayBeAskedToQuitAgain() async throws {

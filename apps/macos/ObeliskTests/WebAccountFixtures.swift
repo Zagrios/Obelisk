@@ -149,6 +149,8 @@ actor WebTestSession<Store: WebStoreFixture>: WebAccountSessionProtocol {
     private var prepared: WebAccountCredentials?
     private var failNext = false
     private var expireNext = false
+    /// What the next library request fails with, as the storefront said it.
+    private var nextRefusal: Error?
     private var holdNext = false
     private var gameContinuation: CheckedContinuation<[Store.Game], Never>?
     private(set) var waitingForGames = false
@@ -217,6 +219,7 @@ actor WebTestSession<Store: WebStoreFixture>: WebAccountSessionProtocol {
         gameCalls += 1
         if let rotated { currentCredentials = rotated; self.rotated = nil }
         if expireNext { expireNext = false; throw Store.unauthorized }
+        if let refusal = nextRefusal { nextRefusal = nil; throw refusal }
         if failNext { failNext = false; throw Store.network }
         if holdNext {
             holdNext = false
@@ -230,6 +233,7 @@ actor WebTestSession<Store: WebStoreFixture>: WebAccountSessionProtocol {
     func holdNextGames() { holdNext = true }
     func completeGames(_ games: [Store.Game]) { gameContinuation?.resume(returning: games); gameContinuation = nil }
     func expireNextGames() { expireNext = true }
+    func refuseNextGames(_ refusal: Error) { nextRefusal = refusal }
     func failNextGames(rotated: WebAccountCredentials) { failNext = true; self.rotated = rotated }
 
     func failNextPlaytimes() { failNextPlaytimeRequest = true }

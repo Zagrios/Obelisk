@@ -122,6 +122,21 @@ fn local_names(rules: &ResolvedCloudRules) -> Result<BTreeSet<String>> {
     if !rules.directory.exists() {
         return Ok(names);
     }
+    if let Some(name) = rules.installation_file() {
+        let path = obelisk_core::install::checked_file_path(&rules.directory, Path::new(name))
+            .map_err(epic_kit::EpicError::from)?;
+        match fs::symlink_metadata(path) {
+            Ok(file) if file.is_file() && file.nlink() == 1 => {
+                if file.len() > epic_kit::cloud::MAX_FILE_BYTES as u64 {
+                    return Err(Error::Unsupported);
+                }
+                names.insert(name.to_owned());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+            _ => return Err(Error::Storage),
+        }
+        return Ok(names);
+    }
     let mut pending = vec![rules.directory.clone()];
     let mut visited = 0;
     while let Some(directory) = pending.pop() {

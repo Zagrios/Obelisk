@@ -135,6 +135,11 @@ pub(crate) trait Storefront {
     fn record_mut(&mut self) -> &mut Option<Self::Record>;
     /// A launch may go on without a sync: it knows where the saves live.
     fn offline(&self) -> bool;
+    /// Add storefront-specific context to an attempt's error. Even when
+    /// the outer deadline expires, the adapter knows which call was active.
+    fn diagnose(&self, failure: Self::Failure) -> Self::Failure {
+        failure
+    }
     /// Before garbage collection: every manifest its durable and in-memory
     /// state references. Staged bytes it does not list may be deleted.
     /// `None` defers the collection, when that state cannot be read.
@@ -227,7 +232,13 @@ impl<S: Storefront> CloudSync<S> {
     /// guard remains; the caller holds the storefront's owner lock.
     pub(crate) async fn prepare(&mut self, alive: &SessionAlive<'_>) -> Outcome<S> {
         self.operation(async |sync| {
-            sync.recover_dead_owner(alive)?;
+            // The previous game's exit capture can still be pending after
+            // "Launch anyway". Only a launch can ask again. Leave the capture
+            // pending and keep blocking on storage or ownership failures.
+            match sync.recover_dead_owner(alive) {
+                Err(failure) if failure.kind() == Kind::Unavailable => {}
+                recovered => recovered?,
+            }
             sync.run(Purpose::Launch).await
         })
         .await
@@ -259,6 +270,11 @@ impl<S: Storefront> CloudSync<S> {
         let syncs = self.vault.syncs();
         self.problem = None;
         if let Err(failure) = self.finish(confirmed).await {
+            if failure.kind() != Kind::Cancelled {
+                self.note(&failure);
+                self.problem
+                    .get_or_insert_with(|| (ProblemKind::Failed, failure.key()));
+            }
             // An unanswered conflict still reports why the save waits.
             let reason = match &self.problem {
                 Some((ProblemKind::Conflict, key)) => key.clone(),
@@ -266,7 +282,7 @@ impl<S: Storefront> CloudSync<S> {
             };
             self.control.show(Phase::Pending, Some(reason));
         }
-        self.record_outcome(syncs, true);
+        self.record_outcome(syncs);
         self.collect_garbage();
     }
 
@@ -306,9 +322,25 @@ impl<S: Storefront> CloudSync<S> {
         {
             self.problem = Some((ProblemKind::Failed, failure.key()));
         }
-        self.record_outcome(syncs, false);
+        if let Err(failure) = &result
+            && failure.kind() != Kind::Cancelled
+        {
+            self.note(failure);
+        }
+        self.record_outcome(syncs);
         self.collect_garbage();
         result
+    }
+
+    fn note(&self, failure: &S::Failure) {
+        crate::diagnostics::add_to_note(
+            &self.store.configuration().note(),
+            &format!(
+                "Cloud sync failed at {}: {} ({failure:?})\n",
+                crate::unix_now(),
+                failure.key()
+            ),
+        );
     }
 
     async fn finish(&mut self, confirmed: bool) -> Outcome<S> {
@@ -382,17 +414,15 @@ impl<S: Storefront> CloudSync<S> {
         self.work().is_some_and(|work| work.pending.is_some()) || self.vault.pending().is_some()
     }
 
-    /// A sync clears the last problem. Otherwise a failed operation leaves a
-    /// problem, unless pending work already shows it or `exit` says the game
-    /// just exited; an unanswered conflict is recorded either way.
-    fn record_outcome(&mut self, syncs: u64, exit: bool) {
+    /// Keep a failure's cause even when the pending save takes precedence
+    /// in the indicator. A successful sync clears it.
+    fn record_outcome(&mut self, syncs: u64) {
         let problem = self.problem.take();
-        if self.vault.syncs() != syncs {
-            self.mark(cloud_status::synced);
-        } else if let Some((kind, key)) = problem
-            && (kind == ProblemKind::Conflict || !exit && !self.has_pending_work())
-        {
-            self.mark(cloud_status::problem(kind, &key));
+        if self.vault.syncs() != syncs || problem.is_some() {
+            self.mark(cloud_status::outcome(
+                problem,
+                self.vault.confirmed_upload_at(),
+            ));
         }
     }
 
@@ -523,7 +553,7 @@ impl<S: Storefront> CloudSync<S> {
             };
             let failure = match result {
                 Ok(()) => return Ok(()),
-                Err(failure) => failure,
+                Err(failure) => self.store.diagnose(failure),
             };
             match failure.kind() {
                 Kind::Conflict if self.shown.is_some() => {
@@ -560,6 +590,7 @@ impl<S: Storefront> CloudSync<S> {
 
     /// Retry or Launch anyway, once a launch check's retries are spent.
     async fn ask_after_failure(&mut self, last: &S::Failure) -> Result<Choice, S::Failure> {
+        self.note(last);
         let question = Question::Failed {
             launch_anyway: last.kind().launch_anyway() && self.store.offline(),
         };
@@ -680,9 +711,6 @@ impl<S: Storefront> CloudSync<S> {
 
     fn reconcile_previous(&mut self, current: &RemoteView, settled: bool) -> Outcome<S> {
         self.control.check()?;
-        if self.vault.pending().is_none() {
-            return Err(S::Failure::recovery());
-        }
         let account = S::Record::identity(self.store.account());
         self.vault.settle_pending(account, current, settled)?;
         self.store.reconciled()

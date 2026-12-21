@@ -9,7 +9,7 @@ use crate::{
     runtimes::{Runtimes, tests::FakeRuntimes},
     sessions::{Observation, Supervised},
     steam::{Product, Steam, Store},
-    supervisor::{FailureReason, Phase},
+    supervisor::{FailureReason, Phase, rosetta},
 };
 use obelisk_core::Version;
 use std::{
@@ -390,6 +390,8 @@ impl cloud::saves::Saves<Steam> for Content {
                         state: cloud_status::SavedState::NeverSynced,
                         game_session: false,
                         synced_at: None,
+                        uploaded_at: None,
+                        failure_key: None,
                         pending_upload: false,
                         installation_removed: false,
                     },
@@ -584,9 +586,10 @@ impl Fixture {
         let runtimes = FakeRuntimes::new(present, move |runtime| {
             calls.with(|script| script.calls.push(runtime))
         });
-        let sessions = Arc::new(Sessions::new(
+        let sessions = Arc::new(Sessions::with(
             Box::new(|| Ok(None)),
             Runtimes::from_source(runtimes.clone()),
+            rosetta::Gate::installed(),
         ));
         eventually(|| !sessions.state().recovering).await;
         let queue = DownloadQueue::new();
@@ -2862,6 +2865,7 @@ mod receipt_book;
 // MARK: The accounts of a storefront signed in at once
 
 mod neighbours;
+mod recovery;
 
 /// The games whose Transfer waits in the download queue.
 fn queued(state: &State<Steam>) -> Vec<u32> {

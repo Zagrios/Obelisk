@@ -46,7 +46,7 @@ use xodus::{
     },
 };
 
-use crate::XboxError;
+use crate::{XboxError, http::Refusal};
 
 /// The Microsoft account client Xodus signs in as: the Xbox app's.
 const CLIENT_ID: &str = "000000004424da1f";
@@ -199,6 +199,25 @@ pub(crate) struct StoreTickets {
     pub device: String,
     pub user: String,
     pub puid: String,
+}
+
+impl StoreTickets {
+    pub(crate) fn new(device: String, user: String, puid: String) -> Self {
+        // Xodus marks a delegation-compact ticket with "d=" for Xbox Live.
+        // Collections and licensing expect "t=" for the same payload.
+        // Keep compact() unchanged for Xbox Live and the game's own sign-in.
+        fn store_ticket(mut ticket: String) -> String {
+            if ticket.starts_with("d=") {
+                ticket.replace_range(..1, "t");
+            }
+            ticket
+        }
+        Self {
+            device: store_ticket(device),
+            user: store_ticket(user),
+            puid,
+        }
+    }
 }
 
 /// An Xbox Live authorization, and the player it names.
@@ -514,7 +533,25 @@ impl Account {
 
     /// The tickets the Store's licensing and collections take.
     pub async fn store_tickets(&self) -> Result<StoreTickets, XboxError> {
-        let device = self.device_token().await?;
+        self.exchange_store_tickets(self.device_token().await?)
+            .await
+    }
+
+    /// On a device refusal, authenticate the same registered device and
+    /// exchange both tickets against its fresh token.
+    pub async fn renew_store_tickets(&self) -> Result<StoreTickets, XboxError> {
+        let token = contained(async {
+            let device = self
+                .tokens
+                .get_device_license()
+                .map_err(|_| XboxError::Protocol)?;
+            self.authenticate_device(&device).await
+        })
+        .await?;
+        self.exchange_store_tickets(token).await
+    }
+
+    async fn exchange_store_tickets(&self, device: LegacyToken) -> Result<StoreTickets, XboxError> {
         contained(async {
             let user = self.user()?;
             let ticket = xodus::api::live::exchange_device_token(
@@ -526,19 +563,17 @@ impl Account {
             )
             .await
             .map_err(|error| failure(&error))?;
-            Ok(StoreTickets {
-                device: compact(ticket.into())?,
-                user: self
-                    .user_ticket(
-                        device,
-                        user.username,
-                        STORE_APP,
-                        STORE_SITE,
-                        soap::PolicyReference::mbi_ssl(),
-                    )
-                    .await?,
-                puid: user.puid,
-            })
+            let device_ticket = compact(ticket.into())?;
+            let user_ticket = self
+                .user_ticket(
+                    device,
+                    user.username,
+                    STORE_APP,
+                    STORE_SITE,
+                    soap::PolicyReference::mbi_ssl(),
+                )
+                .await?;
+            Ok(StoreTickets::new(device_ticket, user_ticket, user.puid))
         })
         .await
     }
@@ -775,26 +810,45 @@ fn lapsed(token: &LegacyToken) -> bool {
 fn live_failure(error: xal::Error) -> XboxError {
     match error {
         xal::Error::ReqwestError(_) => XboxError::Network,
-        xal::Error::JsonHttpResponseError { status, .. } => live_refusal(status.as_u16()),
+        xal::Error::JsonHttpResponseError {
+            status,
+            url,
+            headers,
+            body,
+            ..
+        } => live_refusal(Refusal::new(
+            &url,
+            status.as_u16(),
+            |name| Some(headers.get(name)?.to_str().ok()?.to_owned()),
+            body.as_bytes(),
+        )),
         _ => XboxError::Protocol,
     }
 }
 
-/// What the status of an answer of Xbox Live that holds no token says.
-fn live_refusal(status: u16) -> XboxError {
-    match status {
+/// What an answer of Xbox Live's authorization that holds no token says.
+/// It judges the account's own credentials: a 401 or a 403 refuses the
+/// account, which signs in again.
+fn live_refusal(refusal: Refusal) -> XboxError {
+    match refusal.status() {
         401 | 403 => XboxError::Unauthorized,
         // A success that reads as no token.
         200..=299 => XboxError::Protocol,
-        status => crate::http::refused(status),
+        _ => XboxError::Refused(refusal),
     }
 }
 
-/// What a failed request to an Xbox or Store service says.
+/// What a failed request to a Store service says. Its tickets were issued
+/// for it: a refusal, a 401 or a 403 too, is the service's, not the
+/// account's.
 fn status_failure(error: reqwest::Error) -> XboxError {
-    match error.status().map(|status| status.as_u16()) {
-        Some(401 | 403) => XboxError::Unauthorized,
-        Some(status) => crate::http::refused(status),
+    match error.status() {
+        Some(status) => XboxError::Refused(Refusal::new(
+            error.url().map(reqwest::Url::as_str).unwrap_or_default(),
+            status.as_u16(),
+            |_| None,
+            b"",
+        )),
         None if error.is_decode() => XboxError::Protocol,
         None => XboxError::Network,
     }
@@ -1030,26 +1084,71 @@ pub(crate) fn tickets_payload(tickets: SignInTickets) -> Result<Vec<u8>, XboxErr
 }
 
 #[cfg(test)]
+pub(crate) use tests::delegation_ticket;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     fn sendable<T: Send>(_: T) {}
+
+    pub(crate) fn delegation_ticket() -> String {
+        let response: soap::RequestSecurityTokenResponse = quick_xml::de::from_str(
+            r#"<RequestSecurityTokenResponse>
+                <TokenType>urn:passport:delegationcompact</TokenType>
+                <AppliesTo><EndpointReference><Address>www.microsoft.com</Address></EndpointReference></AppliesTo>
+                <Lifetime><Created>2026-12-01T10:00:00Z</Created><Expires>2026-12-01T11:00:00Z</Expires></Lifetime>
+                <RequestedSecurityToken>
+                    <BinarySecurityToken Id="Compact0">user+/==</BinarySecurityToken>
+                </RequestedSecurityToken>
+            </RequestSecurityTokenResponse>"#,
+        )
+        .unwrap();
+        compact(response.into()).unwrap()
+    }
+
+    #[test]
+    fn a_delegation_ticket_keeps_its_xbox_live_form_outside_the_store() {
+        let live = delegation_ticket();
+        let store = StoreTickets::new("t=device&p=".into(), live.clone(), "account".into());
+        assert_eq!(live, "d=user+/==");
+        assert_eq!(store.user, "t=user+/==");
+        assert_eq!(store.device, "t=device&p=");
+    }
 
     /// Xbox Live refused the ticket of an account sent without its device
     /// with this status, on 2026-11-20: the player is told the status, and
     /// asked to sign in again only when Xbox Live says the account may not.
     #[test]
     fn a_refusal_of_xbox_live_is_told_by_its_status() {
-        let XboxError::Service { message } = live_refusal(400) else {
+        let answer = |status| {
+            Refusal::new(
+                "https://user.auth.xboxlive.com/user/authenticate",
+                status,
+                |_| None,
+                br#"{"XErr": 2148916233}"#,
+            )
+        };
+        let XboxError::Refused(refusal) = live_refusal(answer(400)) else {
             panic!("a refused request is told with its status");
         };
-        let message: serde_json::Value = serde_json::from_str(&message).unwrap();
+        let message: serde_json::Value =
+            serde_json::from_str(&XboxError::Refused(refusal).to_string()).unwrap();
         assert_eq!(message["key"], "backend.xbox.http");
         assert_eq!(message["args"][0], "400");
+        assert_eq!(
+            message["detail"],
+            "user.auth.xboxlive.com HTTP 400; xerr: 2148916233"
+        );
+        // Xbox Live's authorization refuses the account itself: it signs in
+        // again.
         for status in [401, 403] {
-            assert!(matches!(live_refusal(status), XboxError::Unauthorized));
+            assert!(matches!(
+                live_refusal(answer(status)),
+                XboxError::Unauthorized
+            ));
         }
-        assert!(matches!(live_refusal(200), XboxError::Protocol));
+        assert!(matches!(live_refusal(answer(200)), XboxError::Protocol));
     }
 
     /// The bytes voile-wine's Xbox runtime sends its host (`host.c`), with

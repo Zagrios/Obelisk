@@ -86,13 +86,12 @@ fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, Error> {
         Ok(metadata) if metadata.file_type().is_file() => metadata,
         Ok(_) => return Err(Error::Storage),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(Error::Storage),
+        Err(error) => return Err(error.into()),
     };
-    let file = File::open(path).map_err(|_| Error::Storage)?;
+    let file = File::open(path)?;
     // Check the opened file: an atomic writer may have replaced the path.
-    let opened = file.metadata().map_err(|_| Error::Storage)?;
-    let directory =
-        fs::metadata(path.parent().ok_or(Error::Storage)?).map_err(|_| Error::Storage)?;
+    let opened = file.metadata()?;
+    let directory = fs::metadata(path.parent().ok_or(Error::Storage)?)?;
     if !opened.is_file()
         || (opened.dev(), opened.ino()) != (before.dev(), before.ino())
         || opened.uid() != directory.uid()
@@ -102,9 +101,7 @@ fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, Error> {
         return Err(Error::Storage);
     }
     let mut bytes = Vec::new();
-    file.take(MAX + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| Error::Storage)?;
+    file.take(MAX + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX {
         return Err(Error::Storage);
     }
@@ -128,11 +125,10 @@ fn replace(path: &Path, value: &impl Serialize) -> Result<(), Error> {
         return Err(Error::Storage);
     }
     let directory = path.parent().ok_or(Error::Storage)?;
-    obelisk_core::write_atomic(path, &bytes).map_err(|_| Error::Storage)?;
+    obelisk_core::write_atomic(path, &bytes)?;
     // Unlike write_atomic, recovery needs the rename itself durable.
-    File::open(directory)
-        .and_then(|directory| directory.sync_all())
-        .map_err(|_| Error::Storage)
+    File::open(directory)?.sync_all()?;
+    Ok(())
 }
 
 #[cfg(test)]

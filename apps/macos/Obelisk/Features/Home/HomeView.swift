@@ -22,7 +22,7 @@ struct HomeView: View {
     /// An account's game whose page Home opened.
     private enum OpenGame {
         case steam(SteamModel, SteamGame), epic(EpicModel, EpicGame), gog(GogModel, GogGame)
-        case xbox(XboxModel, XboxGame)
+        case xbox(XboxModel, XboxGame), added(AddedProgramsModel, AddedProgram)
 
         var title: String {
             switch self {
@@ -30,6 +30,7 @@ struct HomeView: View {
             case let .epic(_, game): game.title
             case let .gog(_, game): game.title
             case let .xbox(_, game): game.title
+            case let .added(_, program): program.title
             }
         }
 
@@ -39,6 +40,7 @@ struct HomeView: View {
             case let .epic(account, _): account.slot
             case let .gog(account, _): account.slot
             case let .xbox(account, _): account.slot
+            case .added: AddedProgramsModel.slot
             }
         }
     }
@@ -54,6 +56,7 @@ struct HomeView: View {
         case .epic: return model.epic[id.slot].flatMap { account in opened(account.selectedGame).map { .epic(account, $0) } }
         case .gog: return model.gog[id.slot].flatMap { account in opened(account.selectedGame).map { .gog(account, $0) } }
         case .xbox: return model.xbox[id.slot].flatMap { account in opened(account.selectedGame).map { .xbox(account, $0) } }
+        case .other: return opened(model.added.selectedProgram).map { .added(model.added, $0) }
         default: return nil
         }
     }
@@ -74,6 +77,7 @@ struct HomeView: View {
         .errorAlert(L10n.string("ui.store.epic"), message: errorMessage(of: .epic))
         .errorAlert(L10n.string("ui.store.gog"), message: errorMessage(of: .gog))
         .errorAlert(L10n.string("ui.store.xbox"), message: errorMessage(of: .xbox))
+        .errorAlert(LibrarySection.other.title, message: Bindable(model.added).errorMessage)
     }
 
     /// What an account of a storefront failed with, which its alert
@@ -103,7 +107,7 @@ struct HomeView: View {
         // An overlay rather than a safe area bar, as a library's.
         .overlay(alignment: .top) {
             HomeBar(model: model, bar: bar, game: openGame.map { ($0.title, $0.slot) }, back: back,
-                    openLibrary: { model.show(.account($0)) })
+                    openLibrary: { model.show(model.libraryTab(of: $0)) })
         }
         .environment(\.storefrontBar, bar)
         .environment(\.gameTransition, GameTransition(namespace: namespace, source: source, card: card))
@@ -132,6 +136,9 @@ struct HomeView: View {
                 heroArtwork: XboxView.heroArtwork(game), cover: XboxView.cover(game)
             ))
             .id(game.id)
+        case let .added(model, program):
+            AddedProgramPage(model: model, program: program)
+                .id(program.id)
         }
     }
 
@@ -178,18 +185,11 @@ private struct HomeBar: View {
 
     /// The game's storefront, opening its account's library.
     private func storeButton(_ slot: AccountSlot) -> some View {
-        let section = slot.section
         let name = model.storeTitle(of: slot)
         let label = L10n.string("ui.library.store_accessibility", name)
         return Button { openLibrary(slot) } label: {
             HStack(spacing: 8) {
-                if let logo = section.logoAssetName {
-                    Image(logo)
-                        .renderingMode(.template)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 16, height: 16)
-                }
+                LibrarySectionMark(section: slot.section, size: 16)
                 Text(name)
                     .font(.system(size: 13, weight: .semibold))
             }
@@ -269,7 +269,10 @@ private struct HomePage: View {
             AccountHome(slot: account.slot, library: account.homeLibrary(
                 cover: XboxView.cover, heroArtwork: XboxView.heroArtwork, heroLogo: XboxView.heroLogo))
         }
-        return steam + epic + gog + xbox
+        // The Added programs, as the sidebar lists them, once there are any.
+        let added = model.added.programs.isEmpty ? []
+            : [AccountHome(slot: AddedProgramsModel.slot, library: model.added.homeLibrary())]
+        return steam + epic + gog + xbox + added
     }
 
     /// What every library finds for `query`, by name.
@@ -290,7 +293,9 @@ private struct HomePage: View {
             account.homeResults(matching: query, cover: XboxView.cover, heroArtwork: XboxView.heroArtwork,
                                 heroLogo: XboxView.heroLogo)
         }
-        return LibraryOrder.merge(steam + epic + gog + xbox, title: \.title, rank: { _ in nil }).oncePerStorefront
+        let added = model.added.homeResults(matching: query)
+        return LibraryOrder.merge(steam + epic + gog + xbox + [added], title: \.title, rank: { _ in nil })
+            .oncePerStorefront
     }
 
     var body: some View {
@@ -362,11 +367,10 @@ private struct HomePage: View {
     }
 
     private func hero(_ game: HomeGame) -> some View {
-        let section = game.id.section
-        return LibraryHero(
+        LibraryHero(
             title: game.title,
             details: [
-                section.logoAssetName.map { LibraryHeroDetail(logo: $0, text: model.storeTitle(of: game.id.slot)) },
+                storeDetail(game.id.slot),
                 game.lastPlayed.map { LibraryHeroDetail(symbol: "calendar", text: GameFormatting.lastPlayed($0)) },
                 game.playtime.map { LibraryHeroDetail(symbol: "clock", text: GameFormatting.playtime($0)) },
             ].compactMap { $0 },
@@ -377,6 +381,14 @@ private struct HomePage: View {
         } logo: {
             game.hero.logo()
         }
+    }
+
+    /// The game's library in the hero's details: its storefront's logo, or
+    /// the symbol of the Added programs' section.
+    private func storeDetail(_ slot: AccountSlot) -> LibraryHeroDetail {
+        let text = model.storeTitle(of: slot)
+        return slot.section.logoAssetName.map { LibraryHeroDetail(logo: $0, text: text) }
+            ?? LibraryHeroDetail(symbol: slot.section.symbol, text: text)
     }
 
     private func card(_ game: HomeGame, on shelf: String) -> some View {
@@ -409,7 +421,7 @@ private struct HomePage: View {
                     title: account.slot.section.storeTitle,
                     status: model.standing(of: account.slot),
                     covers: account.library.covers.map { $0.cover() },
-                    open: { model.selection = .account(account.slot) }
+                    open: { model.selection = model.libraryTab(of: account.slot) }
                 )
             }
             .onGeometryChange(for: Bool.self, of: { Self.tilesInOneRow(width: $0.size.width) }) { tilesInOneRow = $0 }

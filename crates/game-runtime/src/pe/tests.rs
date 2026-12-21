@@ -1,7 +1,7 @@
 use super::*;
 
 /// The machine of 32-bit x86 code.
-pub(crate) const I386: u16 = 0x14c;
+pub(crate) const I386: u16 = super::I386;
 
 /// Where the fixtures' only section loads, and where their file stores it.
 const LOADED: u32 = 0x1000;
@@ -10,10 +10,16 @@ const STORED: usize = 0x400;
 /// A Windows program for the tests, as written in its file.
 pub(crate) struct Fixture<'a> {
     pub machine: u16,
+    /// Its load configuration points at hybrid metadata, as ARM64EC code's
+    /// does.
+    pub hybrid: bool,
     pub dotnet: bool,
     pub imports: &'a [&'a str],
     pub delayed: &'a [&'a str],
     pub description: Option<&'a str>,
+    /// Its icons, each its width and its image: the resources hold them as
+    /// one group, of icons numbered from 1.
+    pub icons: &'a [(u8, &'a [u8])],
     /// Its version resource counts its texts' lengths in bytes, as some
     /// programs do, rather than in characters.
     pub lengths_in_bytes: bool,
@@ -23,10 +29,12 @@ impl Default for Fixture<'_> {
     fn default() -> Self {
         Self {
             machine: AMD64,
+            hybrid: false,
             dotnet: false,
             imports: &[],
             delayed: &[],
             description: None,
+            icons: &[],
             lengths_in_bytes: false,
         }
     }
@@ -63,8 +71,17 @@ impl Fixture<'_> {
         if self.dotnet {
             directories[CLR] = put(&mut data, &[1; 72]);
         }
+        if self.hybrid {
+            let size = HYBRID_METADATA + 8;
+            let mut configuration = vec![0u8; size];
+            configuration[..4].copy_from_slice(&(size as u32).to_le_bytes());
+            configuration[HYBRID_METADATA..].copy_from_slice(&0x1_4000_2000u64.to_le_bytes());
+            directories[LOAD_CONFIG] = put(&mut data, &configuration);
+        }
         if let Some(description) = self.description {
             directories[RESOURCES] = resources(&mut data, &self.version(description));
+        } else if !self.icons.is_empty() {
+            directories[RESOURCES] = icon_resources(&mut data, self.icons);
         }
 
         let pe32 = self.machine == I386;
@@ -115,6 +132,7 @@ impl Fixture<'_> {
         };
         let mut strings = text("CompanyName", "A publisher");
         strings.extend(text("FileDescription", description));
+        strings.extend(text("ProductName", "A product"));
         let table = block("040904b0", 1, 0, &[], &strings);
         let file_info = block("StringFileInfo", 1, 0, &[], &table);
         let mut fixed = [0u8; 52];
@@ -173,6 +191,81 @@ fn resources(data: &mut Vec<u8>, version: &[u8]) -> u32 {
     address
 }
 
+/// A resource tree holding `icons` as icons numbered from 1, and the group
+/// that lists them, named by a string as programs often name it.
+fn icon_resources(data: &mut Vec<u8>, icons: &[(u8, &[u8])]) -> u32 {
+    const SUBDIRECTORY: u32 = 0x8000_0000;
+    const NAMED: u32 = 0x8000_0000;
+    let directory = |entries: &[(u32, u32)]| {
+        let mut bytes = vec![0u8; 16];
+        bytes[14..16].copy_from_slice(&(entries.len() as u16).to_le_bytes());
+        for (id, target) in entries {
+            bytes.extend_from_slice(&id.to_le_bytes());
+            bytes.extend_from_slice(&target.to_le_bytes());
+        }
+        bytes
+    };
+    let mut group = vec![0, 0, 1, 0];
+    group.extend_from_slice(&(icons.len() as u16).to_le_bytes());
+    for (index, (width, image)) in icons.iter().enumerate() {
+        group.extend_from_slice(&[*width, *width, 0, 0]);
+        group.extend_from_slice(&1u16.to_le_bytes());
+        group.extend_from_slice(&32u16.to_le_bytes());
+        group.extend_from_slice(&(image.len() as u32).to_le_bytes());
+        group.extend_from_slice(&(index as u16 + 1).to_le_bytes());
+    }
+    // The root, then a directory of names and one of languages for each
+    // type, then each datum's entry, then the data, each where the tree
+    // says.
+    let root = data.len().next_multiple_of(4);
+    let address = LOADED + root as u32;
+    let count = icons.len();
+    let names = 16 + 2 * 8;
+    let icon_names = names;
+    let group_names = icon_names + 16 + count * 8;
+    let languages = group_names + 16 + 8;
+    let entries = languages + (count + 1) * (16 + 8);
+    let payload = entries + (count + 1) * 16;
+    let mut tree = directory(&[
+        (ICON, SUBDIRECTORY | icon_names as u32),
+        (GROUP_ICON, SUBDIRECTORY | group_names as u32),
+    ]);
+    let icon_entries: Vec<_> = (0..count)
+        .map(|index| {
+            (
+                index as u32 + 1,
+                SUBDIRECTORY | (languages + index * 24) as u32,
+            )
+        })
+        .collect();
+    tree.extend(directory(&icon_entries));
+    tree.extend(directory(&[(
+        NAMED | 2,
+        SUBDIRECTORY | (languages + count * 24) as u32,
+    )]));
+    for index in 0..=count {
+        tree.extend(directory(&[(0x409, (entries + index * 16) as u32)]));
+    }
+    let images: Vec<&[u8]> = icons
+        .iter()
+        .map(|(_, image)| *image)
+        .chain([&group[..]])
+        .collect();
+    let mut at = payload;
+    for image in &images {
+        tree.extend_from_slice(&(address + at as u32).to_le_bytes());
+        tree.extend_from_slice(&(image.len() as u32).to_le_bytes());
+        tree.extend_from_slice(&[0; 8]);
+        at = (at + image.len()).next_multiple_of(4);
+    }
+    for image in &images {
+        tree.extend_from_slice(image);
+        tree.resize(tree.len().next_multiple_of(4), 0);
+    }
+    assert_eq!(put(data, &tree), address);
+    address
+}
+
 /// A version resource block: its header, `key`, its value and `children`,
 /// each part at a multiple of four, then padded for the next block.
 fn block(key: &str, kind: u16, value_length: usize, value: &[u8], children: &[u8]) -> Vec<u8> {
@@ -212,14 +305,16 @@ fn opened(fixture: &Fixture<'_>) -> (tempfile::TempDir, Option<Program>) {
 fn a_program_tells_its_machine_and_whether_it_is_a_dotnet_program() {
     let (_directory, native) = opened(&Fixture::default());
     let native = native.unwrap();
-    assert!(native.is_x86_64() && !native.is_dotnet());
+    assert_eq!(native.machine(), Machine::X86_64);
+    assert!(!native.is_dotnet());
 
     let (_directory, dotnet) = opened(&Fixture {
         dotnet: true,
         ..Fixture::default()
     });
     let dotnet = dotnet.unwrap();
-    assert!(dotnet.is_x86_64() && dotnet.is_dotnet());
+    assert_eq!(dotnet.machine(), Machine::X86_64);
+    assert!(dotnet.is_dotnet());
 
     let (_directory, x86) = opened(&Fixture {
         machine: I386,
@@ -227,7 +322,40 @@ fn a_program_tells_its_machine_and_whether_it_is_a_dotnet_program() {
         ..Fixture::default()
     });
     let x86 = x86.unwrap();
-    assert!(!x86.is_x86_64() && x86.is_dotnet());
+    assert_eq!(x86.machine(), Machine::X86);
+    assert!(x86.is_dotnet());
+}
+
+#[test]
+fn an_arm64_program_and_arm64ec_code_named_as_x86_64_read_as_arm() {
+    let (_directory, arm64) = opened(&Fixture {
+        machine: ARM64,
+        ..Fixture::default()
+    });
+    assert_eq!(arm64.unwrap().machine(), Machine::Arm64);
+
+    let (_directory, arm64ec) = opened(&Fixture {
+        hybrid: true,
+        ..Fixture::default()
+    });
+    assert_eq!(arm64ec.unwrap().machine(), Machine::Arm64Ec);
+
+    let (_directory, other) = opened(&Fixture {
+        machine: 0x200,
+        ..Fixture::default()
+    });
+    assert_eq!(other.unwrap().machine(), Machine::Other);
+
+    let runs: Vec<_> = [
+        Machine::X86,
+        Machine::X86_64,
+        Machine::Arm64,
+        Machine::Arm64Ec,
+        Machine::Other,
+    ]
+    .map(Machine::runs_in_wine)
+    .into();
+    assert_eq!(runs, [true, true, false, false, false]);
 }
 
 #[test]
@@ -274,6 +402,29 @@ fn a_program_gives_the_description_of_its_version_resource() {
 
     let (_directory, none) = opened(&Fixture::default());
     assert_eq!(none.unwrap().description(), None);
+}
+
+#[test]
+fn a_program_gives_its_product_name_and_its_largest_icon_as_an_icon_file() {
+    let (_directory, program) = opened(&Fixture::described("osu!"));
+    let program = program.unwrap();
+    assert_eq!(program.product_name().as_deref(), Some("A product"));
+    assert_eq!(program.icon(), None);
+
+    let small = [7u8; 40];
+    let large = b"\x89PNG large image";
+    let (_directory, program) = opened(&Fixture {
+        icons: &[(32, &small), (0, large), (48, &small)],
+        ..Fixture::default()
+    });
+    let icon = program.unwrap().icon().unwrap();
+    // One image, 256 pixels wide (0), at 32 bits, right after the header.
+    assert_eq!(&icon[..6], [0, 0, 1, 0, 1, 0]);
+    assert_eq!(&icon[6..10], [0, 0, 0, 0]);
+    assert_eq!(u16_at(&icon, 12), Some(32));
+    assert_eq!(u32_at(&icon, 14), Some(large.len() as u32));
+    assert_eq!(u32_at(&icon, 18), Some(22));
+    assert_eq!(&icon[22..], large);
 }
 
 #[test]

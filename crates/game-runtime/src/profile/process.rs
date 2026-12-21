@@ -1,0 +1,150 @@
+//! Optional Wine process rules for one storefront launch.
+//! Each child matches its own image independently of its parent's renderer.
+use super::{Known, inside};
+use crate::wine::Engine;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
+
+/// Bound the work on each Wine process startup, including launcher children.
+const MAX_RULES: usize = 16;
+const MAX_SWITCHES: usize = 8;
+/// The v1 Wine reader reserves a leading backslash and a terminating NUL.
+const MAX_SUFFIX: usize = 260 - 2;
+/// One byte in Wine's 128-character switch buffer is reserved for NUL.
+const MAX_SWITCH: usize = 128 - 1;
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Processes {
+    #[serde(default)]
+    rules: Vec<Rule>,
+    pub(crate) epic_parent: Option<PathBuf>,
+    epic_updater: Option<String>,
+    pub(crate) agility_sdk: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Rule {
+    path_suffix: String,
+    graphics: Option<Backend>,
+    #[serde(default)]
+    arguments: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+enum Backend {
+    WineD3D,
+    Dxmt,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Rendering {
+    PerProcess,
+    Compatibility,
+}
+
+fn executable(path: &str) -> bool {
+    path.len() <= MAX_SUFFIX
+        && Path::new(path)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
+        && path
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"/ .-_()".contains(&c))
+        && inside(path)
+}
+
+fn installed_path(path: &Path) -> bool {
+    path.to_str().is_some_and(executable)
+}
+
+fn suffix(path: &str) -> String {
+    format!("\\{}", path.replace('/', "\\"))
+}
+
+impl Rule {
+    fn allowed(&self) -> bool {
+        executable(&self.path_suffix)
+            && (self.graphics.is_some() || !self.arguments.is_empty())
+            && self.arguments.len() <= MAX_SWITCHES
+            && self.arguments.iter().all(|flag| {
+                flag.starts_with('-')
+                    && flag.len() <= MAX_SWITCH
+                    && flag
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"-_.=".contains(&c))
+            })
+    }
+
+    fn row(&self, rendering: Rendering) -> String {
+        let backend = match (rendering, self.graphics) {
+            (Rendering::PerProcess, Some(Backend::WineD3D)) => "wined3d",
+            (Rendering::PerProcess, Some(Backend::Dxmt)) => "dxmt",
+            _ => "",
+        };
+        let path = suffix(&self.path_suffix);
+        format!("{path}\t{backend}\t{}", self.arguments.join(" "))
+    }
+}
+
+impl Processes {
+    /// An older runtime may ignore simple switches and renderer preferences.
+    /// The Epic parent and the Agility SDK loader must both be supported if requested.
+    pub(crate) fn requires_support(&self) -> bool {
+        self.epic_parent.is_some() || self.agility_sdk.is_some()
+    }
+
+    pub(super) fn allowed_for(&self, game: &Known) -> bool {
+        if game.path.is_some()
+            || game.engine.unwrap_or_default() != Engine::Rosetta
+            || self.rules.len() > MAX_RULES
+            || self.rules.is_empty() && !self.requires_support()
+        {
+            return false;
+        }
+        if let Some(parent) = &self.epic_parent {
+            if game.epic.is_none()
+                || game.steam.is_some()
+                || game.gog.is_some()
+                || game.xbox.is_some()
+                || !installed_path(parent)
+            {
+                return false;
+            }
+        } else if self.epic_updater.is_some() {
+            return false;
+        }
+        let mut paths = HashSet::new();
+        self.epic_updater
+            .as_deref()
+            .is_none_or(|path| path.contains('/') && executable(path))
+            && self.agility_sdk.as_deref().is_none_or(installed_path)
+            && self
+                .rules
+                .iter()
+                .all(|rule| rule.allowed() && paths.insert(rule.path_suffix.to_ascii_lowercase()))
+    }
+
+    /// The path and arguments have already been checked for v1 separators.
+    /// Wine uses the first matching row, including in compatibility mode.
+    pub(crate) fn table(&self, rendering: Rendering) -> Option<String> {
+        if self.rules.is_empty() {
+            return None;
+        }
+        Some(
+            self.rules
+                .iter()
+                .map(|rule| rule.row(rendering))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+    }
+
+    pub(crate) fn epic_updater(&self) -> Option<String> {
+        self.epic_updater.as_deref().map(suffix)
+    }
+}

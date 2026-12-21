@@ -36,11 +36,8 @@ const SKIPPED_REDISTRIBUTABLES: RangeInclusive<u32> = 229_000..=229_012;
 /// What a pick of a native Mac build read, by depot and manifest.
 pub(super) type Kept = HashMap<(u32, u64), CachedManifest>;
 
-/// Names one immutable build: its app, and the manifest of each depot a
-/// download installs, in the order it installs them. A pick files its verdict
-/// and what it read under it, and the download takes them back by it. It
-/// carries no Platform: a game whose two builds share every depot names both
-/// alike. Not Steam's `buildid`.
+/// The app and its depot manifests in installation order. Two platforms
+/// that share all their depots have the same revision.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Revision {
     app_id: u32,
@@ -94,9 +91,7 @@ impl<'a> Selection<'a> {
                 let redistributable = is_redistributable(depot);
                 supports_platform(&depot.os_list, platform)
                     && !(redistributable && SKIPPED_REDISTRIBUTABLES.contains(&depot.depot_id))
-                    && (app.free_to_download
-                        || owned.depots.contains(&depot.depot_id)
-                        || redistributable)
+                    && (app.free_to_download || owned.grants_depot(depot) || redistributable)
                     && depot.dlc_app_id.is_none_or(|dlc| owned.apps.contains(&dlc))
                     && (depot.manifest_on(branch).is_some() || depot.shared_from_app.is_some())
             })
@@ -110,17 +105,25 @@ impl<'a> Selection<'a> {
                 .iter()
                 .any(|depot| depot.os_list.iter().any(|os| os == PLATFORM.name(platform)))
             && !(platform == Platform::Windows
-                && crate::launch::configuration(app, platform).is_some())
+                && crate::launch::configuration_on(app, owned, platform, branch).is_some())
         {
             return selected(Vec::new());
         }
-        let has_language = eligible
+        // A DLC can ship a different set of translations from its parent.
+        // Its localized depot must not displace the game's English fallback.
+        let localized: HashSet<_> = eligible
             .iter()
-            .any(|depot| depot.language.as_deref() == Some(language));
-        let language = if has_language { language } else { "english" };
+            .filter(|depot| depot.language.as_deref() == Some(language))
+            .map(|depot| depot.dlc_app_id)
+            .collect();
         let eligible: Vec<_> = eligible
             .into_iter()
             .filter(|depot| {
+                let language = if localized.contains(&depot.dlc_app_id) {
+                    language
+                } else {
+                    "english"
+                };
                 depot
                     .language
                     .as_deref()
@@ -209,6 +212,9 @@ impl<'a> Selection<'a> {
                 } else {
                     app.app_id
                 },
+                dlc_app: depot
+                    .dlc_app_id
+                    .filter(|&id| id != app.app_id && id != 0 && depot.shared_from_app.is_none()),
                 authorizing_app: content_authorizing_app(app, depot),
                 estimated_bytes: size_bytes.unwrap_or(0),
             });
@@ -308,8 +314,10 @@ pub(super) struct Depot {
     /// The branch the manifest is of, when not the public one.
     branch: Option<String>,
     /// Whose key Steam gives: the Common Redistributables' for their depots,
-    /// else the game's.
+    /// else the game's first.
     key_app: u32,
+    /// An owned DLC named by this depot, never a shared depot's source.
+    dlc_app: Option<u32>,
     /// Whom Steam authorizes the manifest request code and the CDN tokens
     /// through: the game when it is free to download, else the app the depot
     /// is shared from, else the game.
@@ -325,17 +333,39 @@ impl Depot {
         cm: &SteamConnection,
         cancel: &CancelToken,
     ) -> Result<PreparedDepot, ClientError> {
-        cancel.check()?;
-        let key: [u8; 32] = cm
-            .depot_key(self.depot_id, self.key_app)
-            .await?
+        // A separately published DLC can hold its own key. Only Steam's
+        // EResult::FileNotFound permits one retry under that license.
+        const FILE_NOT_FOUND: i32 = 9;
+        let mut key_app = self.key_app;
+        let mut authorizing_app = self.authorizing_app;
+        let mut alternate = self.dlc_app;
+        let key = loop {
+            cancel.check()?;
+            match cm.depot_key(self.depot_id, key_app).await {
+                Err(CmError::Rejected {
+                    result: FILE_NOT_FOUND,
+                    ..
+                }) => {
+                    let Some(dlc) = alternate.take() else {
+                        return Err(ClientError::Failure(crate::message::format(
+                            "backend.steam.client.depotKeyNotFound",
+                            &[self.depot_id.to_string(), key_app.to_string()],
+                        )));
+                    };
+                    key_app = dlc;
+                    authorizing_app = dlc;
+                }
+                result => break result?,
+            }
+        };
+        let key: [u8; 32] = key
             .try_into()
             .map_err(|_| ClientError::Failure("backend.steam.client.invalidDepotKey".into()))?;
         Ok(PreparedDepot {
             depot_id: self.depot_id,
             manifest_id: self.manifest_id,
             branch: self.branch.clone(),
-            authorizing_app: self.authorizing_app,
+            authorizing_app,
             key,
             estimated_bytes: self.estimated_bytes,
             picked: None,

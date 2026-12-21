@@ -37,7 +37,7 @@ pub fn executable(root: &Path, target: &LaunchTarget) -> Result<(PathBuf, Archit
 }
 
 /// The executable an application bundle declares, which must stay inside it.
-fn bundle_executable(bundle: &Path) -> Result<PathBuf, Error> {
+pub(crate) fn bundle_executable(bundle: &Path) -> Result<PathBuf, Error> {
     let output = Command::new("/usr/bin/plutil")
         .args(["-extract", "CFBundleExecutable", "raw", "-o", "-"])
         .arg(bundle.join("Contents/Info.plist"))

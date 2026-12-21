@@ -7,7 +7,7 @@ mod request;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use crate::{installations, launch, profile, supervisor, wine};
+use crate::{launch, profile, supervisor, wine};
 use obelisk_core::{Platform, launch::LaunchTarget};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::path::Path;
@@ -80,10 +80,10 @@ pub(crate) struct Installed {
 #[derive(Serialize, Deserialize)]
 pub(crate) struct NoCredential {}
 
-/// What a storefront adds to the launch shell. Implemented on the marker
-/// types.
+/// What a storefront, or the Added programs, add to the launch shell.
+/// Implemented on the marker types.
 pub(crate) trait Launchable:
-    installations::Storefront<Account = String, Error: Refusals>
+    crate::sessions::Storefront<Account = String, Error: Refusals>
 {
     /// What a Game session starts, as the handoff carries it.
     type Configuration: Clone + Serialize + DeserializeOwned + Send + Sync + 'static;
@@ -159,7 +159,7 @@ impl<G: Launchable> wine::Storefront for Prerequisites<G> {
 }
 
 /// The conversions a storefront's session `Error` makes from the supervisor's
-/// errors and the launch failure, alike for Epic and GOG: its `Session`,
+/// errors and the launch failure, shared by the non-Steam storefronts: its `Session`,
 /// `Busy`, `Cancelled`, `Storage`, `Unsupported`, `RosettaUnavailable` and
 /// `Launch` stand for them.
 macro_rules! session_error_conversions {
@@ -168,7 +168,7 @@ macro_rules! session_error_conversions {
             fn from(error: $crate::supervisor::Error) -> Self {
                 use $crate::supervisor::Error as E;
                 match error {
-                    E::Storage => Self::Storage,
+                    E::Storage => Self::Launch($crate::launch::Error::Storage),
                     E::NewerSession | E::Busy => Self::Busy,
                     E::Cancelled => Self::Cancelled,
                     E::RosettaUnavailable => Self::RosettaUnavailable,
@@ -180,12 +180,13 @@ macro_rules! session_error_conversions {
             fn from(error: $crate::launch::Error) -> Self {
                 use $crate::launch::Error as E;
                 match error {
-                    E::IncompatibleArchitecture | E::WineUnavailable | E::WineIncomplete => {
-                        Self::Launch(error)
-                    }
+                    E::IncompatibleArchitecture
+                    | E::WineUnavailable
+                    | E::WineIncomplete
+                    | E::Storage
+                    | E::Unavailable => Self::Launch(error),
                     E::InvalidApplication | E::NotExecutable => Self::Unsupported,
-                    // Epic's `Storage` key speaks of saves, not of readying a launch.
-                    E::Storage | E::StartFailed | E::Unavailable => Self::Session,
+                    E::StartFailed => Self::Session,
                 }
             }
         }

@@ -12,6 +12,7 @@
 mod neighbours;
 mod receipt;
 mod receipt_book;
+mod recovery;
 mod reservation;
 mod update_watch;
 
@@ -84,6 +85,9 @@ pub trait Storefront: sessions::Storefront {
     fn receipt_id(game: &Self::Game, platform: Platform) -> String;
     /// The name a Transfer's progress gives the game.
     fn transfer_name(game: &Self::Game) -> String;
+    /// Reconstructs an account receipt from a completed Transfer in its own
+    /// folder. The account and the folder name are checked by recovery.
+    fn recover(directory: &Path) -> Option<Receipt<Self>>;
     /// Whether the storefront serves `version` of a game: its current one
     /// alone, unless it says otherwise. A Transfer of another one fails
     /// before it begins.
@@ -381,6 +385,8 @@ struct Shared<S: Storefront> {
     /// Obelisk's library directory and the user's home: never removed.
     protected: Vec<PathBuf>,
     queueing: Queueing<S>,
+    /// A new library or a disk change may reveal unindexed installations.
+    recover: watch::Sender<()>,
     /// The tasks that follow the Game sessions, the state, the storefront
     /// session's connections and the neighbours' claims.
     watchers: Mutex<Vec<tokio::task::JoinHandle<()>>>,
@@ -474,7 +480,7 @@ impl<S: Storefront> Drop for Shared<S> {
 }
 
 /// The runtime every installation action runs on.
-fn runtime() -> &'static tokio::runtime::Runtime {
+pub(crate) fn runtime() -> &'static tokio::runtime::Runtime {
     static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     RUNTIME.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
@@ -1375,6 +1381,7 @@ impl<S: Storefront> Installations<S> {
             Reservation::of(&inner, &seen, &own, &neighbours.claims(&account)).gate();
         inner.state.cloud_sync = cloud_sync(&inner, &seen, &account);
         let (published, _) = watch::channel(inner.state.clone());
+        let (recover, recovery) = watch::channel(());
         let shared = Arc::new_cyclic(|installations| Shared {
             inner: Mutex::new(inner),
             published,
@@ -1386,6 +1393,7 @@ impl<S: Storefront> Installations<S> {
             protected: vec![library, home],
             folder,
             queueing,
+            recover,
             watchers: Mutex::new(Vec::new()),
         });
         let resident: Arc<dyn Resident> = shared.clone();
@@ -1446,6 +1454,7 @@ impl<S: Storefront> Installations<S> {
             }
         });
         shared.watchers.lock().unwrap().extend([
+            runtime().spawn(recovery::watch(Arc::downgrade(&shared), recovery)),
             sessions_watcher,
             updater,
             reconnections,
@@ -1466,6 +1475,7 @@ impl<S: Storefront> Installations<S> {
         });
         if changed {
             self.shared.catch_up();
+            self.shared.recover.send_replace(());
         }
     }
 
@@ -2168,6 +2178,7 @@ impl<S: Storefront> Resident for Shared<S> {
     /// game is. The new installations still waiting go there instead, as do
     /// the moves, which go to the games folder of their turn.
     fn gather(self: Arc<Self>, folder: &Path) {
+        self.recover.send_replace(());
         let destination = folder.join(S::GAMES_DIRECTORY);
         let queued = self.update(|inner| {
             let moves = self.reservation(inner).moves();
@@ -2233,6 +2244,7 @@ impl<S: Storefront> Resident for Shared<S> {
     fn refresh(&self) {
         self.update(Inner::refresh_receipts);
         self.meet();
+        self.recover.send_replace(());
     }
 }
 

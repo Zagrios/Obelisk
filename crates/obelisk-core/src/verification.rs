@@ -90,7 +90,7 @@ pub fn worker_limit() -> usize {
 /// Verify every file of the installation at `root` with the host's available
 /// parallelism, bounded to eight disk readers. A file the last finished
 /// Transfer recorded whole, whose disk still says the same of it, is not
-/// read again; see [`record_verified`]. Every reader has stopped before
+/// read again. Every reader has stopped before
 /// this returns, so the caller may begin repairing files immediately.
 ///
 /// Inspection bytes, verified whole files and the current name are published

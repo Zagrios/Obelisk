@@ -38,6 +38,15 @@ pub(crate) enum Request {
         depot: u32,
         app: u32,
     },
+    /// A published-file subscription page for an app.
+    WorkshopSubscriptions {
+        app: u32,
+    },
+    /// Details of Workshop items asked by ID.
+    WorkshopDetails {
+        app: u32,
+        ids: Vec<u64>,
+    },
 }
 
 /// What the scripted Steam knows.
@@ -50,8 +59,12 @@ pub(crate) struct World {
     pub(crate) cdn_host: String,
     /// The hosts it lists after, each for the apps named only, in this order.
     pub(crate) restricted_hosts: Vec<(String, Vec<u32>)>,
+    /// Steam's error for a key requested under a particular (depot, app).
+    pub(crate) key_errors: HashMap<(u32, u32), i32>,
     /// The depots whose manifests Steam refuses a request code for.
     pub(crate) refused_manifests: Vec<u32>,
+    /// The Workshop items the accounts' subscriptions hold.
+    pub(crate) workshop_items: Vec<WorkshopSpec>,
 }
 
 impl World {
@@ -61,7 +74,9 @@ impl World {
             packages,
             cdn_host: NO_CDN_ADDRESS.into(),
             restricted_hosts: Vec::new(),
+            key_errors: HashMap::new(),
             refused_manifests: Vec::new(),
+            workshop_items: Vec::new(),
         }
     }
 
@@ -74,6 +89,117 @@ impl World {
             .find(|known| known.id == app.id)
             .expect("an app of the world");
         *known = app;
+    }
+}
+
+/// A Workshop item the scripted Steam knows.
+#[derive(Clone)]
+pub(crate) struct WorkshopSpec {
+    pub(crate) id: u64,
+    app_id: u32,
+    title: String,
+    description: String,
+    file_size: u64,
+    time_updated: u32,
+    file_type: u32,
+    manifest: Option<u64>,
+    file_url: String,
+    children: Vec<u64>,
+    result: u32,
+    details_only: bool,
+}
+
+impl WorkshopSpec {
+    /// An item of `app_id` named `title`.
+    pub(crate) fn new(app_id: u32, id: u64, title: &str) -> Self {
+        Self {
+            id,
+            app_id,
+            title: title.into(),
+            description: String::new(),
+            file_size: 0,
+            time_updated: 0,
+            file_type: 0,
+            manifest: None,
+            file_url: String::new(),
+            children: Vec::new(),
+            result: 1,
+            details_only: false,
+        }
+    }
+
+    /// An item whose content is the manifest `manifest` of its game's depot.
+    pub(crate) fn manifest(mut self, manifest: u64) -> Self {
+        self.manifest = Some(manifest);
+        self
+    }
+
+    /// A legacy item whose content is a file at `url`.
+    pub(crate) fn legacy(mut self, url: &str) -> Self {
+        self.file_url = url.into();
+        self
+    }
+
+    pub(crate) fn description(mut self, text: &str) -> Self {
+        self.description = text.into();
+        self
+    }
+
+    pub(crate) fn size(mut self, size: u64) -> Self {
+        self.file_size = size;
+        self
+    }
+
+    pub(crate) fn updated(mut self, at: u32) -> Self {
+        self.time_updated = at;
+        self
+    }
+
+    /// A collection of the items `children`.
+    pub(crate) fn collection(mut self, children: &[u64]) -> Self {
+        self.file_type = 2;
+        self.children = children.to_vec();
+        self
+    }
+
+    /// An item only a details request returns, as a collection's child.
+    pub(crate) fn details_only(mut self) -> Self {
+        self.details_only = true;
+        self
+    }
+
+    /// An item whose details Steam answers with an error result.
+    pub(crate) fn unresolved(mut self) -> Self {
+        self.result = 9;
+        self
+    }
+
+    fn details(&self) -> crate::cm::workshop::PublishedFileDetails {
+        crate::cm::workshop::PublishedFileDetails {
+            result: Some(self.result),
+            publishedfileid: Some(self.id),
+            creator_appid: Some(self.app_id),
+            consumer_appid: Some(self.app_id),
+            filename: None,
+            file_size: Some(self.file_size),
+            file_url: Some(self.file_url.clone()),
+            hcontent_file: self.manifest,
+            title: Some(self.title.clone()),
+            file_description: Some(self.description.clone()),
+            short_description: Some(self.description.clone()),
+            time_updated: Some(self.time_updated),
+            banned: Some(false),
+            file_type: Some(self.file_type),
+            children: self
+                .children
+                .iter()
+                .map(|id| crate::cm::workshop::Child {
+                    publishedfileid: Some(*id),
+                    sortorder: None,
+                    file_type: None,
+                })
+                .collect(),
+        }
     }
 }
 
@@ -123,6 +249,9 @@ pub(crate) struct AppSpec {
     free_to_download: bool,
     launches: Vec<(String, String)>,
     depots: Vec<DepotSpec>,
+    dlcs: Vec<u32>,
+    install_script: Option<String>,
+    parent: Option<u32>,
     /// Its branches: name, build id, when it was updated, password required.
     branches: Vec<(String, u64, i64, bool)>,
 }
@@ -137,6 +266,9 @@ impl AppSpec {
             free_to_download: false,
             launches: Vec::new(),
             depots: Vec::new(),
+            dlcs: Vec::new(),
+            install_script: None,
+            parent: None,
             branches: Vec::new(),
         }
     }
@@ -182,24 +314,51 @@ impl AppSpec {
         self
     }
 
+    pub(crate) fn depots_in_dlc(mut self, dlcs: &[u32]) -> Self {
+        self.dlcs = dlcs.to_vec();
+        self
+    }
+
+    pub(crate) fn install_script(mut self, name: &str) -> Self {
+        self.install_script = Some(name.into());
+        self
+    }
+
+    pub(crate) fn dlc_of(mut self, parent: u32) -> Self {
+        self.parent = Some(parent);
+        self
+    }
+
     /// The app as PICS sends it, in text KeyValues.
     fn pics(&self) -> String {
         let mut text = format!(
-            r#""appinfo" {{ "appid" "{}" "common" {{ "name" "{}" "oslist" "{}" "freetodownload" "{}" }}"#,
+            r#""appinfo" {{ "appid" "{}" "common" {{ "name" "{}" "oslist" "{}" "freetodownload" "{}""#,
             self.id,
             self.name,
             self.platforms,
             u8::from(self.free_to_download)
         );
-        if !self.extended_platforms.is_empty() {
-            write!(
-                text,
-                r#" "extended" {{ "validoslist" "{}" }}"#,
-                self.extended_platforms
-            )
-            .unwrap();
+        if let Some(parent) = self.parent {
+            write!(text, r#" "type" "DLC" "parent" "{parent}""#).unwrap();
         }
-        text.push_str(r#" "config" { "launch" {"#);
+        text.push_str(" }");
+        text.push_str(r#" "extended" {"#);
+        if !self.extended_platforms.is_empty() {
+            write!(text, r#" "validoslist" "{}""#, self.extended_platforms).unwrap();
+        }
+        if let Some(script) = &self.install_script {
+            write!(text, r#" "installscript" "{script}""#).unwrap();
+        }
+        if !self.dlcs.is_empty() {
+            let ids = self
+                .dlcs
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            write!(text, r#" "listofdlc" "{ids}""#).unwrap();
+        }
+        text.push_str(r#" } "config" { "launch" {"#);
         for (index, (executable, oslist)) in self.launches.iter().enumerate() {
             write!(
                 text,
@@ -208,6 +367,9 @@ impl AppSpec {
             .unwrap();
         }
         text.push_str(r#" } } "depots" {"#);
+        if !self.dlcs.is_empty() {
+            text.push_str(r#" "hasdepotsindlc" "1""#);
+        }
         for depot in &self.depots {
             text.push_str(&depot.pics());
         }
@@ -372,7 +534,15 @@ impl Steam {
             world,
             requests: Vec::new(),
         };
-        let licenses = steam
+        steam.push_licenses(&connection).await;
+        (Client::with_test_cdn(connection, cdn), steam)
+    }
+
+    /// Wait for the new list to reach the connection before the next content query.
+    pub(crate) async fn push_licenses(&mut self, connection: &SteamConnection) {
+        let mut pushed = connection.licenses.clone();
+        pushed.mark_unchanged();
+        let licenses = self
             .world
             .packages
             .iter()
@@ -385,15 +555,14 @@ impl Steam {
             result: Some(1),
             licenses,
         };
-        steam
-            .server
+        self.server
             .send(
                 LICENSE_LIST,
                 proto::Header::default(),
                 &list.encode_to_vec(),
             )
             .await;
-        (Client::with_test_cdn(connection, cdn), steam)
+        timeout(PATIENCE, pushed.changed()).await.unwrap().unwrap();
     }
 
     /// Runs `work`, which asks Steam, while Steam answers.
@@ -502,8 +671,12 @@ impl Steam {
                         depot: request.depot_id,
                         app: request.app_id,
                     });
+                    let result = self
+                        .world
+                        .key_errors
+                        .get(&(request.depot_id, request.app_id));
                     let response = proto::DepotKeyResponse {
-                        result: Some(1),
+                        result: Some(result.copied().unwrap_or(1)),
                         depot_id: request.depot_id,
                         key: depot_key(request.depot_id, request.app_id).to_vec(),
                     };
@@ -603,6 +776,63 @@ impl Steam {
                 let response = proto::CdnAuthResponse {
                     token: "token".into(),
                     expiration: 0,
+                };
+                self.server.reply(packet, SERVICE_RESPONSE, &response).await;
+            }
+            Some("PublishedFile.GetUserFiles#1") => {
+                let request =
+                    crate::cm::workshop::UserFilesRequest::decode(packet.body.clone()).unwrap();
+                let app = request.app_id.unwrap_or(0);
+                assert_eq!(request.steam_id, Some(ACCOUNT));
+                assert_eq!(request.list_type.as_deref(), Some("mysubscriptions"));
+                self.requests.push(Request::WorkshopSubscriptions { app });
+                let page = request.page.unwrap_or(1).max(1);
+                let per_page = request.num_per_page.unwrap_or(100).max(1);
+                let subscribed: Vec<&WorkshopSpec> = self
+                    .world
+                    .workshop_items
+                    .iter()
+                    .filter(|item| item.app_id == app && !item.details_only)
+                    .collect();
+                let start = ((page - 1) * per_page) as usize;
+                let page_items: Vec<_> = subscribed
+                    .iter()
+                    .skip(start)
+                    .take(per_page as usize)
+                    .map(|item| item.details())
+                    .collect();
+                let response = crate::cm::workshop::UserFilesResponse {
+                    total: Some(subscribed.len() as u32),
+                    publishedfiledetails: page_items,
+                };
+                self.server.reply(packet, SERVICE_RESPONSE, &response).await;
+            }
+            Some("PublishedFile.GetDetails#1") => {
+                let request =
+                    crate::cm::workshop::DetailsRequest::decode(packet.body.clone()).unwrap();
+                let app = request.app_id.unwrap_or(0);
+                self.requests.push(Request::WorkshopDetails {
+                    app,
+                    ids: request.publishedfileids.clone(),
+                });
+                let details: Vec<_> = request
+                    .publishedfileids
+                    .iter()
+                    .map(|id| {
+                        self.world
+                            .workshop_items
+                            .iter()
+                            .find(|item| item.app_id == app && item.id == *id)
+                            .map(WorkshopSpec::details)
+                            .unwrap_or_else(|| crate::cm::workshop::PublishedFileDetails {
+                                result: Some(9),
+                                publishedfileid: Some(*id),
+                                ..Default::default()
+                            })
+                    })
+                    .collect();
+                let response = crate::cm::workshop::DetailsResponse {
+                    publishedfiledetails: details,
                 };
                 self.server.reply(packet, SERVICE_RESPONSE, &response).await;
             }

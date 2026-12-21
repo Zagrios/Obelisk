@@ -91,6 +91,9 @@ fn steps_for_other_machines_or_outside_the_installation_are_left_out() {
         "Windows XP" { "process 1" "%INSTALLDIR%\\b.exe" "Requirement_OS" { "OSType" "WinXP" } }
         "system" { "process 1" "%WINDIR%\\system32\\c.exe" }
         "escape" { "process 1" "%INSTALLDIR%\\..\\d.exe" }
+        "drive" { "process 1" "%INSTALLDIR%\\C:\\external.exe" }
+        "suffix" { "process 1" "%INSTALLDIR%sibling\\outside.exe" }
+        "metadata" { "process 1" "%INSTALLDIR%\\.obelisk-content\\other.exe" }
         "nothing" { "nocleanup" "1" }
     } }"#;
     assert_eq!(steps(script.as_bytes(), &install(), "Z:\\").unwrap(), []);

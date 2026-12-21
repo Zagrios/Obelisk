@@ -27,7 +27,7 @@ Where Obelisk installs games: its own folder in its library until the player cho
 _Avoid_: library folder (Obelisk's own data), install location
 
 **Receipt book**:
-The Installation receipts one storefront account keeps, in a file of its own. Those of installations whose disk is connected show; those whose disk is not stay in the file, hidden, until it comes back. Beside them, in a second file, it keeps the records of new installations whose Transfer has not succeeded; these are not Installation receipts. A change to it, such as a finished Transfer, a move or an uninstall, applies to the receipts as they are when it happens, never as they were when the action began. It also holds the installations the account's Neighbours hold, of the games its library lists.
+The Installation receipts one storefront account keeps, in a file of its own. Those of installations whose disk is connected show; those whose disk is not stay in the file, hidden, until it comes back. Beside them, in a second file, it keeps the records of new installations whose Transfer has not succeeded; these are not Installation receipts. A change to it, such as a finished Transfer, a move or an uninstall, applies to the receipts as they are when it happens, never as they were when the action began. It also holds the installations the account's Neighbours hold, of the games its library lists. When the library or Games folder changes or a disk returns, Obelisk can recover a missing receipt from a completed Transfer in that folder. The account must list the game and a recovered installation needs verification before play.
 _Avoid_: installation list
 
 **Neighbours**:
@@ -39,7 +39,7 @@ The most the player lets Obelisk download per second, set in Settings. Every sto
 _Avoid_: bandwidth cap, throttle
 
 **Account session**:
-One storefront account's signed-in connection to its storefront, from sign-in or restoration until sign-out. The account's library, Transfers, launches, friends and chat go through it. Steam's connects again by itself when its CM connection drops: six attempts over about a minute, after growing waits, then only the player's retry or the Mac's wake tries again, and never once Steam asked the account to sign in again. A Transfer whose turn comes meanwhile waits for the new connection, and the download queue waits with it. Each CM connection of a session is numbered, 0 for the first: its transport, in the code.
+One storefront account's signed-in connection to its storefront, from sign-in or restoration until sign-out. The account's library, Transfers, launches, friends and chat go through it. Steam tries to reconnect six times over about a minute, with growing waits. The player can retry after that, and waking the Mac or getting its network back also triggers a retry. Once Steam asks the account to sign in again, automatic retries stop. A Transfer whose turn comes meanwhile waits for the new connection, and the download queue waits with it. Each CM connection of a session is numbered, 0 for the first: its transport, in the code.
 _Avoid_: login, CM connection (one connection of an account session)
 
 **Web account session**:
@@ -63,8 +63,12 @@ One storefront account's place in Obelisk, whether or not an account is signed i
 _Avoid_: profile, account tab (the slot's row in the sidebar)
 
 **Library cache**:
-The last library each storefront account loaded, with everything the storefront returned for each game and the game's last launch from Obelisk. The library shows from it while the account's session connects; the session keeps it as it loads, and signing the account out forgets it. It keeps each playtime as its storefront told it, Epic's in seconds and GOG's in minutes, and Obelisk reads both in seconds; Xbox's is not read yet. It is not the catalog of games added by hand.
+The last library each storefront account loaded, with everything the storefront returned for each game and the game's last launch from Obelisk. The library shows from it while the account's session connects; the session keeps it as it loads, and signing the account out forgets it. It keeps each playtime as its storefront told it, Epic's in seconds and GOG's in minutes, and Obelisk reads both in seconds; Xbox's is not read yet. It is not the catalog of Added programs.
 _Avoid_: launch history file
+
+**Added program**:
+A game or application the player added by hand, from no storefront, which the sidebar's Other section lists: a Mac application with an arm64 build, a Windows program for x86 or x64, or a Windows installer: a program, or a Windows Installer package (.msi), which Windows Installer installs and which is an installer whatever the player says. Obelisk refuses a Windows program or package for ARM and a Mac application for Intel Macs alone as it is added. Obelisk keeps their catalog in the library, records each one's playtime and last launch itself, and never moves or deletes a program's own files. A Windows program gets a Wine prefix and Launch settings of its own, even beside another in the same folder. An installer runs in a Wine prefix of its own on Rosetta's Wine; once it ends, the program its shortcut starts becomes the Added program, or the player picks among several, and that program keeps to Rosetta's Wine, where its files are. Its icon shows on a cover of its own until the player chooses a cover or a banner. Home shows the Added programs as one more library, beside the storefront accounts', all of them on the Mac but an installer that installed nothing yet. Removing an Added program deletes what Obelisk made for it, and with an installed one its Wine prefix.
+_Avoid_: custom game, non-Steam game, external game, shortcut (an installer's, which names its program)
 
 **Subscription game**:
 A game an Xbox account holds through a subscription rather than owns. It shows in the Account library as any other, installs and updates the same, and plays while the Store grants its Licence; the library of an account whose subscription opens PC Game Pass lists every game of it that Obelisk can install.
@@ -75,19 +79,23 @@ One storefront account's games as Obelisk shows them, with what orders and narro
 _Avoid_: filtered games, Library cache (its saved copy)
 
 **Cloud archive**:
-Obelisk's own local store of each account's save versions, together with the record of which account currently owns each physical save location. One archive serves every storefront, so two storefront copies of a game that share a save location cannot silently adopt each other's saves.
+Obelisk's own local store of each account's save versions, together with the record of which account currently owns each physical save location. One archive serves every storefront, so two storefront copies of a game that share a save location cannot silently adopt each other's saves. If Steam lists a save under a different name that points to the same file as an archived save, the Cloud sync stops and keeps both versions.
 _Avoid_: vault root, SteamCloud folder
 
 **Last Cloud sync**:
 The last moment Obelisk confirmed that an account's local saves for a game and its Cloud saves were identical, by uploading, downloading or finding them equal. Capturing or choosing a version without that confirmation does not count.
 _Avoid_: last upload, last played
 
+**Last confirmed upload**:
+The last time Obelisk verified that this Mac's upload reached the Cloud. A download or a matching save sent by another device can advance the Last Cloud sync alone.
+_Avoid_: last sync, local save time
+
 **Wine prefix**:
 The Windows machine one Windows installation runs in, shared by every account that launches it. It holds the game's Windows saves, is readied before each launch of the game, and goes when the installation is uninstalled.
 _Avoid_: bottle, Wine folder
 
 **Engine**:
-What runs a Windows game's Wine: Rosetta's Wine, Voile's Wine for macOS under Rosetta, for most games, or the Linux engine, Voile's Wine for Linux that voile-lkd runs natively, for games whose anti-cheat supports Linux. Each engine keeps its own Wine prefix of an installation and its own runtime in Voile, offers its own Graphics backends, and starts, quits and stops a game its own way; Prerequisites run only in Rosetta's Wine. Launch settings pick it, and a game moved to the other engine starts in that engine's Wine prefix. Without a choice, a game whose installation holds Easy Anti-Cheat runs on the Linux engine, unless what Obelisk knows of the game says otherwise.
+What runs a Windows game. Rosetta's Wine is the default for most games. The Linux engine runs Voile's Linux Wine through voile-lkd for games whose anti-cheat supports Linux. Wine macOS ARM is an experimental choice that runs Mach9's native Wine with FEX on macOS 27 or later. Each engine has a runtime in the same Voile release and a separate Wine prefix for each installation. Launch settings select the engine. Without a choice, an installation with Easy Anti-Cheat runs on the Linux engine unless the game's profile says otherwise.
 _Avoid_: backend (a Graphics backend renders), runner, bottle, Wine flavour
 
 **Launch settings**:
@@ -103,11 +111,11 @@ The share of the screen's backing pixels, per axis and in whole percent, that a 
 _Avoid_: resolution (the game's own, which it picks in its settings), scale, Retina mode
 
 **Prerequisite**:
-A program a storefront names to run once in a Wine prefix before its game first starts, such as a DirectX or Visual C++ installer. One that fails runs again on the next launch; the game starts anyway.
+A program a storefront names to run once in a Wine prefix before its game first starts, such as a DirectX or Visual C++ installer. Both macOS engines can run the storefront's full steps. The Linux engine runs only a single silent DirectX installer per supported step. Steam may name its script in the app information or flag it in a depot. Either way the script must belong to a selected depot. To recover a missing script entry at launch, Obelisk checks the installation receipt against the same selection a Transfer would use, including depots listed only by the game's DLC. A failed step runs again on the next launch and the game can still start.
 _Avoid_: redistributable (Steam's name for the package, not the run), dependency
 
 **Runtime**:
-What Obelisk downloads beside a game's own files for it to run: Voile for a Windows build, Valve's Steam components for every Steam game. A Transfer gets the missing ones before the game's files, and a launch that still misses one gets it after its Admission, before its game is prepared. A launch that finds a newer Voile release asks the player there, with what it brings: they take it before the game starts, or skip it for that launch, unless the game needs it. A Voile release a newer one replaced goes only once no game of any storefront may still run from it.
+What Obelisk downloads beside a game's own files for it to run: Voile for a Windows build, Valve's Steam components for every Steam game. A Transfer gets the missing ones before the game's files, and a launch that still misses one gets it after its Admission, before its game is prepared. A launch that finds a newer Voile release asks the player there, with what it brings: they take it before the game starts, or skip it for that launch, unless the game needs it. A Linux launch checks the graphics libraries and Wine libraries it needs. Missing or truncated ones can be restored from the same verified Voile release. A Voile release a newer one replaced goes only once no game of any storefront may still run from it.
 _Avoid_: dependency, prerequisite (a Prerequisite runs inside a Wine prefix)
 
 **Beta releases**:

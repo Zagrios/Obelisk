@@ -2,6 +2,10 @@ use super::*;
 use crate::launch_settings::Settings;
 use std::collections::BTreeMap;
 
+/// Mach9 can hang starting the display driver when two fresh prefixes
+/// run wineboot at the same time. Only the local integration tests use it.
+pub(crate) static MACH9: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// A 64-bit Windows program.
 pub(crate) fn pe() -> Vec<u8> {
     crate::pe::tests::Fixture::default().bytes()
@@ -37,8 +41,9 @@ pub(crate) fn windows_of(
     game: crate::profile::Game<'_>,
     install: &Path,
 ) -> Installation {
-    let launch_settings = crate::launch_settings::of(&locations.library, game, install, None, None);
-    Installation::new(locations, game, install, launch_settings).unwrap()
+    let launch_settings =
+        crate::launch_settings::of(&locations.library, game, Install::new(install), None, None);
+    Installation::new(locations, game, Install::new(install), launch_settings).unwrap()
 }
 
 /// Obelisk's folders under `root`: its library, its bundle and its home.
@@ -55,17 +60,18 @@ pub(crate) fn locations(root: &Path) -> crate::Locations {
 /// placeholder.
 pub(crate) fn engine_runtime(locations: &crate::Locations) -> PathBuf {
     let runtime = locations.voile.join("current/linux");
-    for file in [
-        "engine/fexdarwin-run",
-        "wine/bin/wine",
-        "wine/lib/wine/x86_64-windows/nptunix.dll",
-    ] {
+    for file in ["engine/fexdarwin-run", "wine/bin/wine"] {
         fs::create_dir_all(runtime.join(file).parent().unwrap()).unwrap();
         fs::write(runtime.join(file), "").unwrap();
     }
+    let dlls = runtime.join("wine/lib/wine/x86_64-windows");
+    fs::create_dir_all(&dlls).unwrap();
+    for library in ["nptunix.dll", "advapi32.dll", "cryptbase.dll"] {
+        fs::write(dlls.join(library), pe()).unwrap();
+    }
     fs::create_dir_all(runtime.join("windows")).unwrap();
     for library in ["d3d11.dll", "dxgi.dll", "d3d12.dll"] {
-        fs::write(runtime.join("windows").join(library), library).unwrap();
+        fs::write(runtime.join("windows").join(library), pe()).unwrap();
     }
     runtime
 }
@@ -153,7 +159,7 @@ fn engine_config(root: &Path, engine: Engine) -> Config {
 fn windows_side(config: &Config, target: &Target) -> (Vec<String>, Vec<(String, String)>) {
     use super::linux_engine::tests::{guest_command, options};
     match config.settings.engine {
-        Engine::Rosetta => (
+        Engine::Rosetta | Engine::Arm64 => (
             target.arguments.clone(),
             target.environment.clone().into_iter().collect(),
         ),
@@ -282,6 +288,40 @@ fn a_storefront_s_helper_and_session_variables_reach_its_game_on_either_engine()
 }
 
 #[test]
+fn a_windows_installer_package_installs_through_msiexec_in_rosetta_s_wine_alone() {
+    let (_directory, root) = installation();
+    let install = root.join("Downloads");
+    fs::create_dir_all(&install).unwrap();
+    let package = install.join("Game Setup.msi");
+    fs::write(&package, crate::msi::tests::Fixture::of("Game").bytes()).unwrap();
+    let launched = target(&package, &[]);
+    let (rosetta, linux) = (config(&root), linux_config(&root));
+
+    let installs =
+        super::target::<Plain>(&rosetta, &plain(&install), &launched, HashMap::new(), None)
+            .unwrap();
+    assert_eq!(
+        installs.arguments,
+        [
+            "msiexec".to_owned(),
+            "/i".to_owned(),
+            windows_path(&package)
+        ]
+    );
+    assert!(installs.arguments[2].starts_with(r"Z:\"));
+    assert!(installs.arguments[2].ends_with(r"\Downloads\Game Setup.msi"));
+    assert_eq!(
+        installs.program.as_deref().and_then(Path::file_name),
+        Some("msiexec.exe".as_ref()),
+        "quitting asks Windows Installer to close"
+    );
+    assert!(matches!(
+        super::target::<Plain>(&linux, &plain(&install), &launched, HashMap::new(), None),
+        Err(Error::NotExecutable)
+    ));
+}
+
+#[test]
 fn the_player_s_arguments_follow_the_storefront_s_on_either_engine() {
     for offer in crate::launch_settings::ENGINES {
         let (_directory, root) = installation();
@@ -361,7 +401,7 @@ fn a_profile_s_variables_and_dll_overrides_take_effect_on_either_engine() {
             offer.engine
         );
         let own = match offer.engine {
-            Engine::Rosetta => "mscoree,mshtml=;winemenubuilder.exe=d",
+            Engine::Rosetta | Engine::Arm64 => "mscoree,mshtml=;winemenubuilder.exe=d",
             Engine::Linux => "mscoree,mshtml=;winemenubuilder.exe=d;d3d11,dxgi,d3d12=n",
         };
         assert_eq!(
@@ -467,8 +507,15 @@ fn a_missing_runtime_is_reported_before_any_prefix_is_created_on_either_engine()
             engine: Some(offer.engine),
             ..Default::default()
         };
-        crate::launch_settings::choose(&locations.library, OTHER, &install, None, None, choices)
-            .unwrap();
+        crate::launch_settings::choose(
+            &locations.library,
+            OTHER,
+            Install::new(&install),
+            None,
+            None,
+            choices,
+        )
+        .unwrap();
         let windows = windows_of(&locations, OTHER, &install);
 
         assert!(matches!(
@@ -526,7 +573,9 @@ fn a_private_file_is_read_through_the_z_drive_on_rosetta_and_from_the_c_drive_on
         let (folder, path) = private_file(&config, "ownership.bin", b"token").unwrap();
 
         let file = match config.settings.engine {
-            Engine::Rosetta => PathBuf::from(path.strip_prefix("Z:").unwrap().replace('\\', "/")),
+            Engine::Rosetta | Engine::Arm64 => {
+                PathBuf::from(path.strip_prefix("Z:").unwrap().replace('\\', "/"))
+            }
             Engine::Linux => config
                 .prefix
                 .join("drive_c")
@@ -537,6 +586,55 @@ fn a_private_file_is_read_through_the_z_drive_on_rosetta_and_from_the_c_drive_on
         drop(folder);
         assert!(!file.exists());
     }
+}
+
+#[test]
+fn a_store_renderer_choice_keeps_unused_defaults_out_of_the_session() {
+    let (_directory, root) = installation();
+    let locations = locations(&root);
+    record_calls(&locations.voile.join("current"));
+    let (install, mut target) = game(&root);
+    let windows = windows_of(
+        &locations,
+        crate::profile::Game::Steam { app_id: 227300 },
+        &install,
+    );
+    target.arguments = vec!["-rdevice".into(), "gl".into(), "private-store-data".into()];
+    let config = windows
+        .ready(&locations, &target, &Plain::default())
+        .unwrap();
+    assert_eq!(config.settings.started(&install, &target), target);
+    assert!(config.settings.rating_profile_arguments().is_empty());
+    assert!(config.settings.rating_custom_arguments().is_empty());
+    assert!(
+        !serde_json::to_string(&config.settings)
+            .unwrap()
+            .contains("private-store-data")
+    );
+    target.arguments.clear();
+    let next = windows
+        .ready(&locations, &target, &Plain::default())
+        .unwrap();
+    assert_eq!(
+        next.settings.profile_arguments,
+        ["-rdevice", "dx11", "-64bit"]
+    );
+}
+
+#[test]
+fn plain_image_rules_can_prepare_a_prefix_without_the_optional_runtime_support() {
+    let (_directory, root) = installation();
+    let locations = locations(&root);
+    record_calls(&locations.voile.join("current"));
+    let (install, target) = game(&root);
+    let rdr = windows_of(
+        &locations,
+        crate::profile::Game::Steam { app_id: 1174180 },
+        &install,
+    );
+    let config = rdr.ready(&locations, &target, &Plain::default()).unwrap();
+    assert!(config.prefix.is_dir());
+    assert!(!environment(&config).contains_key("WINE_OBELISK_PROCESSES"));
 }
 
 #[test]
@@ -647,7 +745,7 @@ fn the_program_a_profile_names_instead_is_the_one_readied_and_the_one_started() 
     // The engine's prefix renders through Neptune's Direct3D.
     assert_eq!(
         fs::read(windows.prefix().join("drive_c/windows/system32/d3d11.dll")).unwrap(),
-        b"d3d11.dll"
+        pe()
     );
     // Without the profile, the publisher's program is neither readied nor
     // started.
@@ -672,6 +770,117 @@ fn the_program_a_profile_names_instead_is_the_one_readied_and_the_one_started() 
 }
 
 #[test]
+fn linux_runs_silent_directx_in_its_own_prefix_and_retries_only_a_failure() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let (_directory, root) = installation();
+    let locations = locations(&root);
+    let runtime = engine_runtime(&locations);
+    let (install, target) = game(&root);
+    let windows = windows_of(&locations, ELDEN_RING, &install);
+    fs::create_dir_all(windows.prefix().join("drive_c/windows/system32")).unwrap();
+    fs::write(windows.prefix().join("system.reg"), "registry").unwrap();
+    let runner = runtime.join("engine/run-with-timeout.sh");
+    fs::write(
+        &runner,
+        r#"#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+printf '%s\n' "$FEXDARWIN_BIND" "$@" >> calls
+if [ ! -f retried ]; then touch retried; exit 1; fi
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&runner, fs::Permissions::from_mode(0o700)).unwrap();
+    let redist = install.join("_CommonRedist/DirectX/Jun 2010");
+    fs::create_dir_all(&redist).unwrap();
+    let setup = redist.join("DXSETUP.exe");
+    let outside = root.join("DXSETUP.exe");
+    fs::write(&outside, "outside").unwrap();
+    symlink(&outside, &setup).unwrap();
+    let step = |name: &str, path: &Path, args: &str| Prerequisite {
+        id: name.into(),
+        programs: vec![(path.into(), args.into())],
+    };
+    let storefront = Plain {
+        prerequisites: vec![
+            step("DX", &setup, "/silent"),
+            step("UI", &setup, "/interactive"),
+            step("other", &install.join("Game.exe"), "/silent"),
+            step("external", &outside, "/silent"),
+        ],
+    };
+    let ready = || windows.ready(&locations, &target, &storefront).unwrap();
+    let record = windows.prefix().join("obelisk-prerequisites");
+    let calls = runtime.join("engine/calls");
+    ready();
+    assert!(!calls.exists(), "links must never escape the guest mount");
+    fs::remove_file(&setup).unwrap();
+    fs::write(&setup, "DX").unwrap();
+    ready();
+    assert!(!record.exists(), "a failure must remain pending");
+    ready();
+    assert_eq!(fs::read_to_string(record).unwrap(), "DX");
+    ready();
+    let calls = fs::read_to_string(calls).unwrap();
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|l| *l == "/opt/game/_CommonRedist/DirectX/Jun 2010/DXSETUP.exe")
+            .count(),
+        2
+    );
+    assert!(calls.contains(&format!("/opt/game={}", install.display())));
+    assert!(calls.contains("WINEPREFIX=/home/user/prefix"));
+    assert!(!calls.contains("/interactive"));
+    assert!(!calls.contains("Game.exe"));
+}
+
+#[test]
+fn linux_restores_cryptbase_without_resetting_the_prefix_or_following_links() {
+    use std::os::unix::fs::{MetadataExt, symlink};
+    let (_directory, root) = installation();
+    let locations = locations(&root);
+    let runtime = engine_runtime(&locations);
+    let (install, target) = game(&root);
+    let windows = windows_of(&locations, ELDEN_RING, &install);
+    let system = windows.prefix().join("drive_c/windows/system32");
+    fs::create_dir_all(&system).unwrap();
+    let registry = windows.prefix().join("system.reg");
+    fs::write(&registry, "my settings").unwrap();
+    let carried = runtime.join("wine/lib/wine/x86_64-windows/cryptbase.dll");
+    fs::write(&carried, pe()).unwrap();
+    let copy = system.join("cryptbase.dll");
+    let ready = || windows.ready(&locations, &target, &Plain::default());
+    ready().unwrap();
+    let d3d = system.join("d3d11.dll");
+    let original = fs::metadata(&d3d).unwrap().ino();
+    assert_eq!(fs::read(&copy).unwrap(), pe());
+    fs::write(&copy, "truncated").unwrap();
+    ready().unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), pe());
+    assert_eq!(fs::metadata(&d3d).unwrap().ino(), original);
+    fs::write(&d3d, "outdated").unwrap();
+    // Both PE headers and the full section table survived a short write.
+    let mut partial = pe();
+    partial.pop();
+    fs::write(&copy, partial).unwrap();
+    ready().unwrap();
+    assert_eq!(fs::metadata(&copy).unwrap().len(), pe().len() as u64);
+    assert_eq!(fs::read(&d3d).unwrap(), pe());
+    let mut native = pe();
+    native.extend(b"native");
+    fs::write(&copy, &native).unwrap();
+    ready().unwrap();
+    assert_eq!(fs::read(&copy).unwrap(), native);
+    fs::remove_file(&copy).unwrap();
+    symlink(&registry, &copy).unwrap();
+    assert!(matches!(ready(), Err(Error::Storage)));
+    assert_eq!(fs::read_to_string(&registry).unwrap(), "my settings");
+    fs::remove_file(&carried).unwrap();
+    assert!(matches!(ready(), Err(Error::WineIncomplete)));
+}
+
+#[test]
 fn a_runtime_that_lost_a_library_readies_no_game_and_a_prefix_without_neptune_s_gets_the_runtime_s()
 {
     let (_directory, root) = installation();
@@ -691,7 +900,7 @@ fn a_runtime_that_lost_a_library_readies_no_game_and_a_prefix_without_neptune_s_
         fs::remove_file(lost).unwrap();
         assert!(matches!(ready(), Err(Error::WineIncomplete)));
         assert!(!windows.prefix().exists());
-        fs::write(lost, "the runtime's").unwrap();
+        fs::write(lost, pe()).unwrap();
     }
 
     // The runtime is whole again, and the prefix it made while it was not
@@ -699,12 +908,14 @@ fn a_runtime_that_lost_a_library_readies_no_game_and_a_prefix_without_neptune_s_
     fs::create_dir_all(copy.parent().unwrap()).unwrap();
     fs::write(windows.prefix().join("system.reg"), "registry").unwrap();
     ready().unwrap();
-    assert_eq!(fs::read(&copy).unwrap(), b"the runtime's");
+    assert_eq!(fs::read(&copy).unwrap(), pe());
 
     // The copy Wine made is left as it is.
-    fs::write(&copy, "wine's").unwrap();
+    let mut existing = pe();
+    existing.extend(b"wine's");
+    fs::write(&copy, &existing).unwrap();
     ready().unwrap();
-    assert_eq!(fs::read(&copy).unwrap(), b"wine's");
+    assert_eq!(fs::read(&copy).unwrap(), existing);
 }
 
 #[test]
@@ -754,7 +965,7 @@ fn d3dmetal_is_selected_only_when_the_runtime_carries_it() {
 }
 
 /// Lays in `config`'s runtime D3DMetal, its DLLs beside Wine's, and DXMT's.
-fn backends_runtime(config: &Config) {
+pub(crate) fn backends_runtime(config: &Config) {
     for folder in [
         "lib/d3dmetal/x86_64-windows",
         "lib/dxmt/i386-windows",
@@ -1163,8 +1374,15 @@ fn launch_settings_move_a_game_to_the_engine_and_backend_its_player_chose() {
         performance_hud: true,
         ..Default::default()
     };
-    crate::launch_settings::choose(&locations.library, OTHER, &install, None, None, choices)
-        .unwrap();
+    crate::launch_settings::choose(
+        &locations.library,
+        OTHER,
+        Install::new(&install),
+        None,
+        None,
+        choices,
+    )
+    .unwrap();
 
     let windows = windows_of(&locations, OTHER, &install);
 
@@ -1301,6 +1519,48 @@ fn every_wine_command_syncs_through_mach_and_gives_32_bit_games_4_gb() {
 
     assert_eq!(environment["WINEMSYNC"], "1");
     assert_eq!(environment["WINE_LARGE_ADDRESS_AWARE"], "1");
+}
+
+#[test]
+fn game_specific_cpu_graphics_and_library_defaults_are_separate_launch_environments() {
+    let (_directory, root) = installation();
+    let (install, _) = game(&root);
+    let mut config = config(&root);
+    let mut launch = |app_id| {
+        config.settings = windows_of(
+            &locations(&root),
+            crate::profile::Game::Steam { app_id },
+            &install,
+        )
+        .settings;
+        environment(&config)
+    };
+    let standard = launch(42);
+    assert_eq!(standard["ROSETTA_ADVERTISE_AVX"], "1");
+    assert!(!standard.contains_key("WINENCPU"));
+    let hidden = launch(1904480);
+    assert!(!hidden.contains_key("ROSETTA_ADVERTISE_AVX"));
+    assert_eq!(launch(1091500)["WINENCPU"], "10");
+    assert_eq!(launch(2767030)["QMLSCENE_DEVICE"], "softwarecontext");
+    assert_eq!(launch(686060)["CX_FWD_COMPAT_GL_CTX"], "1");
+    for (app_id, overrides) in [
+        (2634950, "msvcp140_2=n,b;vcruntime140_1=n,b"),
+        (2131630, "d3dcompiler_47=n,b"),
+        (1486920, "ucrtbase=n,b"),
+        (
+            242920,
+            "x3daudio1_6=n,b;x3daudio1_7=n,b;xaudio2_6=n,b;xaudio2_7=n,b",
+        ),
+    ] {
+        let env = launch(app_id);
+        assert_eq!(
+            env["WINEDLLOVERRIDES"],
+            format!("{};{overrides}", standard["WINEDLLOVERRIDES"])
+        );
+        assert!(!env.contains_key("QMLSCENE_DEVICE"));
+        assert!(!env.contains_key("WINENCPU"));
+    }
+    assert_eq!(launch(42), standard);
 }
 
 #[test]
@@ -1469,6 +1729,17 @@ fn carried(config: &Config, folder: &str, dll: &str) {
 }
 
 #[test]
+fn a_missing_forwarded_dll_triggers_a_rosetta_prefix_update() {
+    let (_directory, root) = installation();
+    let config = recording_runtime(&root);
+    carried(&config, "lib/wine/x86_64-windows", "cryptbase.dll");
+    prefix_after_a_launch_without(&config, &root, "unrelated.dll");
+    fs::write(&config.log, r#"0024:err:module:find_forwarded_export module not found for forward 'cryptbase.SystemFunction036' used by L"C:\\windows\\system32\\advapi32.dll""#).unwrap();
+    prepare_plain(&config, &root);
+    assert_eq!(calls(&root), ["wineboot --init", "wineboot --update"]);
+}
+
+#[test]
 fn a_placeholder_a_launch_found_missing_comes_back_before_the_next_one() {
     let (_directory, root) = installation();
     let config = recording_runtime(&root);
@@ -1483,6 +1754,19 @@ fn a_placeholder_a_launch_found_missing_comes_back_before_the_next_one() {
     fs::create_dir_all(&system32).unwrap();
     fs::write(system32.join("propsys.dll"), "").unwrap();
     prepare_plain(&config, &root);
+    assert_eq!(calls(&root), ["wineboot --init", "wineboot --update"]);
+}
+
+#[test]
+fn mach9_repairs_a_missing_system32_dll_from_its_arm64x_libraries() {
+    let (_directory, root) = installation();
+    let mut config = recording_runtime(&root);
+    config.settings.engine = Engine::Arm64;
+    carried(&config, "lib/wine/aarch64-windows", "propsys.dll");
+    prefix_after_a_launch_without(&config, &root, "propsys.dll");
+
+    prepare_plain(&config, &root);
+
     assert_eq!(calls(&root), ["wineboot --init", "wineboot --update"]);
 }
 
@@ -1594,14 +1878,15 @@ fn a_windows_installation_runs_in_the_prefix_named_after_its_folder_whatever_the
         );
     }
     let root = Path::new("/");
-    let launch_settings = crate::launch_settings::of(&locations.library, OTHER, root, None, None);
+    let launch_settings =
+        crate::launch_settings::of(&locations.library, OTHER, Install::new(root), None, None);
     assert!(
-        Installation::new(&locations, OTHER, root, launch_settings).is_err(),
+        Installation::new(&locations, OTHER, Install::new(root), launch_settings).is_err(),
         "no folder names no prefix"
     );
     assert!(
         Engine::Rosetta
-            .prefix(&locations.wine_prefixes, root)
+            .prefix(&locations.wine_prefixes, Install::new(root))
             .is_err()
     );
 }
@@ -1617,17 +1902,21 @@ fn each_engine_keeps_its_prefix_of_an_installation_where_its_launch_runs() {
     let prefixes = &locations.wine_prefixes;
 
     assert_eq!(
-        Engine::Rosetta.prefix(prefixes, install).unwrap(),
+        Engine::Rosetta
+            .prefix(prefixes, Install::new(install))
+            .unwrap(),
         Path::new("/library/Prefixes/steam-42-windows")
     );
     assert_eq!(
-        Engine::Linux.prefix(prefixes, install).unwrap(),
+        Engine::Linux
+            .prefix(prefixes, Install::new(install))
+            .unwrap(),
         Path::new("/library/Prefixes/steam-42-windows-linux/prefix")
     );
     for (game, engine) in [(OTHER, Engine::Rosetta), (ELDEN_RING, Engine::Linux)] {
         assert_eq!(
             windows_of(&locations, game, install).prefix(),
-            engine.prefix(prefixes, install).unwrap(),
+            engine.prefix(prefixes, Install::new(install)).unwrap(),
             "{game:?}"
         );
     }
@@ -1645,8 +1934,12 @@ fn a_configuration_reaches_its_game_session_whole() {
             options: GraphicsOptions::default(),
             compatibility: true,
             executable: Some("Binaries/Game.exe".into()),
+            replace_only: None,
             bootstrapper: Some("Binaries/start_protected_game.exe".into()),
+            processes: None,
             profile_arguments: vec!["-windowed".into()],
+            arguments_unless: vec![],
+            hide_avx: false,
             arguments: vec!["-dx11".into(), "+exec auto exec.cfg".into()],
             variables: BTreeMap::from([("SteamDeck".to_owned(), "1".to_owned())]),
             dll_overrides: BTreeMap::from([("xaudio2_7".to_owned(), "n,b".to_owned())]),
@@ -1777,7 +2070,13 @@ fn an_uninstalled_windows_game_loses_its_prefix_but_never_what_a_link_points_to(
     let (_directory, root) = installation();
     let library = root.join("library");
     let locations = crate::Locations::new(&library, Path::new("/Obelisk.app"), Path::new("/home"));
-    let removed = |name: &str| remove(&locations, &library.join("Games/Steam").join(name)).unwrap();
+    let removed = |name: &str| {
+        remove(
+            &locations,
+            Install::new(&library.join("Games/Steam").join(name)),
+        )
+        .unwrap()
+    };
     let prefix = library.join("Prefixes/steam-42-windows");
     fs::create_dir_all(prefix.join("drive_c/users")).unwrap();
     fs::write(prefix.join("system.reg"), "registry").unwrap();
@@ -1794,13 +2093,13 @@ fn an_uninstalled_windows_game_loses_its_prefix_but_never_what_a_link_points_to(
     ));
     assert!(elsewhere.is_dir());
     assert!(
-        remove(&locations, Path::new("/")).is_none(),
+        remove(&locations, Install::new(Path::new("/"))).is_none(),
         "no folder names no prefix"
     );
 }
 
 #[test]
-fn uninstalling_removes_both_engines_prefixes_and_the_launch_settings() {
+fn uninstalling_removes_all_engines_prefixes_and_leaves_other_branches_alone() {
     let (_directory, root) = installation();
     let locations = locations(&root);
     let install = root.join("library/Games/Steam/steam-1245620-windows");
@@ -1808,6 +2107,12 @@ fn uninstalling_removes_both_engines_prefixes_and_the_launch_settings() {
     fs::create_dir_all(rosetta.prefix().join("drive_c")).unwrap();
     let linux = windows_of(&locations, ELDEN_RING, &install);
     fs::create_dir_all(linux.prefix().join("drive_c")).unwrap();
+    let arm = Engine::Arm64
+        .prefix(&locations.wine_prefixes, Install::new(&install))
+        .unwrap();
+    let branch = locations.wine_prefixes.join("steam-1245620-windows-arm64");
+    fs::create_dir_all(&branch).unwrap();
+    fs::create_dir_all(&arm).unwrap();
     let choices = crate::launch_settings::Choices {
         engine: Some(Engine::Rosetta),
         ..Default::default()
@@ -1815,7 +2120,7 @@ fn uninstalling_removes_both_engines_prefixes_and_the_launch_settings() {
     crate::launch_settings::choose(
         &locations.library,
         ELDEN_RING,
-        &install,
+        Install::new(&install),
         None,
         None,
         choices,
@@ -1827,29 +2132,41 @@ fn uninstalling_removes_both_engines_prefixes_and_the_launch_settings() {
     assert!(settings.is_file());
 
     // The player moved the game back to Rosetta: the engine's folder still goes.
-    remove(&locations, &install).unwrap().unwrap();
+    remove(&locations, Install::new(&install)).unwrap().unwrap();
 
+    assert!(branch.is_dir());
+    assert!(!arm.exists());
     assert!(!rosetta.prefix().exists());
     assert!(!linux.prefix().parent().unwrap().exists());
     assert!(!settings.exists());
 }
 
 #[test]
-fn a_moved_installation_forgets_only_the_prerequisites_picked_in_its_rosetta_prefix() {
+fn a_moved_installation_forgets_the_selected_prerequisites_in_both_macos_prefixes() {
     let (_directory, root) = installation();
     let locations = locations(&root);
     let install = root.join("library/Games/GOG/gog-1207658924-windows");
     let prefix = locations.wine_prefixes.join("gog-1207658924-windows");
-    fs::create_dir_all(&prefix).unwrap();
-    fs::write(prefix.join("obelisk-prerequisites"), "gog:isi:1\nvcredist").unwrap();
+    let arm = macos::arm_prefix(&prefix).unwrap();
+    for folder in [&prefix, &arm] {
+        fs::create_dir_all(folder).unwrap();
+        fs::write(folder.join("obelisk-prerequisites"), "gog:isi:1\nvcredist").unwrap();
+    }
 
-    forget_prerequisites(&locations, &install, |id| id.starts_with("gog:isi:")).unwrap();
+    forget_prerequisites(&locations, Install::new(&install), |id| {
+        id.starts_with("gog:isi:")
+    })
+    .unwrap();
 
     assert_eq!(
         fs::read_to_string(prefix.join("obelisk-prerequisites")).unwrap(),
         "vcredist"
     );
-    forget_prerequisites(&locations, Path::new("/"), |_| true).unwrap();
+    assert_eq!(
+        fs::read_to_string(arm.join("obelisk-prerequisites")).unwrap(),
+        "vcredist"
+    );
+    forget_prerequisites(&locations, Install::new(Path::new("/")), |_| true).unwrap();
 }
 
 #[test]
@@ -2166,4 +2483,167 @@ fn what_a_game_session_shares_reaches_the_unix_side_of_either_engine_s_wine() {
             .iter()
             .all(|bind| !bind.starts_with("/run/obelisk-session"))
     );
+}
+
+#[test]
+fn the_arm64_engine_keeps_its_own_prefix_and_refuses_steam_without_its_bridge() {
+    let root = tempfile::tempdir().unwrap();
+    let config = Config {
+        settings: Settings {
+            engine: Engine::Arm64,
+            ..Settings::default()
+        },
+        ..config(root.path())
+    };
+    let adapter = config.adapter();
+
+    assert_eq!(
+        adapter.prefix(Path::new("/prefixes/game")).unwrap(),
+        Path::new("/prefixes/arm64-game")
+    );
+    let locations = locations(root.path());
+    for storefront in [&Behind as &dyn super::Furnisher, &Client] {
+        assert_eq!(
+            adapter.ready(&config, &locations, root.path(), storefront),
+            Err(Error::WineUnavailable)
+        );
+    }
+    assert!(!config.prefix.exists());
+}
+
+#[test]
+fn the_arm64_engine_places_its_steam_bridge_in_a_prefix() {
+    let root = tempfile::tempdir().unwrap();
+    let (bridge, prefix) = (root.path().join("bridge"), root.path().join("prefix"));
+    for (from, to) in [
+        ("aarch64-windows", "drive_c/windows/system32"),
+        ("i386-windows", "drive_c/windows/syswow64"),
+    ] {
+        fs::create_dir_all(bridge.join(from)).unwrap();
+        fs::create_dir_all(prefix.join(to)).unwrap();
+        fs::write(bridge.join(from).join("steam.exe"), from).unwrap();
+        fs::write(bridge.join(from).join("lsteamclient.dll"), "bridge").unwrap();
+    }
+    // A file of another size, as an older bridge leaves, is replaced.
+    fs::write(prefix.join("drive_c/windows/system32/steam.exe"), "old").unwrap();
+
+    // An upgrade can change the bytes without changing the file size.
+    fs::write(
+        prefix.join("drive_c/windows/system32/lsteamclient.dll"),
+        "AARCH64-windows",
+    )
+    .unwrap();
+    macos::mach9::place_bridge(&bridge, &prefix).unwrap();
+
+    let read = |file: &str| fs::read_to_string(prefix.join("drive_c/windows").join(file)).unwrap();
+    assert_eq!(read("system32/steam.exe"), "aarch64-windows");
+    assert_eq!(read("syswow64/steam.exe"), "i386-windows");
+    assert_eq!(read("system32/lsteamclient.dll"), "bridge");
+    assert_eq!(read("syswow64/lsteamclient.dll"), "bridge");
+}
+
+#[test]
+fn mach9_starts_in_the_cloud_profile_with_the_bridge_outside_the_signed_wine() {
+    let (_directory, root) = installation();
+    let config = engine_config(&root, Engine::Arm64);
+    let (install, launched) = game(&root);
+    let target =
+        super::target::<Client>(&config, &plain(&install), &launched, HashMap::new(), None)
+            .unwrap();
+    assert_eq!(target.environment["USER"], "crossover");
+    assert_eq!(
+        Path::new(&target.environment["WINEDLLPATH"]),
+        config.runtime.join("bridge")
+    );
+    assert_eq!(config.architecture(), Architecture::Arm64);
+    assert!(!target.environment.contains_key("ROSETTA_ADVERTISE_AVX"));
+    assert_eq!(
+        config.adapter().libraries(&config),
+        config.runtime.join("lib/wine/aarch64-windows")
+    );
+}
+
+#[test]
+fn epic_parent_preserves_the_checked_program_and_its_arguments_and_directory() {
+    let (_directory, root) = installation();
+    let (install, other) = game(&root);
+    let locations = locations(&root);
+    let enhanced = crate::profile::Game::Epic {
+        namespace: "b0cd075465c44f87be3b505ac04a2e46",
+        app_name: "8769e24080ea413b8ebca3f1b8c50951",
+    };
+    let mut config = config(&root);
+    backends_runtime(&config);
+    config.settings = windows_of(&locations, enhanced, &install).settings;
+    let program = install.join("PlayGTAV.exe");
+    let game_exe = install.join("GTA5_Enhanced.exe");
+    fs::write(&program, pe()).unwrap();
+    fs::write(&game_exe, pe()).unwrap();
+    let launch = target(&program, &["-test", "two words"]);
+    assert!(matches!(
+        prepare(&config, &locations, &install, &launch, &Plain::default()),
+        Err(Error::WineUnavailable)
+    ));
+    assert!(!config.prefix.exists());
+    let parent = config
+        .runtime
+        .join("lib/obelisk/process-v1/EpicGamesLauncher.exe");
+    fs::create_dir_all(parent.parent().unwrap()).unwrap();
+    fs::write(&parent, pe()).unwrap();
+    let start = |config: &Config, launch| {
+        super::target::<Plain>(config, &plain(&install), launch, HashMap::new(), None)
+    };
+    let sdk = install.join("D3D12-REDIST/D3D12Core.dll");
+    let sdk_selected = || {
+        start(&config, &launch)
+            .unwrap()
+            .environment
+            .contains_key("WINE_OBELISK_AGILITY")
+    };
+    assert!(!sdk_selected());
+    fs::create_dir(sdk.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&program, &sdk).unwrap();
+    assert!(!sdk_selected());
+    fs::remove_file(&sdk).unwrap();
+    let mut truncated = pe();
+    truncated.truncate(truncated.len() - 1);
+    fs::write(&sdk, &truncated).expect("write incomplete Agility library");
+    assert!(
+        !sdk_selected(),
+        "a partial download must not be loaded as the SDK"
+    );
+    fs::write(&sdk, pe()).unwrap();
+    let started = start(&config, &launch).unwrap();
+    assert_eq!(started.working_directory, install);
+    assert_eq!(started.program, Some(program.clone()));
+    assert_eq!(
+        started.arguments,
+        [
+            parent.to_string_lossy().into_owned(),
+            windows_path(&program),
+            "-test".into(),
+            "two words".into()
+        ]
+    );
+    assert_eq!(
+        started.environment["WINE_OBELISK_AGILITY"],
+        windows_path(&game_exe)
+    );
+    let rules = &started.environment["WINE_OBELISK_PROCESSES"];
+    assert!(rules.contains("\\Rockstar Games\\Launcher\\Launcher.exe\twined3d\t\n"));
+    assert!(rules.contains("\\PlayGTAV.exe\t\t-nobattleye"));
+    assert!(rules.contains("--in-process-gpu"));
+    assert!(matches!(start(&config, &other), Err(Error::NotExecutable)));
+    config.settings.graphics = Graphics::Dxmt;
+    assert!(
+        !start(&config, &launch)
+            .unwrap()
+            .environment
+            .contains_key("WINE_OBELISK_AGILITY")
+    );
+    config.settings = Settings::default();
+    let unchanged = start(&config, &launch).unwrap();
+    assert_eq!(unchanged.arguments[0], program.to_string_lossy());
+    assert!(!unchanged.environment.contains_key("WINE_OBELISK_PROCESSES"));
+    assert!(!unchanged.environment.contains_key("WINE_OBELISK_AGILITY"));
 }

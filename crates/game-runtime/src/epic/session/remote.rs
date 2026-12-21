@@ -177,7 +177,7 @@ impl<R: CloudRemote> view::Remote for EpicRemote<'_, R> {
     type Listing = EpicListing;
     const JOURNAL: &'static str = "epic-egs-cloud";
 
-    async fn list(&mut self) -> Result<EpicListing> {
+    async fn list(&mut self, _: Option<&Manifest>) -> Result<EpicListing> {
         let listing = self
             .api
             .cloud_list(self.game, self.control.cancellation())

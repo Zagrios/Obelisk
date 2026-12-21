@@ -11,6 +11,7 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let config = Config {
             cloud_save_roots: vec![],
+            installed: None,
             helpers: root.path().join("helpers"),
             package: root.path().join("runtime.zip"),
             cache: root.path().join("cache"),
@@ -18,6 +19,7 @@ impl Fixture {
             home: root.path().join("home"),
             steam_api: Some(root.path().join("libsteam_api.dylib")),
             wine: None,
+            workshop: None,
             app_id: 42,
         };
         fs::create_dir_all(&config.helpers).unwrap();
@@ -313,6 +315,7 @@ fn downloaded_runtime_loads_without_steam_installation_access() {
     let root = tempfile::tempdir().unwrap();
     let config = Config {
         cloud_save_roots: vec![],
+        installed: None,
         helpers: bundle.join("Contents/Helpers/SteamNative"),
         package: payload,
         cache: root.path().join("cache"),
@@ -320,6 +323,7 @@ fn downloaded_runtime_loads_without_steam_installation_access() {
         home: root.path().join("home"),
         steam_api: None,
         wine: None,
+        workshop: None,
         app_id: 0,
     };
     let directory = prepare(&config, &AtomicBool::new(false)).unwrap();

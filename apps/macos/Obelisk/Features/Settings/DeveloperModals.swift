@@ -98,6 +98,16 @@ struct DeveloperModal: Identifiable {
                     Variant("Too many reports") { $0.bugReport(.app, answer: 429) },
                 ]),
             DeveloperModal(
+                id: "compatibility", title: "Compatibility rating",
+                detail: "After a game or from its page. Send simulates a response without contacting the site.",
+                symbol: "star.fill",
+                variants: [
+                    Variant("Ratings list") { $0.ratingList() },
+                    Variant("Windows") { $0.compatibility() },
+                    Variant("Mac") { $0.compatibility(native: true) },
+                    Variant("Send fails") { $0.compatibility(fails: true) },
+                ]),
+            DeveloperModal(
                 id: "support", title: "Support Obelisk",
                 detail: "Over the whole window, by itself the third time Obelisk starts, and from the top of "
                     + "Settings. Opens the real pages and copies the real link; the counts are made up.",
@@ -204,6 +214,33 @@ struct DeveloperModal: Identifiable {
                     },
                     Variant("GOG") { $0.store(.gog, url: "https://www.gog.com/") },
                     Variant("Xbox") { $0.store(.xbox, url: XboxGames.storeURL.absoluteString) },
+                ]),
+            DeveloperModal(
+                id: "add-program", title: "Add a program",
+                detail: "From the Other section's + button, once the player picked a file. Adds nothing here.",
+                symbol: "plus.app",
+                variants: [
+                    Variant("Windows program") {
+                        $0.addProgram("osu!.exe", AddedPick(title: "osu!", form: .program(installer: false)))
+                    },
+                    Variant("Installer") {
+                        $0.addProgram("setup.exe", AddedPick(title: "setup", form: .program(installer: true)))
+                    },
+                    Variant("Windows Installer package") {
+                        $0.addProgram("7z2409-x64.msi", AddedPick(title: "7-Zip 24.09 (x64 edition)", form: .package))
+                    },
+                    Variant("Mac application") {
+                        $0.addProgram("Balatro.app", AddedPick(title: "Balatro", form: .application))
+                    },
+                    Variant("ARM program") {
+                        $0.addProgram("game-arm64.exe") { throw DeveloperModals.failure("backend.added.arm") }
+                    },
+                    Variant("Reading") {
+                        $0.addProgram("game.exe") {
+                            try await Task.sleep(for: .seconds(3600))
+                            throw CancellationError()
+                        }
+                    },
                 ]),
             DeveloperModal(
                 id: "games-folder", title: "Games folder",
@@ -345,13 +382,17 @@ final class DeveloperModals {
     /// `answer` is the HTTP status getobelisk.app answers with: 201 gives the
     /// report a code, 429 turns away more reports, anything else fails.
     func bugReport(_ subject: BugReportSubject, answer: Int) {
-        let model = BugReportModel(subject: subject, sources: Self.bugReportSources()) { request in
+        let model = Self.makeReport(subject, answer: answer)
+        present { close in BugReportSheet(model: model, close: close) }
+    }
+
+    static func makeReport(_ subject: BugReportSubject, answer: Int) -> BugReportModel {
+        BugReportModel(subject: subject, sources: bugReportSources()) { request in
             try await Task.sleep(for: .seconds(1.5))
             let response = HTTPURLResponse(url: request.url ?? BugReportPayload.endpoint, statusCode: answer,
                                            httpVersion: nil, headerFields: nil)
             return (Data(#"{"code":"K7F3-9QX2"}"#.utf8), response ?? URLResponse())
         }
-        present { close in BugReportSheet(model: model, close: close) }
     }
 
     /// A few made-up diagnostics, which the report lists: a game's logs and
@@ -372,6 +413,65 @@ final class DeveloperModals {
         return BugReportSources(diagnostics: diagnostics, crashReports: folder,
                                 process: "obelisk-developer-modals", home: NSHomeDirectory(), unifiedLog: { "" },
                                 voile: { nil })
+    }
+
+    func ratingList() {
+        let game = RatedGame(store: .steam, id: Self.gameID, platform: .windows)
+        let choices = LaunchChoices(engine: .linux, graphics: .dxmt, rayTracing: false, renderPercent: 75,
+                                    lowLatency: true, scrollPercent: 100, gameMode: true, frameCap: 60)
+        let options = RatingOptions(choices, customArguments: ["-dx11", "-novid"])
+        let alternative = RatingOptions(LaunchChoices(engine: .rosetta, graphics: .d3dMetal, rayTracing: false,
+                                                      renderPercent: 100, scrollPercent: 100, gameMode: true),
+                                        customArguments: ["-windowed"])
+        guard let defaults = UserDefaults(suiteName: "obelisk.developer.ratingList") else { return }
+        let ratings = CompatibilityRatings(defaults: defaults, load: {
+            [CompatibilityScore(game: game, slug: "elden-ring", rating: 4, count: 3)]
+        }, loadReviews: { _, _ in
+            let reviews = [("Apple M4 Pro", "Smooth even in busy areas."), ("Apple M3", nil),
+                           ("Apple M1", "Some stutter when entering a new area.")]
+            return RatingPage(reviews: reviews.enumerated().map { index, item in
+                let config = RatingConfiguration(chip: item.0, launchOptions: index == 0 ? options : alternative,
+                                                 macosVersion: "27.0", obeliskVersion: "0.6.5", voileVersion: "v26.3.0-13")
+                return PlayerRating(rating: 5 - index, comment: item.1,
+                                    receivedAt: Date.now.timeIntervalSince1970 - Double(index * 86400),
+                                    configuration: config)
+            }, next: nil)
+        })
+        ratings.refresh()
+        var local = choices
+        local.arguments = "-dx11 -novid"
+        let installation = RatingInstallation(load: { Self.launchSettings(local) }, save: {
+            local = $0
+            return Self.launchSettings(local)
+        })
+        ratings.showReviews(game, name: Self.gameName, installation: installation)
+        guard let list = ratings.browsing else { return }
+        present { close in
+            RatingListSheet(ratings: ratings, list: list)
+                .onChange(of: ratings.browsing == nil) { _, dismissed in if dismissed { close() } }
+        }
+    }
+
+    func compatibility(native: Bool = false, fails: Bool = false) {
+        let suite = "obelisk.developer.ratings"
+        guard let defaults = UserDefaults(suiteName: suite) else { return }
+        defaults.removePersistentDomain(forName: suite)
+        let ratings = CompatibilityRatings(defaults: defaults, load: { [] }, submit: { review in
+            try await Task.sleep(for: .seconds(1))
+            if fails { throw CompatibilityAPI.Failure.refused }
+            return CompatibilityScore(game: review.game, slug: "elden-ring", rating: Double(review.rating), count: 1)
+        })
+        let options = LaunchChoices(engine: .linux, graphics: .dxmt, rayTracing: false, renderPercent: 75,
+                                    lowLatency: true, scrollPercent: 100, gameMode: true, frameCap: 60)
+        let played = GamePlayed(launchOptions: native ? LaunchChoices() : options, voile: native ? nil : "v26.3.0-13",
+                                customArguments: native ? [] : ["-windowed", "-ResX=1920", "-ResY=1080"])
+        ratings.finished(played, id: Self.gameID, title: Self.gameName, store: .steam)
+        guard let draft = ratings.draft else { return }
+        present { close in
+            CompatibilitySheet(ratings: ratings, draft: draft, makeReport: { Self.makeReport($0, answer: 201) })
+                .onChange(of: ratings.draft == nil) { _, dismissed in if dismissed { close() } }
+                .onDisappear { defaults.removePersistentDomain(forName: suite) }
+        }
     }
 
     /// The ways to support Obelisk, beside the `stars` GitHub and the
@@ -428,6 +528,16 @@ final class DeveloperModals {
         OfferedVersion(version: GameVersion(branch: "Next-gen"), buildName: "4.04b", description: nil, buildId: nil,
                        updatedAt: 1_716_795_867, sizeBytes: nil),
     ]
+
+    func addProgram(_ fileName: String, _ pick: AddedPick) {
+        addProgram(fileName) { pick }
+    }
+
+    func addProgram(_ fileName: String, _ read: @escaping () async throws -> AddedPick) {
+        present { close in AddProgramSheet(fileName: fileName, read: read, add: { _, _ in }, close: close) }
+    }
+
+    nonisolated static func failure(_ key: String) -> Error { GameSessionError.Failure(reason: key) }
 
     func launchSettings(_ load: @escaping () async throws -> LaunchSettings?) {
         let model = LaunchSettingsModel(load: load) { Self.launchSettings($0) }

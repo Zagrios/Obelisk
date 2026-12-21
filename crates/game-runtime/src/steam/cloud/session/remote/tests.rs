@@ -69,12 +69,13 @@ async fn list(game: &SteamGame, listing: CloudListing) -> Result<SteamListing, F
     let mut context = Context::new(&game.config, ACCOUNT, save_rule());
     let mut cm = ListingOnly(listing);
     let mut remote = SteamRemote {
+        step: &mut Step::Listing,
         cm: &mut cm,
         context: &mut context,
         config: &game.config,
         steam_id: ACCOUNT,
     };
-    remote.list().await
+    remote.list(None).await
 }
 
 #[tokio::test]
@@ -133,6 +134,32 @@ async fn a_listed_save_holds_only_the_bytes_its_hash_names() {
     assert!(!listed.holds(NAME, b"saves"));
     assert!(!listed.holds("%GameInstall%state.sav", b"state"));
     assert!(!listed.holds("%GameInstall%other.sav", b"save"));
+}
+
+#[tokio::test]
+async fn a_name_change_after_the_rules_check_still_stops_the_download() {
+    let game = SteamGame::game();
+    game.cloud.publish(SLOT, b"saved");
+    game.open()
+        .maintain(&crate::supervisor::client::no_other_session)
+        .await
+        .unwrap();
+    let (mut adapter, mut vault) = game.adapter();
+    let mut cm = adapter.connect(&game.control).await.unwrap();
+    adapter.rules(&mut cm, &mut vault, true).await.unwrap();
+    game.cloud.rename(SLOT, "%GameInstall%/slot.sav");
+
+    let result = Views::default()
+        .read(
+            &mut adapter.remote(&mut cm, &game.control).unwrap(),
+            &vault,
+            &game.control,
+        )
+        .await;
+
+    assert!(matches!(result, Err(Failure::AmbiguousPaths)));
+    assert_eq!(game.cloud.downloads(), 1);
+    assert_eq!(game.cloud.uploads(), 0);
 }
 
 #[tokio::test]

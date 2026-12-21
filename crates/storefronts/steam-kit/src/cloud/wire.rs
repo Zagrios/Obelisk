@@ -144,10 +144,10 @@ pub(crate) struct EmptyResponse {}
 pub(crate) struct BeginUploadRequest {
     #[prost(uint32, tag = "1")]
     pub app_id: u32,
-    #[prost(uint32, tag = "2")]
-    pub file_size: u32,
-    #[prost(uint32, tag = "3")]
-    pub raw_size: u32,
+    #[prost(uint32, optional, tag = "2")]
+    pub file_size: Option<u32>,
+    #[prost(uint32, optional, tag = "3")]
+    pub raw_size: Option<u32>,
     #[prost(bytes = "vec", tag = "4")]
     pub sha: Vec<u8>,
     #[prost(uint64, tag = "5")]

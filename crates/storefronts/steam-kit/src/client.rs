@@ -28,6 +28,7 @@ use crate::{
         CancelToken, CdnAuthorization, ContentClient, ContentError, DepotDownload,
         DepotInstallation,
     },
+    install_script,
     invites::{InviteSource, ReceivedInvites},
     own_game::{GameInvite, OwnGame, OwnGameSource},
 };
@@ -36,9 +37,12 @@ mod build_choice;
 mod cloud;
 #[cfg(test)]
 mod depots_tests;
+mod installed_app;
+mod workshop;
 
-use build::{Kept, PreparedDepot, Revision, Selection};
-use build_choice::{Licensed, OwnedApp};
+use build::{Kept, PreparedDepot, Selection};
+use build_choice::{Licensed, MacKey, OwnedApp, mac_program};
+pub use installed_app::{AppDepot, InstalledApp};
 
 pub use obelisk_core::{installation::TransferProgress, transfer::TransferState};
 
@@ -51,6 +55,7 @@ const TYPING_INTERVAL: Duration = Duration::from_secs(10);
 pub use crate::cm::OwnedGameInfo as OwnedGame;
 pub use crate::cm::achievements::Achievement;
 pub use crate::cm::{GameInviteKind, History, HistoryMessage, MessageSession, SentMessage};
+pub use workshop::{WorkshopDownload, WorkshopItem};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GamePlatforms {
@@ -194,6 +199,7 @@ pub struct InstalledDepot {
 /// Everything resolved over the CM before the installation lock is taken.
 struct PreparedInstall {
     name: String,
+    declared_script: Option<String>,
     /// Validated HTTPS CDN/SteamCache hosts allowed to serve this app, in
     /// Steam's order of preference.
     servers: Vec<ContentServer>,
@@ -223,12 +229,12 @@ pub struct Client {
     typing: Mutex<HashMap<u64, Instant>>,
     connection_abort: tokio::task::AbortHandle,
     cloud_authorized: std::sync::atomic::AtomicBool,
-    /// App and depot IDs expanded through PICS licenses, filled on first content query.
-    catalog: AsyncMutex<Option<Arc<ContentLicenses>>>,
+    /// PICS rights and the license list used to expand them.
+    catalog: AsyncMutex<Option<(crate::cm::LicenseList, Arc<ContentLicenses>)>>,
     app_infos: Mutex<HashMap<u32, (Instant, Arc<AppInfo>)>>,
     /// Each Mac build's verdict, and the depot manifests the last native one
     /// read, by depot and manifest, which its installation starts from.
-    build_choice: BuildChoice<Revision, Kept>,
+    build_choice: BuildChoice<MacKey, Kept>,
     downloads: Transfers<TransferProgress>,
     /// The session's own token, to ask Steam for web access tokens.
     refresh_token: String,
@@ -585,13 +591,45 @@ impl Client {
         Ok(games)
     }
 
-    /// Serves PICS metadata from a short-lived cache.
+    /// The game and its depots, reusing the last PICS read while fresh.
     async fn app_info(&self, app_id: u32) -> Result<Arc<AppInfo>, ClientError> {
-        if let Some(app) = self.cached_app(app_id) {
+        let app = match self.cached_app(app_id) {
+            Some(app) => app,
+            None => {
+                let app = Arc::new(self.cm.app_info(app_id).await?);
+                self.remember_app(&app);
+                app
+            }
+        };
+        self.with_dlc_depots(app).await
+    }
+
+    /// Include the depots the game's DLC list separately, whether the
+    /// game's own PICS information came from the cache or a fresh launch
+    /// query. Keep the cache as Steam sent it, independent of licenses.
+    async fn with_dlc_depots(&self, mut app: Arc<AppInfo>) -> Result<Arc<AppInfo>, ClientError> {
+        let mut ids = app.separate_dlc();
+        if ids.is_empty() {
             return Ok(app);
         }
-        let app = Arc::new(self.cm.app_info(app_id).await?);
-        self.remember_app(&app);
+        let owned = self.licensed_content().await?;
+        let mut seen = HashSet::new();
+        ids.retain(|id| owned.apps.contains(id) && seen.insert(*id));
+        let dlcs = self.cached_app_infos(&ids).await?;
+        let mut listed: HashSet<_> = app.depots.iter().map(|d| d.depot_id).collect();
+        for id in ids {
+            let Some(dlc) = dlcs.get(&id).filter(|dlc| dlc.is_dlc_of(app.app_id)) else {
+                continue;
+            };
+            for depot in &dlc.depots {
+                if depot.dlc_app_id == Some(id)
+                    && owned.grants_depot(depot)
+                    && listed.insert(depot.depot_id)
+                {
+                    Arc::make_mut(&mut app).depots.push(depot.clone());
+                }
+            }
+        }
         Ok(app)
     }
 
@@ -658,12 +696,17 @@ impl Client {
     /// so rights missing a package ask Steam again.
     async fn readable_licenses(&self) -> Result<Arc<ContentLicenses>, ClientError> {
         let mut catalog = self.catalog.lock().await;
-        if let Some(owned) = catalog.as_ref() {
+        // Steam pushes a fresh list after a purchase or refund, even while
+        // a game page is open. Never reuse the previous list's depot rights.
+        if let Some((list, owned)) = catalog.as_ref()
+            && matches!(list.has_changed(), Ok(false))
+        {
             return Ok(Arc::clone(owned));
         }
-        let owned = Arc::new(self.cm.content_licenses().await?);
+        let (list, owned) = self.cm.license_snapshot().await?;
+        let owned = Arc::new(owned);
         if owned.complete().is_ok() {
-            *catalog = Some(Arc::clone(&owned));
+            *catalog = Some((list, Arc::clone(&owned)));
         } else {
             eprintln!(
                 "steam-kit: licenses leave out the packages Steam withholds: {:?} {:?}",
@@ -788,8 +831,80 @@ impl Client {
         }
         let app = Arc::new(self.cm.app_info(app_id).await?);
         self.remember_app(&app);
-        crate::launch::plan(&app, platform, receipt.branch.as_deref(), directory)
-            .map_err(Into::into)
+        let plan =
+            crate::launch::plan(&app, &owned, platform, receipt.branch.as_deref(), directory)?;
+        if let Some(script) = app.install_script(platform)
+            && let Some(mut list) = install_script::missing_from(directory, &script)
+            && let Some(name) = self
+                .recover_script(app, &owned, receipt, directory, &script)
+                .await
+        {
+            list.push(name);
+            install_script::record(directory, list).map_err(ContentError::from)?;
+        }
+        Ok(plan)
+    }
+
+    /// Repair a legacy list under the installation lock without a CDN
+    /// download. If Steam or the local cache cannot prove membership,
+    /// leave the list alone until the next Transfer verifies the files.
+    async fn recover_script(
+        &self,
+        app: Arc<AppInfo>,
+        owned: &ContentLicenses,
+        receipt: &Installation,
+        directory: &Path,
+        script: &str,
+    ) -> Option<String> {
+        let app = self.with_dlc_depots(app).await.ok()?;
+        let selection = Selection::on(
+            &app,
+            owned,
+            receipt.platform,
+            &receipt.language,
+            receipt.branch.as_deref(),
+        );
+        let build = self.build_of(selection).await.ok()?;
+        if build.is_update_of(&receipt.manifests) {
+            return None;
+        }
+        let cancel = CancelToken::new();
+        for depot in build.depots() {
+            let prepared = depot.prepare(&self.cm, &cancel).await.ok()?;
+            if let Some(manifest) = self
+                .content
+                .cached_manifest(
+                    directory,
+                    prepared.depot_id,
+                    prepared.manifest_id,
+                    &prepared.key,
+                )
+                .await
+                .ok()?
+                && let Some(name) = manifest.verified_script(directory, script)
+            {
+                return Some(name);
+            }
+        }
+        None
+    }
+
+    /// What Steam's own client records of the installation in `directory`,
+    /// from its receipt and the app's PICS information, which a launch plan
+    /// has just read. None without a receipt of `app_id`'s `platform` build.
+    pub async fn installed_app(
+        &self,
+        app_id: u32,
+        platform: Platform,
+        directory: &Path,
+    ) -> Result<Option<InstalledApp>, ClientError> {
+        let Some(installed) = installation::read_receipt::<Installation>(directory)?
+            .filter(|receipt| receipt.app_id == app_id && receipt.platform == platform)
+        else {
+            return Ok(None);
+        };
+        let app = self.app_info(app_id).await?;
+        Ok(Some(InstalledApp::of(&app, &installed)))
     }
 
     /// The branches the account may install of the game, `public` first,
@@ -994,7 +1109,14 @@ impl Client {
                 summary,
                 install_scripts,
             } = self
-                .install_depot(depot, &prepared.servers, destination, transfer, base)
+                .install_depot(
+                    depot,
+                    &prepared.servers,
+                    prepared.declared_script.as_deref(),
+                    destination,
+                    transfer,
+                    base,
+                )
                 .await?;
             base.total_estimate =
                 base.total_estimate.saturating_sub(depot.estimated_bytes) + summary.total_bytes;
@@ -1007,13 +1129,7 @@ impl Client {
             });
             scripts.extend(install_scripts);
         }
-        scripts.sort();
-        obelisk_core::install::write_cached_file(
-            destination,
-            Path::new(crate::install_script::LIST),
-            scripts.join("\n").as_bytes(),
-        )
-        .map_err(ContentError::from)?;
+        install_script::record(destination, scripts).map_err(ContentError::from)?;
         Ok(InstalledFiles {
             receipt: Installation {
                 app_id,
@@ -1053,10 +1169,11 @@ impl Client {
             cancel.check()?;
             let build = self.build_of(selection).await?;
             let mut depots = build.prepare(&self.cm, cancel).await?;
-            // The manifests the build's pick read, kept under the build's
-            // revision.
             if platform == Platform::Mac
-                && let Some(mut picked) = self.build_choice.take(&build.revision())
+                && let Some(program) = mac_program(&app, &owned, branch)
+                && let Some(mut picked) = self
+                    .build_choice
+                    .take(&(build.revision(), program.to_owned()))
             {
                 for depot in &mut depots {
                     depot.picked = picked.remove(&(depot.depot_id, depot.manifest_id));
@@ -1067,6 +1184,7 @@ impl Client {
         let (servers, depots) = tokio::try_join!(servers, depots)?;
         Ok(PreparedInstall {
             name: app.name.clone(),
+            declared_script: app.install_script(platform),
             servers,
             depots,
         })
@@ -1078,6 +1196,7 @@ impl Client {
         &self,
         depot: &mut PreparedDepot,
         servers: &[ContentServer],
+        declared_script: Option<&str>,
         destination: &Path,
         transfer: &TransferContext<TransferProgress>,
         base: ProgressBase,
@@ -1119,16 +1238,21 @@ impl Client {
         let transfer = transfer.clone();
         let size = depot.estimated_bytes;
         self.content
-            .download_depot(&plan, cancel, move |progress: DownloadProgress| {
-                transfer.update(|status| {
-                    status.show(progress);
-                    status.completed_bytes += base.completed;
-                    status.total_bytes += base.total_estimate.saturating_sub(size);
-                    status.network_bytes += base.network;
-                    status.content_bytes += base.content_bytes;
-                    status.message.clone_from(&depot_label);
-                });
-            })
+            .download_for_app(
+                &plan,
+                declared_script,
+                cancel,
+                move |progress: DownloadProgress| {
+                    transfer.update(|status| {
+                        status.show(progress);
+                        status.completed_bytes += base.completed;
+                        status.total_bytes += base.total_estimate.saturating_sub(size);
+                        status.network_bytes += base.network;
+                        status.content_bytes += base.content_bytes;
+                        status.message.clone_from(&depot_label);
+                    });
+                },
+            )
             .await
             .map_err(Into::into)
     }

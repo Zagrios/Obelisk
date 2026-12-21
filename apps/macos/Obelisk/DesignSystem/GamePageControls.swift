@@ -207,8 +207,7 @@ struct GameMetrics {
     var playtime: String?
     var cloud: CloudIndicatorButton?
     var achievements: GameAchievementsModel
-    /// How the game runs on this Mac's chip, as other players measured it.
-    var estimate: PerformanceEstimates.Estimate?
+    var compatibility: GameCompatibilityButton?
 }
 
 /// A game page's metrics, under its launch button.
@@ -226,8 +225,8 @@ struct GameMetricsRow: View {
 
     /// Each level drops one more metric: an installed game's size, then the
     /// last played date, the playtime and the space a game needs, which matters
-    /// most before it is installed. The Cloud and achievement metrics are
-    /// controls and never leave.
+    /// most before it is installed. Cloud, ratings and achievements are
+    /// controls and stay visible.
     private func metricRow(dropping level: Int) -> some View {
         HStack(spacing: 2) {
             if let cloud = metrics.cloud { cloud }
@@ -252,9 +251,7 @@ struct GameMetricsRow: View {
                     Text(playtime)
                 }
             }
-            if level < 3, let estimate = metrics.estimate, let fps = estimate.fpsMedian {
-                GameExpectedFPSButton(estimate: estimate, fps: fps)
-            }
+            if let compatibility = metrics.compatibility { compatibility }
             GameAchievementsButton(model: metrics.achievements)
             // An installed game's size moves last, where it leaves first.
             if metrics.isInstalled, level < 1, let size = metrics.size {
@@ -270,29 +267,22 @@ struct GameMetricsRow: View {
     }
 }
 
-/// The frame rate other players measured on this Mac's chip, or on the
-/// nearest weaker one. It opens the game's page on getobelisk.app, with
-/// every chip's numbers.
-struct GameExpectedFPSButton: View {
-    let estimate: PerformanceEstimates.Estimate
-    let fps: Double
+/// The list is available even before the first vote or the player's first run.
+struct GameCompatibilityButton: View {
+    let game: RatedGame
+    let name: String
+    let ratings: CompatibilityRatings
+    var installation: RatingInstallation?
     @State private var isHovered = false
-    @Environment(\.openURL) private var openURL
-
-    private var value: String {
-        let rate = String(Int(fps.rounded()))
-        guard estimate.measuredOn != MacHardware.current.chip else {
-            return L10n.string("ui.game.metric.expected_fps_value", rate)
-        }
-        let name = estimate.measuredOn
-        let chip = name.hasPrefix("Apple ") ? String(name.dropFirst("Apple ".count)) : name
-        return L10n.string("ui.game.metric.expected_fps_value_other_chip", rate, chip)
-    }
 
     var body: some View {
-        Button { estimate.page.map { openURL($0) } } label: {
-            GameMetricLabel(caption: L10n.string("ui.game.metric.expected_fps"), isHighlighted: isHovered) {
-                GameMetricSymbol(name: "gauge.with.needle")
+        let score = ratings.scores[game]
+        let value = score?.value ?? (ratings.tableState == .available ? L10n.string("ui.rating.empty") : "—")
+        Button {
+            ratings.showReviews(game, name: name, installation: installation)
+        } label: {
+            GameMetricLabel(caption: L10n.string("ui.rating.compatibility"), isHighlighted: isHovered) {
+                GameMetricSymbol(name: "star.fill", fillFraction: score.map { $0.rating / 5 } ?? 1)
             } value: {
                 Text(value).monospacedDigit()
             }
@@ -300,10 +290,10 @@ struct GameExpectedFPSButton: View {
         .obeliskButtonStyle(.plain)
         .onHover { isHovered = $0 }
         .fixedSize()
-        .accessibilityLabel(L10n.string("ui.game.metric.expected_fps"))
+        .accessibilityLabel(L10n.string("ui.rating.compatibility"))
         .accessibilityValue(value)
-        .accessibilityIdentifier("game-expected-fps")
-        .help(L10n.string("ui.game.metric.expected_fps_help", String(estimate.sessions), estimate.measuredOn))
+        .accessibilityIdentifier("game-compatibility")
+        .help(score.map { L10n.string("ui.rating.count", $0.count) } ?? L10n.string("ui.rating.list"))
     }
 }
 
@@ -364,12 +354,26 @@ extension GameMetricLabel where Icon == EmptyView {
 struct GameMetricSymbol: View {
     let name: String
     var isWarning = false
+    var fillFraction: Double = 1
 
     var body: some View {
-        Image(systemName: name)
+        symbol
             .font(.system(size: 18, weight: .regular))
             .foregroundStyle(isWarning ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
             .frame(width: 26, height: 26)
+    }
+
+    @ViewBuilder private var symbol: some View {
+        let image = Image(systemName: name)
+        if fillFraction < 1 {
+            // Mask the glyph before adding the fixed space around it.
+            image.mask {
+                Rectangle().opacity(0.24)
+                    .overlay { Rectangle().scaleEffect(x: fillFraction, y: 1, anchor: .leading) }
+            }
+        } else {
+            image
+        }
     }
 }
 

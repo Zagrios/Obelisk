@@ -47,6 +47,8 @@ final class SteamModel {
     /// page keeps its switch while the details load again.
     @ObservationIgnored private var bothBuildGames: Set<SteamGames.GameID> = []
     let achievements = GameAchievementsModel(storeID: LibrarySection.steam.rawValue, describe: SteamModel.message)
+    /// The Workshop items of the game on the page.
+    let workshop = SteamWorkshopModel()
     private(set) var news: [SteamNews] = []
     private(set) var isLoadingDetails = false
     private(set) var isLoadingNews = false
@@ -120,7 +122,13 @@ final class SteamModel {
     @ObservationIgnored private var friendsTask: Task<Void, Never>?
     /// The connected account; observed because `isConnected` derives from it.
     private var sessionCredentials: SteamCredentials?
-    @ObservationIgnored private var wakeObserver: SystemWakeObservation?
+    @ObservationIgnored private var connections: ConnectionObservation?
+    /// Only these interrupted reads may resume after an outage. Passwords
+    /// and Steam Guard submissions are never replayed.
+    private enum Interrupted { case restoration, qr, poll, session, library }
+    @ObservationIgnored private var route = 0
+    @ObservationIgnored private var interrupted: (read: Interrupted, route: Int)?
+    @ObservationIgnored private var libraryError: String?
     @ObservationIgnored private var connectionTask: Task<any SteamSessionProtocol, Error>?
     @ObservationIgnored private var pollingActive = false
     /// The Game session last seen, to tell when one ends.
@@ -189,7 +197,9 @@ final class SteamModel {
         // The chat has no session yet: the session signs in showing the status.
         self.onlineStatus.follow(self.chat) { $0.setStatus($1) }
         self.onlineStatus.follow(gameSessions) { $0.setStatus($1) }
-        wakeObserver = SystemWakeObservation { [weak self] in
+        connections = ConnectionObservation(onNetworkReturn: { [weak self] in
+            Task { @MainActor [weak self] in self?.networkReturned() }
+        }) { [weak self] in
             Task { @MainActor [weak self] in self?.retryFriends() }
         }
         installations.selection = { [weak self] in self?.installationSelection }
@@ -198,6 +208,19 @@ final class SteamModel {
         invitations.friendMayPlay = { [weak self] in self?.friendMayPlay($0, $1) ?? true }
         invitations.onReceived = { [weak self] in self?.announce($0) }
         invitations.onGone = { [weak self] in self?.notifier?.withdraw($0) }
+        workshop.describer = { error in Self.message(error) }
+        workshop.itemsLoader = { [weak self] appId in
+            guard let self else { throw SteamError.Failure(reason: "backend.steam.runtime.invalidSession") }
+            return try await self.loadWorkshopItems(appId)
+        }
+        workshop.snapshotReader = { [weak self] in self?.workshopSnapshot() ?? .empty }
+        workshop.snapshotWaiter = { [weak self] revision in await self?.workshopChanged(after: revision) ?? .empty }
+        workshop.installer = { [weak self] appId, itemId in self?.workshopInstall(appId: appId, itemId: itemId) }
+        workshop.canceller = { [weak self] in self?.workshopCancelDownload() }
+        workshop.remover = { [weak self] appId, itemId in
+            guard let self else { return }
+            try self.workshopRemove(appId: appId, itemId: itemId)
+        }
         observeGameSessions()
     }
 
@@ -273,15 +296,15 @@ final class SteamModel {
     func start(signIn: Bool = true) async {
         if restoration == nil {
             isRestoring = true
-            restoration = Task { await restore() }
+            restoration = Task { [generation] in await restore(generation: generation) }
         }
         guard await restoration?.value == true, signIn, !offeredSignIn else { return }
         offeredSignIn = true
-        if !isConnected { beginQR() }
+        if canOfferQR { offerQR() }
     }
 
-    private func restore() async -> Bool {
-        let current = generation
+    private func restore(generation current: Int) async -> Bool {
+        guard current == generation, !retired else { return false }
         do {
             if let credentials = try await keychain.load() {
                 guard current == generation else { return false }
@@ -322,10 +345,10 @@ final class SteamModel {
         if shown { libraryArtwork.show(artwork) }
     }
 
-    func beginQR() {
-        guard !isConnected && !isRestoring && !isConnecting && !retired else { return }
+    /// Retire the previous challenge before starting another sign-in.
+    /// Late poll results belong to the previous generation.
+    private func resetChallenge() {
         generation += 1
-        let current = generation
         loginTask?.cancel()
         login = nil
         qrError = nil
@@ -334,37 +357,49 @@ final class SteamModel {
         isSubmittingCredentials = false
         isSubmittingGuard = false
         pollingActive = false
-        loginTask = Task {
+    }
+
+    private var canOfferQR: Bool { !isConnected && !isRestoring && !isConnecting && !retired }
+
+    /// An explicit QR refresh replaces a saved session's pending retry.
+    func beginQR() {
+        guard canOfferQR else { return }
+        interrupted = nil
+        offerQR()
+    }
+
+    private func offerQR() {
+        resetChallenge()
+        let current = generation
+        loginTask = Task { [route] in
             do {
                 let request = try await beginLogin(.qr)
                 guard current == generation && !Task.isCancelled else { return }
                 login = request
-                await poll(request, generation: current)
+                startPolling(request)
             } catch {
                 guard current == generation && !Task.isCancelled else { return }
                 qrError = Self.message(error)
+                retryAfterOutage(.qr, on: route, error: error)
             }
         }
     }
 
     func signIn(account: String, password: String) {
         guard !isConnecting && !isSubmittingCredentials && !isRestoring else { return }
-        generation += 1
+        interrupted = nil
+        resetChallenge()
         let current = generation
-        loginTask?.cancel()
-        login = nil
-        challenge = nil
         errorMessage = nil
         isCredentialChallenge = true
         isSubmittingCredentials = true
-        pollingActive = false
         loginTask = Task {
             do {
                 let request = try await beginLogin(.credentials(account: account, password: password))
                 guard current == generation && !Task.isCancelled else { return }
                 login = request
                 isSubmittingCredentials = false
-                await poll(request, generation: current)
+                startPolling(request)
             } catch {
                 guard current == generation && !Task.isCancelled else { return }
                 isSubmittingCredentials = false
@@ -387,7 +422,7 @@ final class SteamModel {
                 guard current == generation && !isConnected else { return }
                 isSubmittingGuard = false
                 // Keep an in-flight poll: it may already be receiving the tokens.
-                if !pollingActive { loginTask = Task { await poll(login, generation: current) } }
+                startPolling(login)
             } catch {
                 guard current == generation && !isConnected else { return }
                 isSubmittingGuard = false
@@ -396,26 +431,43 @@ final class SteamModel {
         }
     }
 
-    private func poll(_ request: any SteamLoginProtocol, generation current: Int) async {
+    private func startPolling(_ request: any SteamLoginProtocol) {
+        guard !pollingActive else { return }
+        if interrupted?.read == .poll { interrupted = nil }
         pollingActive = true
+        loginTask = Task { [generation] in await poll(request, generation: generation) }
+    }
+
+    private func poll(_ request: any SteamLoginProtocol, generation current: Int) async {
+        var polledOn = route
         defer { if current == generation { pollingActive = false } }
         do {
-            var initial = true
+            var lostPoll = false
             while current == generation && !Task.isCancelled {
                 let snapshot = await request.challenge()
                 guard current == generation && !Task.isCancelled else { return }
-                challenge = snapshot
-                if initial {
+                if challenge == nil {
                     let methods = snapshot.confirmations.map(\.kind)
                     guardKind = methods.contains(.deviceConfirmation) ? .deviceConfirmation
                         : methods.contains(.deviceCode) ? .deviceCode
                         : methods.contains(.emailCode) ? .emailCode
                         : methods.contains(.emailConfirmation) ? .emailConfirmation : .none
-                    initial = false
                 }
+                challenge = snapshot
                 try await Task.sleep(for: .milliseconds(max(snapshot.pollIntervalMs, 1000)))
                 guard current == generation && !Task.isCancelled else { return }
-                if let credentials = try await request.poll() {
+                polledOn = route
+                // A lost status reply does not invalidate Steam's challenge.
+                // Retry once at the usual interval, even if the Mac stayed online.
+                let credentials: SteamCredentials?
+                do {
+                    credentials = try await request.poll()
+                    lostPoll = false
+                } catch where !lostPoll && Self.interruptedByNetwork(error) {
+                    lostPoll = true
+                    continue
+                }
+                if let credentials {
                     guard current == generation && !Task.isCancelled else { return }
                     await connect(credentials, generation: current, persist: rememberSession)
                     if current == generation && !isConnected && !Task.isCancelled { beginQR() }
@@ -428,6 +480,9 @@ final class SteamModel {
             guard current == generation && !Task.isCancelled else { return }
             if isCredentialChallenge { errorMessage = Self.message(error) }
             else { qrError = Self.message(error) }
+            // The phone can approve a QR code while this Mac is offline,
+            // before a poll has reported any interaction.
+            retryAfterOutage(.poll, on: polledOn, error: error)
         }
     }
 
@@ -441,6 +496,7 @@ final class SteamModel {
             return
         }
         isConnecting = true
+        let startedOn = route
         do {
             let connector = connectSession
             let status = onlineStatus.status
@@ -472,6 +528,9 @@ final class SteamModel {
                 libraryArtwork.reset()
             }
             session = connected
+            interrupted = nil
+            libraryError = nil
+            isLoadingGames = false
             transport = 0
             sessionCredentials = credentials
             displayName = nil
@@ -482,6 +541,8 @@ final class SteamModel {
             // The player changed it while the session signed in.
             if onlineStatus.status != status { chat.setStatus(onlineStatus.status) }
             invitations.connect(connected, account: credentials.steamId)
+            workshop.close()
+            if let game = selectedGame { workshop.open(game.appId) }
             followGameSession(account: credentials.steamId)
             observeFriends(connected, generation: current)
             login = nil
@@ -510,6 +571,9 @@ final class SteamModel {
             guard current == generation && !Task.isCancelled else { return }
             isConnecting = false
             errorMessage = Self.message(error)
+            if isRestoring, !persist {
+                retryAfterOutage(.restoration, on: startedOn, error: error)
+            }
             // Steam refuses the saved session for good: it goes, as nothing
             // restores it, and its slot then holds nothing.
             guard !persist, case SteamError.AuthenticationRequired = error else { return }
@@ -596,13 +660,17 @@ final class SteamModel {
 
     private func reloadGames(_ session: any SteamSessionProtocol, generation current: Int) async {
         let transport = self.transport
-        guard current == generation && transport != nil && !Task.isCancelled else { return }
+        guard current == generation && transport != nil && !Task.isCancelled && !isLoadingGames else { return }
+        let startedOn = route
+        if interrupted?.read == .library { interrupted = nil }
         libraryArtwork.cancel()
         isLoadingGames = true
         do {
             let loaded = try await session.games()
             guard current == generation && self.transport == transport else { return }
             library.show(loaded)
+            if errorMessage == libraryError { errorMessage = nil }
+            libraryError = nil
             if let selected = selectedGame, let updated = loaded.first(where: { $0.appId == selected.appId }) {
                 selectedGame = updated
             }
@@ -612,7 +680,9 @@ final class SteamModel {
         } catch {
             guard current == generation && self.transport == transport else { return }
             isLoadingGames = false
-            errorMessage = Self.message(error)
+            libraryError = Self.message(error)
+            errorMessage = libraryError
+            retryAfterOutage(.library, on: startedOn, error: error)
         }
         guard current == generation && self.transport == transport && !Task.isCancelled else { return }
         reloadProfile(session, generation: current)
@@ -736,11 +806,59 @@ final class SteamModel {
         isFriendsPresented = false
     }
 
-    /// The player's retry, or the Mac's wake, asks the session to connect
-    /// again: only these restart a reconnection that gave up. The session
-    /// decides whether it may, and its next state shows it.
+    private func networkReturned() {
+        route += 1
+        resumeInterruptedRead()
+    }
+
+    /// The network may already have returned when the old call times out.
+    /// Let the call finish before retrying. Prefer the saved session over
+    /// the fallback QR code until the player has scanned it.
+    private func retryAfterOutage(_ read: Interrupted, on previous: Int, error: Error) {
+        guard Self.interruptedByNetwork(error) else { return }
+        if interrupted == nil || (read == .poll && challenge?.remoteInteraction == true) {
+            interrupted = (read, previous)
+        }
+        if previous != route {
+            Task { [weak self] in self?.resumeInterruptedRead() }
+        }
+    }
+
+    /// A path coming back must not interrupt a working session, an ongoing
+    /// reconnect, or a new sign-in. Consume each recovery once.
+    private func resumeInterruptedRead() {
+        guard !retired, !isRestoring, !isConnecting,
+              let retry = interrupted, retry.route != route,
+              !isCredentialChallenge || retry.read == .poll else { return }
+        interrupted = nil
+        switch retry.read {
+        case .restoration:
+            // An unscanned fallback QR can coexist with an offline saved
+            // session. Once scanned, the player's sign-in takes precedence.
+            guard !isConnected, keychain.isHeld == true, challenge?.remoteInteraction != true else { return }
+            resetChallenge()
+            isRestoring = true
+            restoration = Task { [generation] in await restore(generation: generation) }
+            if offeredSignIn {
+                offeredSignIn = false
+                Task { await start() }
+            }
+        case .qr: beginQR()
+        case .poll:
+            guard !isConnected, let login else { return }
+            if isCredentialChallenge { errorMessage = nil }
+            else { qrError = nil }
+            startPolling(login)
+        case .session: retryFriends()
+        case .library: refresh()
+        }
+    }
+
+    /// The player's retry, a wake or a returned network. The session
+    /// decides whether it may reconnect, and its next state shows it.
     func retryFriends() {
         guard isConnected, let session else { return }
+        if interrupted?.read == .session { interrupted = nil }
         session.reconnect()
     }
 
@@ -786,6 +904,8 @@ final class SteamModel {
         switch snapshot.connection {
         case .loading, .ready, .error:
             guard snapshot.transport != transport else { return }
+            interrupted = nil
+            isLoadingGames = false
             let reconnected = snapshot.transport
             transport = reconnected
             libraryArtwork.cancel()
@@ -798,6 +918,8 @@ final class SteamModel {
                 if self.selectedGame != nil { self.reloadDetails() }
             }
         case .disconnected, .unreachable, .authenticationRequired, .stopped:
+            interrupted = snapshot.connection == .unreachable ? (.session, route) : nil
+            isLoadingGames = false
             guard transport != nil else { return }
             transport = nil
             libraryArtwork.cancel()
@@ -854,11 +976,14 @@ final class SteamModel {
     }
 
     func signOut() {
+        interrupted = nil
+        libraryError = nil
         library.forget()
         libraryArtwork.reset()
         rosetta.connect(accountId: nil)
         installations.signedOut()
         cloud.signedOut()
+        workshop.close()
         generation += 1
         detailGeneration += 1
         stopFriends()
@@ -918,6 +1043,7 @@ final class SteamModel {
         detailsError = nil
         newsError = nil
         isLoadingNews = true
+        workshop.open(game.appId)
         detailGeneration += 1
         let request = detailGeneration
         let current = generation
@@ -1054,6 +1180,44 @@ final class SteamModel {
         details = nil
         versionBytes = [:]
         news = []
+        workshop.close()
+    }
+
+    /// The Workshop items the account subscribes to of `appId`.
+    private func loadWorkshopItems(_ appId: UInt32) async throws -> [WorkshopItemInfo] {
+        guard let session, transport != nil else {
+            throw SteamError.Failure(reason: "backend.steam.runtime.invalidSession")
+        }
+        return try await session.workshopItems(appId: appId)
+    }
+
+    /// The library's Workshop folder, where downloaded items live.
+    private var workshopDirectory: String { directory.appending(path: "SteamWorkshop").path }
+
+    func workshopSnapshot() -> WorkshopSnapshot {
+        guard let session, transport != nil else { return .empty }
+        return session.workshopSnapshot(directory: workshopDirectory)
+    }
+
+    func workshopChanged(after revision: UInt64) async -> WorkshopSnapshot {
+        guard let session, transport != nil else { return .empty }
+        return await session.workshopChanged(after: revision, directory: workshopDirectory)
+    }
+
+    private func workshopInstall(appId: UInt32, itemId: UInt64) {
+        guard let session, transport != nil else { return }
+        session.workshopInstall(appId: appId, itemId: itemId, directory: workshopDirectory)
+    }
+
+    private func workshopCancelDownload() {
+        session?.workshopCancel()
+    }
+
+    private func workshopRemove(appId: UInt32, itemId: UInt64) throws {
+        guard let session, transport != nil else {
+            throw SteamError.Failure(reason: "backend.steam.runtime.invalidSession")
+        }
+        try session.workshopRemove(appId: appId, itemId: itemId, directory: workshopDirectory)
     }
 
     /// Cookies that sign Steam's sites in as the connected account, as the
@@ -1121,6 +1285,11 @@ final class SteamModel {
             return didNotAnswer(reason) ? NetworkPath.blocked(message) : message
         }
         return error.localizedDescription
+    }
+
+    private static func interruptedByNetwork(_ error: Error) -> Bool {
+        guard case let SteamError.Failure(reason) = error else { return false }
+        return didNotAnswer(reason) || LocalizedStrings.key(of: reason) == "backend.steam.cm.disconnected"
     }
 
     /// Whether `reason` says a Steam service did not answer.

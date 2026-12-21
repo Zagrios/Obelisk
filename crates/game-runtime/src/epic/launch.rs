@@ -1,18 +1,20 @@
 //! An Epic launch: its own Epic session from a one-use exchange code, EGS
 //! Cloud, the launch plan and its ownership token, and Epic presence.
-use super::session as cloud_session;
-use super::*;
+use super::{Configuration, Epic, Error, Result, Snapshot, Target, session as cloud_session};
+use crate::cloud::{Control, Phase as CloudPhase};
 use crate::launch_shell::{ArgumentFile, Request, Started};
 use crate::supervisor::{
-    Error as Core,
+    Error as Core, Phase,
     architecture::Architecture,
     session::{self as lifecycle, LaunchCloud, Opening, Prepared, Session, Shown},
 };
+use crate::wine::EpicRelaunch;
 use epic_kit::{client::LaunchPlan, friends::Activity};
 use obelisk_core::OnlineStatus;
 use std::{
     io::{Read, Write},
     path::Path,
+    sync::Arc,
 };
 
 /// The Epic services a launch uses. Tests replace them.
@@ -99,6 +101,7 @@ pub(crate) struct Launch<S: Services = epic_kit::client::Client> {
 /// Keeps the launch plan's ownership token until the game exits.
 pub(crate) struct Host {
     _ownership: Option<tempfile::TempDir>,
+    relaunch: Option<EpicRelaunch>,
 }
 
 impl<S: Services> Launch<S> {
@@ -173,12 +176,23 @@ impl<S: Services> lifecycle::Launch for Launch<S> {
         target: &Target,
         _: Option<&Box<dyn LaunchCloud<Error>>>,
     ) -> Result<Prepared<Host>> {
-        Ok(self.request.prepared(
+        let mut prepared = self.request.prepared(
             Host {
                 _ownership: self.ownership.take(),
+                relaunch: None,
             },
             target,
-        ))
+        );
+        prepared.host.relaunch = EpicRelaunch::prepare(
+            self.request.wine.as_ref(),
+            &self.request.config.app_name,
+            &mut prepared.environment,
+        )?;
+        Ok(prepared)
+    }
+
+    fn relaunch_requested(&self, host: &Host) -> bool {
+        host.relaunch.as_ref().is_some_and(EpicRelaunch::requested)
     }
 
     fn running(&self, _: &Arc<Host>, _: u32) -> lifecycle::Publish {

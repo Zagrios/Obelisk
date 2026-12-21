@@ -250,6 +250,13 @@ typedef void (*UniffiCallbackInterfaceCredentialSaveMethod0)(uint64_t, void* _No
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_RUNTIME_LOG_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_RUNTIME_LOG_METHOD0
+typedef void (*UniffiCallbackInterfaceRuntimeLogMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_CREDENTIAL_SAVE
 #define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_CREDENTIAL_SAVE
 typedef struct UniffiVTableCallbackInterfaceCredentialSave {
@@ -258,6 +265,95 @@ typedef struct UniffiVTableCallbackInterfaceCredentialSave {
     UniffiCallbackInterfaceCredentialSaveMethod0 _Nonnull save;
 } UniffiVTableCallbackInterfaceCredentialSave;
 
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_RUNTIME_LOG
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_RUNTIME_LOG
+typedef struct UniffiVTableCallbackInterfaceRuntimeLog {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceRuntimeLogMethod0 _Nonnull write;
+} UniffiVTableCallbackInterfaceRuntimeLog;
+
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_CLONE_ADDEDPROGRAMS
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_CLONE_ADDEDPROGRAMS
+uint64_t uniffi_obelisk_bridge_fn_clone_addedprograms(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FREE_ADDEDPROGRAMS
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FREE_ADDEDPROGRAMS
+void uniffi_obelisk_bridge_fn_free_addedprograms(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_CONSTRUCTOR_ADDEDPROGRAMS_NEW
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_CONSTRUCTOR_ADDEDPROGRAMS_NEW
+uint64_t uniffi_obelisk_bridge_fn_constructor_addedprograms_new(uint64_t sessions, RustBuffer locations, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_ADD
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_ADD
+uint64_t uniffi_obelisk_bridge_fn_method_addedprograms_add(uint64_t ptr, RustBuffer path, RustBuffer title, RustBuffer role
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_CANCEL
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_CANCEL
+void uniffi_obelisk_bridge_fn_method_addedprograms_cancel(uint64_t ptr, RustBuffer id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_CHANGED
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_CHANGED
+uint64_t uniffi_obelisk_bridge_fn_method_addedprograms_changed(uint64_t ptr, uint64_t after
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_CHOOSE
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_CHOOSE
+uint64_t uniffi_obelisk_bridge_fn_method_addedprograms_choose(uint64_t ptr, RustBuffer id, RustBuffer program, RustBuffer arguments
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_DRIVE
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_DRIVE
+RustBuffer uniffi_obelisk_bridge_fn_method_addedprograms_drive(uint64_t ptr, RustBuffer id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_LAUNCH
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_LAUNCH
+void uniffi_obelisk_bridge_fn_method_addedprograms_launch(uint64_t ptr, RustBuffer id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_LAUNCH_SETTINGS
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_LAUNCH_SETTINGS
+uint64_t uniffi_obelisk_bridge_fn_method_addedprograms_launch_settings(uint64_t ptr, RustBuffer id
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_PICK
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_PICK
+uint64_t uniffi_obelisk_bridge_fn_method_addedprograms_pick(uint64_t ptr, RustBuffer path
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_REMOVE
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_REMOVE
+uint64_t uniffi_obelisk_bridge_fn_method_addedprograms_remove(uint64_t ptr, RustBuffer id
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_RENAME
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_RENAME
+uint64_t uniffi_obelisk_bridge_fn_method_addedprograms_rename(uint64_t ptr, RustBuffer id, RustBuffer title
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_SET_ARTWORK
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_SET_ARTWORK
+uint64_t uniffi_obelisk_bridge_fn_method_addedprograms_set_artwork(uint64_t ptr, RustBuffer id, RustBuffer artwork, RustBuffer image
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_SET_LAUNCH_SETTINGS
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_SET_LAUNCH_SETTINGS
+uint64_t uniffi_obelisk_bridge_fn_method_addedprograms_set_launch_settings(uint64_t ptr, RustBuffer id, RustBuffer choices
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_STATE
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_ADDEDPROGRAMS_STATE
+RustBuffer uniffi_obelisk_bridge_fn_method_addedprograms_state(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_CLONE_CREDENTIALSAVE
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_CLONE_CREDENTIALSAVE
@@ -277,6 +373,26 @@ void uniffi_obelisk_bridge_fn_init_callback_vtable_credentialsave(const UniffiVT
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_CREDENTIALSAVE_SAVE
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_CREDENTIALSAVE_SAVE
 void uniffi_obelisk_bridge_fn_method_credentialsave_save(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_CLONE_RUNTIMELOG
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_CLONE_RUNTIMELOG
+uint64_t uniffi_obelisk_bridge_fn_clone_runtimelog(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FREE_RUNTIMELOG
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FREE_RUNTIMELOG
+void uniffi_obelisk_bridge_fn_free_runtimelog(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_INIT_CALLBACK_VTABLE_RUNTIMELOG
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_INIT_CALLBACK_VTABLE_RUNTIMELOG
+void uniffi_obelisk_bridge_fn_init_callback_vtable_runtimelog(const UniffiVTableCallbackInterfaceRuntimeLog* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_RUNTIMELOG_WRITE
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_RUNTIMELOG_WRITE
+void uniffi_obelisk_bridge_fn_method_runtimelog_write(uint64_t ptr, RustBuffer message, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_CLONE_DOWNLOADS
@@ -776,6 +892,36 @@ uint64_t uniffi_obelisk_bridge_fn_method_steamsession_versions(uint64_t ptr, uin
 uint64_t uniffi_obelisk_bridge_fn_method_steamsession_web_cookies(uint64_t ptr
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_STEAMSESSION_WORKSHOP_CANCEL
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_STEAMSESSION_WORKSHOP_CANCEL
+void uniffi_obelisk_bridge_fn_method_steamsession_workshop_cancel(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_STEAMSESSION_WORKSHOP_CHANGED
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_STEAMSESSION_WORKSHOP_CHANGED
+uint64_t uniffi_obelisk_bridge_fn_method_steamsession_workshop_changed(uint64_t ptr, uint64_t after, RustBuffer directory
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_STEAMSESSION_WORKSHOP_INSTALL
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_STEAMSESSION_WORKSHOP_INSTALL
+void uniffi_obelisk_bridge_fn_method_steamsession_workshop_install(uint64_t ptr, uint32_t app_id, uint64_t item_id, RustBuffer directory, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_STEAMSESSION_WORKSHOP_ITEMS
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_STEAMSESSION_WORKSHOP_ITEMS
+uint64_t uniffi_obelisk_bridge_fn_method_steamsession_workshop_items(uint64_t ptr, uint32_t app_id
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_STEAMSESSION_WORKSHOP_REMOVE
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_STEAMSESSION_WORKSHOP_REMOVE
+void uniffi_obelisk_bridge_fn_method_steamsession_workshop_remove(uint64_t ptr, uint32_t app_id, uint64_t item_id, RustBuffer directory, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_STEAMSESSION_WORKSHOP_SNAPSHOT
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_STEAMSESSION_WORKSHOP_SNAPSHOT
+RustBuffer uniffi_obelisk_bridge_fn_method_steamsession_workshop_snapshot(uint64_t ptr, RustBuffer directory, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_STEAMSESSION_ACK
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_STEAMSESSION_ACK
 uint64_t uniffi_obelisk_bridge_fn_method_steamsession_ack(uint64_t ptr, uint64_t friend_steam_id, uint32_t timestamp
@@ -1137,6 +1283,11 @@ RustBuffer uniffi_obelisk_bridge_fn_method_xboxsignin_user_agent(uint64_t ptr, R
 RustBuffer uniffi_obelisk_bridge_fn_func_diagnostic_files(RustBuffer locations, RustBuffer subject, RustBuffer now, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_SET_RUNTIME_LOG
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_SET_RUNTIME_LOG
+void uniffi_obelisk_bridge_fn_func_set_runtime_log(uint64_t log, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_WITHOUT_METAL_HUD_FRAMES
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_FUNC_WITHOUT_METAL_HUD_FRAMES
 RustBuffer uniffi_obelisk_bridge_fn_func_without_metal_hud_frames(RustBuffer text, RustCallStatus *_Nonnull out_status
@@ -1490,6 +1641,12 @@ uint16_t uniffi_obelisk_bridge_checksum_func_diagnostic_files(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_SET_RUNTIME_LOG
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_SET_RUNTIME_LOG
+uint16_t uniffi_obelisk_bridge_checksum_func_set_runtime_log(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_WITHOUT_METAL_HUD_FRAMES
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_FUNC_WITHOUT_METAL_HUD_FRAMES
 uint16_t uniffi_obelisk_bridge_checksum_func_without_metal_hud_frames(void
@@ -1592,9 +1749,93 @@ uint16_t uniffi_obelisk_bridge_checksum_func_steam_chat_invite(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_ADD
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_ADD
+uint16_t uniffi_obelisk_bridge_checksum_method_addedprograms_add(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_CANCEL
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_CANCEL
+uint16_t uniffi_obelisk_bridge_checksum_method_addedprograms_cancel(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_CHANGED
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_CHANGED
+uint16_t uniffi_obelisk_bridge_checksum_method_addedprograms_changed(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_CHOOSE
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_CHOOSE
+uint16_t uniffi_obelisk_bridge_checksum_method_addedprograms_choose(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_DRIVE
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_DRIVE
+uint16_t uniffi_obelisk_bridge_checksum_method_addedprograms_drive(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_LAUNCH
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_LAUNCH
+uint16_t uniffi_obelisk_bridge_checksum_method_addedprograms_launch(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_LAUNCH_SETTINGS
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_LAUNCH_SETTINGS
+uint16_t uniffi_obelisk_bridge_checksum_method_addedprograms_launch_settings(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_PICK
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_PICK
+uint16_t uniffi_obelisk_bridge_checksum_method_addedprograms_pick(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_REMOVE
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_REMOVE
+uint16_t uniffi_obelisk_bridge_checksum_method_addedprograms_remove(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_RENAME
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_RENAME
+uint16_t uniffi_obelisk_bridge_checksum_method_addedprograms_rename(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_SET_ARTWORK
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_SET_ARTWORK
+uint16_t uniffi_obelisk_bridge_checksum_method_addedprograms_set_artwork(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_SET_LAUNCH_SETTINGS
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_SET_LAUNCH_SETTINGS
+uint16_t uniffi_obelisk_bridge_checksum_method_addedprograms_set_launch_settings(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_STATE
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_ADDEDPROGRAMS_STATE
+uint16_t uniffi_obelisk_bridge_checksum_method_addedprograms_state(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_CREDENTIALSAVE_SAVE
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_CREDENTIALSAVE_SAVE
 uint16_t uniffi_obelisk_bridge_checksum_method_credentialsave_save(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_RUNTIMELOG_WRITE
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_RUNTIMELOG_WRITE
+uint16_t uniffi_obelisk_bridge_checksum_method_runtimelog_write(void
     
 );
 #endif
@@ -2054,6 +2295,42 @@ uint16_t uniffi_obelisk_bridge_checksum_method_steamsession_web_cookies(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_STEAMSESSION_WORKSHOP_CANCEL
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_STEAMSESSION_WORKSHOP_CANCEL
+uint16_t uniffi_obelisk_bridge_checksum_method_steamsession_workshop_cancel(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_STEAMSESSION_WORKSHOP_CHANGED
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_STEAMSESSION_WORKSHOP_CHANGED
+uint16_t uniffi_obelisk_bridge_checksum_method_steamsession_workshop_changed(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_STEAMSESSION_WORKSHOP_INSTALL
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_STEAMSESSION_WORKSHOP_INSTALL
+uint16_t uniffi_obelisk_bridge_checksum_method_steamsession_workshop_install(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_STEAMSESSION_WORKSHOP_ITEMS
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_STEAMSESSION_WORKSHOP_ITEMS
+uint16_t uniffi_obelisk_bridge_checksum_method_steamsession_workshop_items(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_STEAMSESSION_WORKSHOP_REMOVE
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_STEAMSESSION_WORKSHOP_REMOVE
+uint16_t uniffi_obelisk_bridge_checksum_method_steamsession_workshop_remove(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_STEAMSESSION_WORKSHOP_SNAPSHOT
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_STEAMSESSION_WORKSHOP_SNAPSHOT
+uint16_t uniffi_obelisk_bridge_checksum_method_steamsession_workshop_snapshot(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_STEAMSESSION_ACK
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_STEAMSESSION_ACK
 uint16_t uniffi_obelisk_bridge_checksum_method_steamsession_ack(void
@@ -2381,6 +2658,12 @@ uint16_t uniffi_obelisk_bridge_checksum_method_xboxsignin_posted(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_XBOXSIGNIN_USER_AGENT
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_XBOXSIGNIN_USER_AGENT
 uint16_t uniffi_obelisk_bridge_checksum_method_xboxsignin_user_agent(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_CONSTRUCTOR_ADDEDPROGRAMS_NEW
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_CONSTRUCTOR_ADDEDPROGRAMS_NEW
+uint16_t uniffi_obelisk_bridge_checksum_constructor_addedprograms_new(void
     
 );
 #endif

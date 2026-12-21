@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 struct GameAchievementsButton: View {
@@ -36,36 +35,28 @@ struct GameAchievementsView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 18) {
-                SheetHeader(title: L10n.string("ui.game.achievements.title"), subtitle: gameName, symbol: "trophy.fill",
-                            colors: TileColors.gold, close: { dismiss() },
-                            closeIdentifier: "\(model.storeID)-achievements-close")
-                if let fraction = model.fraction {
-                    HStack(spacing: 14) {
-                        Text(model.countText)
-                            .font(.system(size: 20, weight: .bold))
-                            .monospacedDigit()
-                        AchievementProgressBar(fraction: fraction)
-                        Text(fraction, format: .percent.precision(.fractionLength(0)).locale(L10n.locale))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 14)
-                    .modifier(GamePageCard(padding: 0))
-                    .accessibilityElement(children: .combine)
+        GameListSheet(title: L10n.string("ui.game.achievements.title"), subtitle: gameName, symbol: "trophy.fill",
+                      closeIdentifier: "\(model.storeID)-achievements-close", close: { dismiss() }) {
+            if let fraction = model.fraction {
+                HStack(spacing: 14) {
+                    Text(model.countText)
+                        .font(.system(size: 20, weight: .bold))
+                        .monospacedDigit()
+                    AchievementProgressBar(fraction: fraction)
+                    Text(fraction, format: .percent.precision(.fractionLength(0)).locale(L10n.locale))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
                 }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
+                .modifier(GamePageCard(padding: 0))
+                .accessibilityElement(children: .combine)
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 24)
-            .padding(.bottom, 18)
+        } content: {
             GameAchievementsList(model: model, retry: retry)
         }
         .frame(width: 580, height: 600)
-        .tint(ObeliskStyle.accent)
-        .background { AchievementSheetDismissal { dismiss() } }
     }
 }
 
@@ -171,50 +162,5 @@ struct GameAchievementsList: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// Keep the native sheet's keyboard/focus behavior, and consume clicks on its
-/// parent window so dismissing cannot also activate a control underneath it.
-private struct AchievementSheetDismissal: NSViewRepresentable {
-    let dismiss: () -> Void
-
-    func makeNSView(context: Context) -> OutsideClickView {
-        let view = OutsideClickView()
-        view.dismiss = dismiss
-        return view
-    }
-
-    func updateNSView(_ view: OutsideClickView, context: Context) {
-        view.dismiss = dismiss
-    }
-
-    static func dismantleNSView(_ view: OutsideClickView, coordinator: ()) {
-        view.stopMonitoring()
-    }
-
-    final class OutsideClickView: NSView {
-        var dismiss: (() -> Void)?
-        private var monitor: Any?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            stopMonitoring()
-            guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
-                let consumed = MainActor.assumeIsolated {
-                    guard let self, let sheet = self.window,
-                          let parent = sheet.sheetParent, event.window === parent else { return false }
-                    self.dismiss?()
-                    return true
-                }
-                return consumed ? nil : event
-            }
-        }
-
-        func stopMonitoring() {
-            if let monitor { NSEvent.removeMonitor(monitor) }
-            monitor = nil
-        }
     }
 }

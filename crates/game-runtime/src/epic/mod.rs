@@ -20,8 +20,10 @@ use std::{
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("backend.epic.cloud.session")]
+    #[error("backend.epic.session")]
     Session,
+    #[error("backend.epic.cloud.session")]
+    AccountMismatch,
     #[error("backend.epic.cloud.busy")]
     Busy,
     #[error("backend.epic.cloud.cancelled")]
@@ -121,6 +123,9 @@ impl record::Configuration for Configuration {
     }
     fn prefix(&self) -> Option<&Path> {
         self.prefix.as_deref()
+    }
+    fn note(&self) -> PathBuf {
+        crate::diagnostics::cloud_note(&self.home, crate::diagnostics::Game::Epic(&self.app_name))
     }
 }
 
@@ -242,6 +247,25 @@ impl crate::installations::Storefront for Epic {
     }
     fn transfer_name(game: &Store) -> String {
         game.app_name.clone()
+    }
+    fn recover(directory: &Path) -> Option<crate::installations::Receipt<Self>> {
+        let installed =
+            obelisk_core::installation::read_receipt::<epic_kit::client::Installation>(directory)
+                .ok()??;
+        if installed.catalog_item_id.is_empty() || installed.build_version.is_empty() {
+            return None;
+        }
+        crate::installations::Receipt::recovered(
+            directory,
+            Product {
+                namespace: installed.namespace,
+                catalog_item_id: installed.catalog_item_id,
+                app_name: installed.app_name,
+            },
+            installed.platform,
+            installed.total_bytes,
+            obelisk_core::Version::current(),
+        )
     }
     fn complete(receipt: &mut crate::installations::Receipt<Epic>) -> bool {
         if !receipt.product.catalog_item_id.is_empty() {

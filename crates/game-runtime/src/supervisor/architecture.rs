@@ -21,6 +21,11 @@ impl Architecture {
     pub fn preferred(binary: &Path) -> Result<Self, Error> {
         Self::from_slices(slices(binary)?)
     }
+    /// Whether this Mac runs it through Rosetta, which it then waits for:
+    /// an Intel program on Apple silicon.
+    pub fn translated(self) -> bool {
+        self == Self::Intel && cfg!(target_arch = "aarch64")
+    }
     /// The arm64 slice comes first. A Mac game that holds only a 64-bit
     /// Intel one runs through Rosetta, as Wine does; a 32-bit one has no
     /// slice to start.

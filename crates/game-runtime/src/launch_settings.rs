@@ -7,7 +7,7 @@
 //! Performance HUD over the game, and whether macOS's Game Mode comes on for
 //! it, on the engines that can keep it off. Only what differs from the
 //! profile is kept, one file per installation in Obelisk's library, named
-//! after the installation's folder as its Wine prefix is. It goes when the
+//! as its Wine prefix is. It goes when the
 //! installation is uninstalled, and a change applies from the game's next
 //! launch.
 //!
@@ -23,7 +23,7 @@
 //! screens change, so that each frame shows for about as many refreshes.
 use crate::{
     profile::{self, Profile},
-    wine::{Engine, Graphics, GraphicsOptions},
+    wine::{Engine, Graphics, GraphicsOptions, Install},
 };
 use obelisk_core::launch::LaunchTarget;
 use serde::{Deserialize, Serialize};
@@ -52,12 +52,20 @@ pub struct Settings {
     /// The program its profile starts instead of its publisher's, relative
     /// to the installation.
     pub executable: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) replace_only: Option<PathBuf>,
     /// Its installation's Easy Anti-Cheat bootstrapper, relative to it, which
     /// starts instead of a publisher's program the engine cannot run.
     pub bootstrapper: Option<String>,
     /// What its profile adds to the storefront's arguments, then the
     /// player's language for a game that reads it from its command line.
     pub profile_arguments: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) arguments_unless: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) hide_avx: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) processes: Option<profile::Processes>,
     /// What its player adds after those, split as typed. The game's log
     /// shows only these.
     pub arguments: Vec<String>,
@@ -112,7 +120,68 @@ impl Default for Settings {
     }
 }
 
+/// Filter the profile and player settings separately. Storefront arguments
+/// belong to the launch target and must never reach this function.
+fn rating_arguments(arguments: &[String]) -> Vec<String> {
+    // Keep in sync with readArguments on the website. Match anywhere in a
+    // token so that -flag=value and quoted options are covered too.
+    static PRIVATE_ARGUMENT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?i)auth|pass|token|secret|login|user|account|session|cookie|",
+            r"connect|server|address|email|ticket|epic|steam[-_]?id|credential|proxy|host|",
+            r"key(?:file|chain|id|value|$|[-_=:\s])|",
+            r"bearer|private|nickname|(?:^|[-+\s])(?:ip(?:addr)?|name|pwd)(?:$|[=:\s])|",
+            r"[@/\\\p{Cc}]|(?:[0-9]{1,3}\.){3}[0-9]{1,3}|::|(?:[0-9a-f]{1,4}:){2}|",
+            r"[0-9]{12,}|[0-9a-f]{8}-[0-9a-f]{4}-|[a-z0-9_]{32,}",
+        ))
+        .expect("valid rating argument blacklist")
+    });
+
+    let mut result = Vec::new();
+    let mut skip_value = false;
+    // Remove the entire option with its values, including multi-word values.
+    for group in arguments.chunk_by(|_, next| !next.starts_with(['-', '+'])) {
+        let private = group.iter().any(|arg| PRIVATE_ARGUMENT.is_match(arg));
+        if !private && !skip_value {
+            result.extend_from_slice(group);
+        }
+        // A standalone credential flag can have a value starting with '-'.
+        skip_value = private && group.len() == 1 && !group[0].contains(['=', ':', ' ']);
+    }
+    result
+}
+
 impl Settings {
+    pub(crate) fn rating_profile_arguments(&self) -> Vec<String> {
+        let mut arguments = rating_arguments(&self.profile_arguments);
+        // Rocket League's automatic language switch comes from the Mac's locale.
+        arguments.retain(|arg| !arg.starts_with("-language="));
+        arguments
+    }
+
+    pub(crate) fn rating_custom_arguments(&self) -> Vec<String> {
+        rating_arguments(&self.arguments)
+    }
+
+    /// Keep the raw command line out of the session. Filtered arguments travel separately.
+    pub(crate) fn rating_options(&self) -> Choices {
+        Choices {
+            arguments: None,
+            engine: Some(self.engine),
+            graphics: Some(self.graphics),
+            ray_tracing: Some(self.options.ray_tracing),
+            compatibility: self.compatibility,
+            render_percent: Some(self.render_percent),
+            metalfx_spatial: self.metalfx_spatial,
+            low_latency: self.low_latency,
+            emulate_modes: self.emulate_modes,
+            scroll_percent: Some(self.scroll_percent),
+            performance_hud: self.performance_hud,
+            game_mode: Some(self.game_mode),
+            frame_cap: self.frame_cap,
+        }
+    }
+
     /// Whether its backend takes `option` on its engine; none does in
     /// compatibility mode.
     pub(crate) fn takes(&self, option: GraphicsOption) -> bool {
@@ -122,16 +191,56 @@ impl Settings {
                 .is_some_and(|offer| offer.options.contains(&option))
     }
 
-    /// What starts for `target` inside `install`: `target`, or the program
-    /// the profile names instead, or the installation's Easy Anti-Cheat
-    /// bootstrapper when the engine cannot run `target`, with the same
-    /// arguments, in that program's folder; then the profile's arguments,
-    /// then the player's.
+    /// Resolve defaults for the session without retaining storefront arguments.
+    /// The report and the game receive the same group of profile switches.
+    pub(crate) fn prepare(&mut self, install: &Path, target: &LaunchTarget) -> LaunchTarget {
+        let defaults = self.defaults_for(target);
+        let prepared = self.launch(install, target, defaults);
+        if defaults.is_empty() {
+            self.profile_arguments.clear();
+        }
+        prepared
+    }
+
+    /// A storefront can issue a fresh target after preparation.
     pub(crate) fn started(&self, install: &Path, target: &LaunchTarget) -> LaunchTarget {
-        let instead = self.executable.as_ref().or_else(|| {
+        self.launch(install, target, self.defaults_for(target))
+    }
+
+    fn defaults_for(&self, target: &LaunchTarget) -> &[String] {
+        for switch in &self.arguments_unless {
+            if target.arguments.iter().chain(&self.arguments).any(|arg| {
+                let key = arg.split_once('=').map_or(arg.as_str(), |(key, _)| key);
+                key.eq_ignore_ascii_case(switch)
+            }) {
+                return &[];
+            }
+        }
+        &self.profile_arguments
+    }
+
+    fn replacement(&self, install: &Path, original: &Path) -> Option<&Path> {
+        let alternative = Path::new(self.executable.as_ref()?);
+        if let Some(expected) = &self.replace_only {
+            let root = install.canonicalize().ok()?;
+            if root.join(expected) != original
+                || !crate::pe::Program::installed(&root, alternative)?
+                    .machine()
+                    .runs_in_wine()
+            {
+                return None;
+            }
+        }
+        Some(alternative)
+    }
+
+    fn launch(&self, install: &Path, target: &LaunchTarget, defaults: &[String]) -> LaunchTarget {
+        let original = Path::new(&target.executable);
+        let instead = self.replacement(install, original).or_else(|| {
             self.bootstrapper
-                .as_ref()
-                .filter(|_| !self.engine.runs(Path::new(&target.executable)))
+                .as_deref()
+                .map(Path::new)
+                .filter(|_| !self.engine.runs(original))
         });
         let mut started = match instead {
             None => target.clone(),
@@ -149,10 +258,8 @@ impl Settings {
                 }
             }
         };
-        started
-            .arguments
-            .extend(self.profile_arguments.iter().cloned());
-        started.arguments.extend(self.arguments.iter().cloned());
+        started.arguments.extend_from_slice(defaults);
+        started.arguments.extend_from_slice(&self.arguments);
         started
     }
 }
@@ -216,21 +323,29 @@ fn game_mode() -> bool {
     true
 }
 
-/// The launch settings of the Windows installation of `game` in `install`,
+/// The launch settings of the Windows installation `install` of `game`,
 /// by its profile and the choices kept for it in Obelisk's `library`, for a
 /// player whose locale is `locale`, such as `it_IT`, on a screen that
 /// refreshes at `display_rate`. An installation without choices, or whose
-/// file cannot be read, runs as its profile says. It reads the installation's
-/// folders for Easy Anti-Cheat, so it blocks on a slow disk.
+/// file cannot be read, runs as its profile says; one pinned to an engine
+/// runs on it. It reads the installation's folders for Easy Anti-Cheat, so it
+/// blocks on a slow disk.
 pub fn of(
     library: &Path,
     game: profile::Game<'_>,
-    install: &Path,
+    install: Install<'_>,
     locale: Option<&str>,
     display_rate: Option<u32>,
 ) -> View {
-    let profile = profile::of(game, install);
-    View::new(game, &profile, load(library, install), locale, display_rate)
+    let profile = profile::of(game, install.folder());
+    View::new(
+        library,
+        game,
+        &profile,
+        load(library, game, install),
+        locale,
+        display_rate,
+    )
 }
 
 /// Keeps `choices` for that installation, without those its profile or its
@@ -241,26 +356,33 @@ pub fn of(
 pub fn choose(
     library: &Path,
     game: profile::Game<'_>,
-    install: &Path,
+    install: Install<'_>,
     locale: Option<&str>,
     display_rate: Option<u32>,
     choices: Choices,
 ) -> std::io::Result<View> {
-    let profile = profile::of(game, install);
-    let choices = choices.normalized(&profile);
+    let profile = profile::of(game, install.folder());
+    let choices = pinned(game, install, choices).normalized(&profile);
     save(library, install, &choices)?;
-    Ok(View::new(game, &profile, choices, locale, display_rate))
+    Ok(View::new(
+        library,
+        game,
+        &profile,
+        choices,
+        locale,
+        display_rate,
+    ))
 }
 
-/// The engine the Windows installation of `game` in `install` runs on from
+/// The engine the Windows installation `install` of `game` runs on from
 /// its next launch, as `of` gives it: its player's, else its profile's,
 /// reading no more of the profile than that engine takes. Only a game its
 /// table does not name has its installation read for Easy Anti-Cheat, which
 /// blocks on a slow disk.
-pub(crate) fn engine(library: &Path, game: profile::Game<'_>, install: &Path) -> Engine {
-    load(library, install)
+pub(crate) fn engine(library: &Path, game: profile::Game<'_>, install: Install<'_>) -> Engine {
+    load(library, game, install)
         .engine
-        .unwrap_or_else(|| profile::engine(game, install))
+        .unwrap_or_else(|| profile::engine(game, install.folder()))
 }
 
 /// What starts `game` in the player's language, `locale` such as `it_IT`,
@@ -392,7 +514,7 @@ pub struct GraphicsOffer {
 /// resolution, and its Wine renders through OpenGL too; the Linux engine's
 /// render servers take low input delay and a frame cap, and its Wine has
 /// Neptune's Direct3D alone.
-pub const ENGINES: [EngineOffer; 2] = [
+pub const ENGINES: [EngineOffer; 3] = [
     EngineOffer {
         engine: Engine::Rosetta,
         translator: Translator::Rosetta,
@@ -431,6 +553,20 @@ pub const ENGINES: [EngineOffer; 2] = [
         // wsd keeps the desktop at 640x480 pixels or more: on a Retina MacBook, below about 25 gives the same one.
         lowest_render_percent: Some(1),
         game_mode: true,
+        compatibility: false,
+        emulate_modes: false,
+    },
+    // Its runtime's DXMT reads the same DXMT_CONFIG and MetalFX variable as
+    // Voile's; a low-latency option is not known to reach it.
+    EngineOffer {
+        engine: Engine::Arm64,
+        translator: Translator::Fex,
+        graphics: &[GraphicsOffer {
+            graphics: Graphics::Dxmt,
+            options: &[GraphicsOption::MetalFxSpatial, GraphicsOption::FrameCap],
+        }],
+        lowest_render_percent: None,
+        game_mode: false,
         compatibility: false,
         emulate_modes: false,
     },
@@ -487,8 +623,15 @@ impl Choices {
                 .filter(|percent| SCROLL_PERCENTS.contains(percent))
                 .unwrap_or(NORMAL_SCROLL_PERCENT),
             executable: profile.executable.map(str::to_owned),
+            replace_only: profile.replace_only.map(PathBuf::from),
             bootstrapper: profile.bootstrapper.clone(),
             profile_arguments: profile.arguments.to_vec(),
+            arguments_unless: profile.arguments_unless.to_vec(),
+            hide_avx: profile.hide_avx && engine == Engine::Rosetta,
+            processes: profile
+                .processes
+                .filter(|_| engine == Engine::Rosetta)
+                .cloned(),
             arguments: crate::wine::command_line(self.arguments.as_deref().unwrap_or_default()),
             variables: profile.variables.clone(),
             dll_overrides: profile.dll_overrides.clone(),
@@ -579,38 +722,54 @@ fn default_options(profile: &Profile, engine: Engine, graphics: Graphics) -> Gra
 /// The folder of every installation's launch settings in Obelisk's library.
 const FOLDER: &str = "LaunchSettings";
 
-/// The launch settings file of the installation in `install`, in Obelisk's
+/// The launch settings file of the installation `install`, in Obelisk's
 /// `library`.
-fn file(library: &Path, install: &Path) -> Option<PathBuf> {
-    let mut name = install.file_name()?.to_owned();
+fn file(library: &Path, install: Install<'_>) -> Option<PathBuf> {
+    let mut name = install.name()?.to_owned();
     name.push(".json");
     Some(library.join(FOLDER).join(name))
 }
 
-/// The player's choices for the installation in `install`. An installation
-/// without any, or whose file cannot be read, has none.
-fn load(library: &Path, install: &Path) -> Choices {
-    file(library, install)
+/// The player's choices for the installation `install`, on the engine it is
+/// pinned to if it is. An installation without any, or whose file cannot be
+/// read, has none.
+fn load(library: &Path, game: profile::Game<'_>, install: Install<'_>) -> Choices {
+    let choices = file(library, install)
         .and_then(|file| fs::read(file).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    pinned(game, install, choices)
 }
 
-/// Keeps `choices` for the installation in `install`. No choice at all
-/// leaves no file.
-fn save(library: &Path, install: &Path, choices: &Choices) -> std::io::Result<()> {
+/// `choices` on the engine `install` is pinned to, when it is.
+fn pinned(game: profile::Game<'_>, install: Install<'_>, choices: Choices) -> Choices {
+    Choices {
+        engine: install.engine().or(choices.engine.filter(|engine| {
+            *engine != Engine::Arm64 || !matches!(game, profile::Game::Xbox { .. })
+        })),
+        ..choices
+    }
+}
+
+/// Keeps `choices` for the installation `install`, but for the engine of one
+/// pinned to it. No choice at all leaves no file.
+fn save(library: &Path, install: Install<'_>, choices: &Choices) -> std::io::Result<()> {
     let Some(file) = file(library, install) else {
         return Err(std::io::ErrorKind::InvalidInput.into());
+    };
+    let choices = Choices {
+        engine: choices.engine.filter(|_| install.engine().is_none()),
+        ..choices.clone()
     };
     if choices.is_empty() {
         return remove(library, install);
     }
     fs::create_dir_all(library.join(FOLDER))?;
-    obelisk_core::write_atomic(&file, &serde_json::to_vec_pretty(choices)?)
+    obelisk_core::write_atomic(&file, &serde_json::to_vec_pretty(&choices)?)
 }
 
-/// Forgets the choices for the uninstalled installation in `install`.
-pub fn remove(library: &Path, install: &Path) -> std::io::Result<()> {
+/// Forgets the choices for the uninstalled installation `install`.
+pub fn remove(library: &Path, install: Install<'_>) -> std::io::Result<()> {
     let Some(file) = file(library, install) else {
         return Ok(());
     };
@@ -627,6 +786,9 @@ pub fn remove(library: &Path, install: &Path) -> std::io::Result<()> {
 pub struct View {
     pub settings: Settings,
     pub choices: Choices,
+    /// Only a compatible installation can opt in to Mach9. A previous
+    /// choice keeps its prefix if a Voile rollback takes the engine away.
+    pub arm64_available: bool,
     /// The engine its profile names.
     pub default_engine: Engine,
     /// What renders it on each engine without choices, in `ENGINES`' order.
@@ -643,6 +805,7 @@ impl View {
     /// refreshes at `display_rate`. The player's frame cap stays for a
     /// backend that takes one.
     fn new(
+        library: &Path,
         game: profile::Game<'_>,
         profile: &Profile,
         choices: Choices,
@@ -661,6 +824,8 @@ impl View {
         Self {
             settings,
             choices,
+            arm64_available: !matches!(game, profile::Game::Xbox { .. })
+                && Engine::arm64_available(library),
             default_engine: profile.engine,
             default_graphics: ENGINES.map(|offer| default_graphics(profile, offer.engine)),
             minimum_voile: profile.minimum_voile,

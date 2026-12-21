@@ -56,6 +56,17 @@ impl Services {
     /// Services that answer each request with the first reply left for its
     /// path, and fail the test on a request no reply is left for.
     pub fn answering(mut replies: Vec<Reply>) -> Self {
+        Self::responding(move |request| {
+            let path = request.target().split('?').next().unwrap_or_default();
+            let index = replies
+                .iter()
+                .position(|reply| reply.path == path)
+                .unwrap_or_else(|| panic!("no reply left for {path}"));
+            replies.remove(index)
+        })
+    }
+
+    pub fn responding(mut reply_for: impl FnMut(&Taken) -> Reply + Send + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -76,17 +87,7 @@ impl Services {
                 let Some(request) = read_request(&mut socket) else {
                     continue;
                 };
-                let path = request
-                    .target()
-                    .split('?')
-                    .next()
-                    .unwrap_or_default()
-                    .to_owned();
-                let index = replies
-                    .iter()
-                    .position(|reply| reply.path == path)
-                    .unwrap_or_else(|| panic!("no reply left for {path}"));
-                let reply = replies.remove(index);
+                let reply = reply_for(&request);
                 taken.lock().unwrap().push(request);
                 let body = reply.body.to_string();
                 let answer = format!(

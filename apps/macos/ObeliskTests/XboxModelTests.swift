@@ -78,6 +78,35 @@ final class XboxModelTests: XCTestCase {
         }
     }
 
+    /// The Store refused the library of accounts Xbox Live had just signed
+    /// in (reports TY7J-340H and Q8KG-J7DY): signing them out ended the same
+    /// way at each sign-in. Rust tells such a refusal by its status, with
+    /// what the Store said for the log; only Xbox Live refusing the account
+    /// itself still signs it out.
+    func testAStoreRefusalKeepsTheAccountAndShowsItsStatus() async throws {
+        let keychain = MemoryStore(XboxGames.credentials("current"))
+        let session = XboxTestSession(credentials: XboxGames.credentials("current"), games: [])
+        let model = webModel(XboxGames.self, keychain, restore: { _ in session })
+        await session.refuseNextGames(WebAccountError.Service(message: """
+            {"args":["403"],"detail":"collections.mp.microsoft.com HTTP 403; code: Unauthorized",\
+            "key":"backend.xbox.http"}
+            """))
+        await model.start()
+
+        XCTAssertTrue(model.isConnected)
+        XCTAssertEqual(model.errorMessage, L10n.string("backend.xbox.http", "403"),
+                       "The player reads the status, never the detail")
+        let kept = await keychain.value
+        XCTAssertNotNil(kept, "The session stays saved")
+
+        await session.expireNextGames()
+        model.refresh()
+        try await eventually { !model.isConnected && !model.isSigningOut }
+        XCTAssertEqual(model.errorMessage, XboxGames.unauthorizedMessage)
+        let forgotten = await keychain.value
+        XCTAssertNil(forgotten)
+    }
+
     func testXboxSyncsNoCloud() async throws {
         let owned = XboxGames.game("BQVQTL3PCH05", title: "Halo")
         let directory = FileManager.default.temporaryDirectory.appending(path: "ObeliskXboxCloudTests-\(UUID().uuidString)")

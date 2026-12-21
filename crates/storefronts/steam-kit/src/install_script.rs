@@ -1,6 +1,8 @@
 //! Steam install scripts: the redistributables, such as Visual C++ or DirectX,
 //! Steam runs once on a Windows machine before a game's first launch.
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
+
+use obelisk_core::install::{self, InstallError};
 
 use crate::kv::{self, Kv};
 
@@ -9,8 +11,48 @@ pub(crate) const FLAG: u32 = 256;
 /// Where an installation lists, one relative path per line, the install
 /// scripts its depots carry.
 pub const LIST: &str = ".obelisk-content/install-scripts";
+/// Upper bound for one script or the list of relative paths to them.
+pub const MAX_BYTES: usize = 1024 * 1024;
 /// "process 1" through "process 16" in one step.
 const MAX_PROGRAMS: usize = 16;
+
+/// Keep manifest spelling on case-sensitive disks. A script supplied by
+/// more than one depot or declared twice still runs once.
+pub(crate) fn record(directory: &Path, mut names: Vec<String>) -> Result<(), InstallError> {
+    names.sort_by_cached_key(|name| name.to_ascii_lowercase());
+    names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    install::write_cached_file(directory, Path::new(LIST), names.join("\n").as_bytes())
+}
+
+/// The previous list, if this Transfer predates a PICS-only declaration.
+pub(crate) fn missing_from(directory: &Path, script: &str) -> Option<Vec<String>> {
+    let bytes = install::read_cached_file(directory, Path::new(LIST), MAX_BYTES)
+        .ok()?
+        .unwrap_or_default();
+    let list = std::str::from_utf8(&bytes).ok()?;
+    if list.lines().any(|name| name.eq_ignore_ascii_case(script)) {
+        return None;
+    }
+    // PICS also names scripts of depots this build never installed. Only
+    // ask Steam for keys if there's a local candidate, allowing a different
+    // case on disk. The manifest still has to verify its name and bytes.
+    let mut candidate = directory.to_owned();
+    for name in Path::new(script) {
+        let entry = candidate
+            .read_dir()
+            .ok()?
+            .flatten()
+            .find(|entry| entry.file_name().eq_ignore_ascii_case(name))?;
+        if entry.file_type().ok()?.is_symlink() {
+            return None;
+        }
+        candidate = entry.path();
+    }
+    if !candidate.is_file() {
+        return None;
+    }
+    Some(list.lines().map(str::to_owned).collect())
+}
 
 /// One program of a step, with its Windows command line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,12 +139,8 @@ fn utf8(script: &[u8]) -> Result<Vec<u8>, InstallScriptError> {
 
 /// Only `%INSTALLDIR%` paths run: the installation's own files.
 fn program_path(path: &str, install: &Path) -> Option<PathBuf> {
-    let relative = strip_install_dir(path)?.replace('\\', "/");
-    let relative = Path::new(relative.trim_start_matches('/'));
-    relative
-        .components()
-        .all(|component| matches!(component, Component::Normal(_)))
-        .then(|| install.join(relative))
+    let relative = strip_install_dir(path)?.strip_prefix(['\\', '/'])?;
+    Some(install.join(install::safe_relative_path(relative).ok()?))
 }
 
 fn strip_install_dir(path: &str) -> Option<&str> {

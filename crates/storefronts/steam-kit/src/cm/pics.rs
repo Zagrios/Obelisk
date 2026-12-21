@@ -98,6 +98,53 @@ impl AppInfo {
         })
     }
 
+    /// The folder Steam installs the app in, under its library's
+    /// `steamapps/common`, as its publisher names it.
+    pub(crate) fn install_dir(&self) -> Option<&str> {
+        let root = self.tree.get("appinfo").unwrap_or(&self.tree);
+        root.at(&["config", "installdir"]).and_then(kv::Kv::text)
+    }
+
+    /// Older Windows games name an unflagged depot file in PICS. This is
+    /// only a lookup key, never a path to execute directly.
+    pub(crate) fn install_script(&self, platform: Platform) -> Option<String> {
+        if platform != Platform::Windows {
+            return None;
+        }
+        let root = self.tree.get("appinfo").unwrap_or(&self.tree);
+        let name = root.at(&["extended", "installscript"])?.text()?;
+        if name.contains(['\r', '\n']) {
+            return None;
+        }
+        obelisk_core::install::safe_relative_path(name)
+            .ok()?
+            .into_os_string()
+            .into_string()
+            .ok()
+    }
+
+    /// Some games, such as Liftoff, list the IDs of their DLC but publish
+    /// the depots in each DLC's own app info.
+    pub(crate) fn separate_dlc(&self) -> Vec<u32> {
+        let root = self.tree.get("appinfo").unwrap_or(&self.tree);
+        if number_at::<u32>(root, &["depots", "hasdepotsindlc"]) != Some(1) {
+            return Vec::new();
+        }
+        root.at(&["extended", "listofdlc"])
+            .and_then(kv::Kv::text)
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|id| id.trim().parse().ok())
+            .filter(|&id| id != 0 && id != self.app_id)
+            .collect()
+    }
+
+    pub(crate) fn is_dlc_of(&self, game: u32) -> bool {
+        self.common("type")
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("dlc"))
+            && self.common("parent").and_then(|id| id.parse().ok()) == Some(game)
+    }
+
     fn common(&self, field: &str) -> Option<&str> {
         let root = self.tree.get("appinfo").unwrap_or(&self.tree);
         root.at(&["common", field]).and_then(kv::Kv::text)
@@ -124,6 +171,13 @@ pub struct ContentLicenses {
 }
 
 impl ContentLicenses {
+    /// Some packages grant only the DLC app for its primary depot. An app
+    /// with the same ID as an untagged or secondary depot grants it nothing.
+    pub(crate) fn grants_depot(&self, depot: &DepotInfo) -> bool {
+        self.depots.contains(&depot.depot_id)
+            || (depot.dlc_app_id == Some(depot.depot_id) && self.apps.contains(&depot.depot_id))
+    }
+
     /// Fails when Steam left a package out: depot and DLC rights read
     /// without it would leave depots out of a download.
     pub(crate) fn complete(&self) -> Result<(), CmError> {
@@ -259,6 +313,8 @@ pub struct LaunchConfig {
     /// space-separated, such as a development build's program; none for an
     /// option of every branch.
     pub beta_key: Option<String>,
+    /// The DLC the account must own for Steam to offer this program.
+    pub required_dlc: Option<u32>,
 }
 
 fn string_at(tree: &kv::Kv, path: &[&str]) -> String {
@@ -360,7 +416,18 @@ pub(super) fn parse_app(app_id: u32, bytes: &[u8]) -> Result<AppInfo, CmError> {
             if executable.is_empty() {
                 continue;
             }
+            // A malformed requirement must not make a test build public.
+            let required_dlc = match launch.at(&["config", "ownsdlc"]) {
+                None => None,
+                Some(kv::Kv::Value(id)) if matches!(id.trim(), "" | "0") => None,
+                Some(kv::Kv::Value(id)) => {
+                    let Ok(id) = id.trim().parse() else { continue };
+                    Some(id)
+                }
+                Some(kv::Kv::Object(_)) => continue,
+            };
             launch_configs.push(LaunchConfig {
+                required_dlc,
                 executable,
                 arguments: string_at(launch, &["arguments"]),
                 working_directory: string_at(launch, &["workingdir"]),
@@ -547,6 +614,64 @@ mod tests {
         assert!(common_app(r#""name" "Kept Home" "exfgls" "1""#).excluded_from_sharing());
         assert!(!common_app(r#""name" "Lendable" "exfgls" "0""#).excluded_from_sharing());
         assert!(!common_app(r#""name" "Lendable""#).excluded_from_sharing());
+    }
+
+    #[test]
+    fn a_malformed_dlc_requirement_skips_only_that_launch_option() {
+        let app = parse_app(
+            42,
+            br#""appinfo" { "config" { "launch" {
+            "0" { "executable" "test.exe" "config" { "ownsdlc" "invalid" } }
+            "1" { "executable" "other.exe" "config" { "ownsdlc" {} } }
+            "2" { "executable" "game.exe" "config" { "ownsdlc" "0" } }
+        } } }"#,
+        )
+        .unwrap();
+        assert_eq!(app.launch_configs.len(), 1);
+        assert_eq!(app.launch_configs[0].executable, "game.exe");
+        assert_eq!(app.launch_configs[0].required_dlc, None);
+    }
+
+    #[test]
+    fn back_4_blood_starts_the_retail_program_instead_of_the_dlc_only_test_build() {
+        let app = parse_app(
+            924970,
+            br#""appinfo" {
+            "appid" "924970"
+            "config" { "launch" {
+                "0" {
+                    "executable" "Gobi-Win64-Test.exe" "type" "option1"
+                    "arguments" "-SaveToUserDir -NOSCREENMESSAGES"
+                    "config" { "oslist" "windows" "ownsdlc" "1142380" }
+                }
+                "8" {
+                    "executable" "Back4Blood.exe" "type" "option1"
+                    "config" { "oslist" "windows" "osarch" "64" }
+                }
+            } }
+        }"#,
+        )
+        .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("Back4Blood.exe"), b"fixture").unwrap();
+        let mut owned = ContentLicenses::default();
+        owned.apps.insert(app.app_id);
+        let launch = |licenses: &ContentLicenses| {
+            crate::launch::plan(&app, licenses, Platform::Windows, None, root.path()).unwrap()
+        };
+        let plan = launch(&owned);
+        assert!(plan.target.executable.ends_with("Back4Blood.exe"));
+        assert!(plan.target.arguments.is_empty());
+
+        std::fs::write(root.path().join("Gobi-Win64-Test.exe"), b"fixture").unwrap();
+        assert_eq!(launch(&owned), plan);
+        owned.apps.insert(1142380);
+        let test = launch(&owned);
+        assert!(test.target.executable.ends_with("Gobi-Win64-Test.exe"));
+        assert_eq!(
+            test.target.arguments,
+            ["-SaveToUserDir", "-NOSCREENMESSAGES"]
+        );
     }
 
     #[test]

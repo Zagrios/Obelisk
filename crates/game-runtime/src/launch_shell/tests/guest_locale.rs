@@ -110,12 +110,13 @@ fn runtime_for(locations: &Locations, install: &Path, engine: Engine) -> PathBuf
         Engine::Linux => {
             let runtime = engine_runtime(locations);
             let prefix = Engine::Linux
-                .prefix(&locations.wine_prefixes, install)
+                .prefix(&locations.wine_prefixes, crate::wine::Install::new(install))
                 .unwrap();
             fs::create_dir_all(prefix.join("drive_c/windows/system32")).unwrap();
             fs::write(prefix.join("system.reg"), "registry").unwrap();
             runtime
         }
+        Engine::Arm64 => unreachable!("these tests start no game on it"),
     }
 }
 
@@ -343,7 +344,7 @@ fn boot_in_obelisk<L: Library>(folder: &Path) {
     installed(locations, &receipt, Engine::Linux);
     let install = Path::new(&receipt.directory);
     let prefix = Engine::Linux
-        .prefix(&locations.wine_prefixes, install)
+        .prefix(&locations.wine_prefixes, crate::wine::Install::new(install))
         .unwrap();
     fs::remove_file(prefix.join("system.reg")).unwrap();
     let wrapper = locations

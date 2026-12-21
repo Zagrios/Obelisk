@@ -19,7 +19,7 @@ pub struct Receipt<S: Storefront> {
     #[serde(serialize_with = "spelled::<S, _>")]
     pub platform: Platform,
     pub total_bytes: u64,
-    /// A Transfer started over this installation and has not succeeded since.
+    /// An interrupted Transfer or a recovered receipt requires verification.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_verification: bool,
     /// The version it holds; a receipt without one holds the current version.
@@ -64,6 +64,26 @@ fn spelled<S: Storefront, Z: serde::Serializer>(
 }
 
 impl<S: Storefront> Receipt<S> {
+    /// Only the containing directory is authoritative after a disk move.
+    /// A rediscovered installation must pass verification before it runs.
+    pub(crate) fn recovered(
+        directory: &Path,
+        product: S::Product,
+        platform: Platform,
+        total_bytes: u64,
+        version: Version,
+    ) -> Option<Self> {
+        Some(Self {
+            name: S::transfer_name(&S::product_game(&product)),
+            product,
+            directory: directory.to_str()?.to_owned(),
+            platform,
+            total_bytes,
+            needs_verification: true,
+            version,
+        })
+    }
+
     pub fn game(&self) -> S::Game {
         S::product_game(&self.product)
     }
@@ -88,13 +108,19 @@ impl<S: Storefront> Receipt<S> {
         }
     }
 
+    /// Its installation as its Wine prefix and launch settings know it:
+    /// named after its folder.
+    fn install(&self) -> crate::wine::Install<'_> {
+        crate::wine::Install::new(Path::new(&self.directory))
+    }
+
     /// Its launch settings, by its game's profile, the choices kept for it in
     /// Obelisk's `library` and the player's language.
     pub(crate) fn launch_settings(&self, library: &Path) -> crate::launch_settings::View {
         crate::launch_settings::of(
             library,
             S::profile_game(&self.product),
-            Path::new(&self.directory),
+            self.install(),
             crate::native::player_locale().as_deref(),
             crate::launch_settings::display_rate(),
         )
@@ -110,7 +136,7 @@ impl<S: Storefront> Receipt<S> {
         crate::launch_settings::choose(
             library,
             S::profile_game(&self.product),
-            Path::new(&self.directory),
+            self.install(),
             crate::native::player_locale().as_deref(),
             crate::launch_settings::display_rate(),
             choices,
@@ -130,7 +156,7 @@ impl<S: Storefront> Receipt<S> {
         crate::wine::Installation::new(
             locations,
             S::profile_game(&self.product),
-            Path::new(&self.directory),
+            self.install(),
             launch_settings,
         )
         .map(Some)
@@ -169,8 +195,9 @@ impl<S: Storefront> Receipt<S> {
         let (product, directory) = (self.product.clone(), PathBuf::from(&self.directory));
         super::blocking(S::SESSION_FAILED, move || {
             let game = S::profile_game(&product);
-            crate::launch_settings::engine(&library, game, &directory)
-                .prefix(&prefixes, &directory)
+            let install = crate::wine::Install::new(&directory);
+            crate::launch_settings::engine(&library, game, install)
+                .prefix(&prefixes, install)
                 .ok()
         })
         .await
@@ -193,7 +220,7 @@ impl<S: Storefront> Receipt<S> {
         if self.platform != Platform::Windows {
             return None;
         }
-        crate::wine::remove(locations, Path::new(&self.directory))
+        crate::wine::remove(locations, self.install())
             .map(|removed| removed.map_err(|error| error.to_string()))
     }
 

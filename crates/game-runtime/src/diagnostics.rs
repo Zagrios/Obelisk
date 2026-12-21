@@ -8,6 +8,7 @@ use std::{
     fs::{self, File},
     io,
     path::{Path, PathBuf},
+    sync::OnceLock,
     time::{Duration, SystemTime},
 };
 
@@ -19,42 +20,52 @@ const REPORTS: [&str; 2] = ["launch", "failed"];
 const RECENT: Duration = Duration::from_secs(24 * 3600);
 
 /// A game as its diagnostics name it: Steam's by app ID, Epic's by app name,
-/// GOG's and Xbox's by product ID.
+/// GOG's and Xbox's by product ID, an Added program by its id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Game<'a> {
     Steam(u32),
     Epic(&'a str),
     Gog(&'a str),
     Xbox(&'a str),
+    Added(&'a str),
 }
 impl<'a> From<crate::profile::Game<'a>> for Game<'a> {
     fn from(game: crate::profile::Game<'a>) -> Self {
-        use crate::profile::Game::{Epic, Gog, Steam, Xbox};
+        use crate::profile::Game::{Added, Epic, Gog, Steam, Xbox};
         // An Epic game's namespace names none of its files.
         match game {
             Steam { app_id } => Self::Steam(app_id),
             Epic { app_name, .. } => Self::Epic(app_name),
             Gog { product_id } => Self::Gog(product_id),
             Xbox { product_id } => Self::Xbox(product_id),
+            Added { id } => Self::Added(id),
         }
     }
 }
 impl Game<'_> {
-    fn store(self) -> Storefront {
-        match self {
-            Self::Steam(_) => Storefront::Steam,
-            Self::Epic(_) => Storefront::Epic,
-            Self::Gog(_) => Storefront::Gog,
-            Self::Xbox(_) => Storefront::Xbox,
-        }
+    /// Its diagnostics folder under `home`: its storefront's, or the Added
+    /// programs' own.
+    fn folder(self, home: &Path) -> PathBuf {
+        let name = match self {
+            Self::Steam(_) => folder_name(Storefront::Steam),
+            Self::Epic(_) => folder_name(Storefront::Epic),
+            Self::Gog(_) => folder_name(Storefront::Gog),
+            Self::Xbox(_) => folder_name(Storefront::Xbox),
+            Self::Added(_) => ADDED,
+        };
+        home.join(LOGS).join(name)
     }
     fn id(self) -> String {
         match self {
             Self::Steam(app_id) => app_id.to_string(),
-            Self::Epic(id) | Self::Gog(id) | Self::Xbox(id) => id.to_owned(),
+            Self::Epic(id) | Self::Gog(id) | Self::Xbox(id) | Self::Added(id) => id.to_owned(),
         }
     }
 }
+
+/// The diagnostics folder of the Added programs, named as the sidebar names
+/// them.
+const ADDED: &str = "Other";
 
 /// Every build, in the order that wins a tie between their logs.
 const BUILDS: [Platform; 2] = [Platform::Windows, Platform::Mac];
@@ -70,22 +81,87 @@ fn word(build: Platform) -> &'static str {
 
 /// `store`'s diagnostics folder under `home`.
 pub fn folder(home: &Path, store: Storefront) -> PathBuf {
-    home.join(LOGS).join(match store {
+    home.join(LOGS).join(folder_name(store))
+}
+
+/// The name of `store`'s diagnostics folder.
+fn folder_name(store: Storefront) -> &'static str {
+    match store {
         Storefront::Steam => "Steam",
         Storefront::Epic => "Epic",
         Storefront::Gog => "GOG",
         Storefront::Xbox => "Xbox",
-    })
+    }
 }
 
 /// The file a `build` of `game` writes its standard error to while it runs.
 pub fn game_log(home: &Path, game: Game<'_>, build: Platform) -> PathBuf {
-    folder(home, game.store()).join(format!("{}-{}.log", word(build), game.id()))
+    game.folder(home)
+        .join(format!("{}-{}.log", word(build), game.id()))
 }
 
 /// The note of why `game` has no Cloud.
 pub(crate) fn cloud_note(home: &Path, game: Game<'_>) -> PathBuf {
-    folder(home, game.store()).join(format!("cloud-{}.log", game.id()))
+    game.folder(home).join(format!("cloud-{}.log", game.id()))
+}
+
+/// Writes `text` as `note`, in its game's diagnostics folder. A failure to
+/// write it changes nothing.
+pub(crate) fn write_note(note: &Path, text: &str) {
+    if note
+        .parent()
+        .is_some_and(|folder| crate::files::private_directory(folder).is_ok())
+    {
+        let _ = obelisk_core::write_atomic(note, text.as_bytes());
+    }
+}
+
+/// The most a note keeps: its newest lines, as failures add to it.
+const NOTE_BYTES: usize = 4096;
+
+/// Adds `text` at the end of `note`, which then keeps its newest
+/// `NOTE_BYTES` from a line's start. A failure to write it changes nothing.
+pub(crate) fn add_to_note(note: &Path, text: &str) {
+    let mut whole = fs::read_to_string(note).unwrap_or_default();
+    whole.push_str(text);
+    if whole.len() > NOTE_BYTES {
+        let cut = whole.len() - NOTE_BYTES;
+        let start = whole[cut..]
+            .find('\n')
+            .map_or(whole.len(), |line| cut + line + 1);
+        whole.drain(..start);
+    }
+    write_note(note, &whole);
+}
+
+/// Where Obelisk's unified log takes what the runtime tells it, which a bug
+/// report attaches. Obelisk sets it as it starts; a supervisor has none, so
+/// what it tells goes nowhere.
+static LOG: OnceLock<Log> = OnceLock::new();
+type Log = Box<dyn Fn(&str) + Send + Sync>;
+
+/// Sends what the runtime tells to `log`, from the first call on.
+pub fn set_log(log: impl Fn(&str) + Send + Sync + 'static) {
+    let _ = LOG.set(Box::new(log));
+}
+
+/// Tells Obelisk's unified log `message`.
+pub(crate) fn log(message: &str) {
+    if let Some(log) = LOG.get() {
+        log(message);
+    }
+}
+
+/// Tells the log a file error that becomes a storage failure, and where in
+/// the runtime it happened: the player only sees that storage failed.
+#[track_caller]
+pub(crate) fn storage_failed(error: &io::Error) {
+    let at = std::panic::Location::caller();
+    log(&format!(
+        "Storage failed at {}:{}: {error}",
+        at.file(),
+        at.line()
+    ));
 }
 
 /// Opens `log` empty for a new launch. The last launch's log stays beside it
@@ -173,7 +249,7 @@ fn game_files(home: &Path, game: Game<'_>) -> Vec<PathBuf> {
                 .filter(|path| modified(path).is_some()),
         );
     }
-    let listing = listing(&folder(home, game.store()));
+    let listing = listing(&game.folder(home));
     for word in REPORTS {
         let prefix = report_prefix(word, game.id());
         let mut newest: Option<&(String, PathBuf, SystemTime)> = None;

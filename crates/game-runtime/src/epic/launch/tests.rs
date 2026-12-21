@@ -2,6 +2,7 @@
 //! EGS Cloud are fakes that follow the suite's script; the Begin gate, the
 //! launch plan's target checks and the handoff are the adapter's own.
 use super::*;
+use crate::epic::ExchangeCode;
 use crate::launch_shell::{tests::fields, validate};
 use crate::supervisor::architecture::tests::{ARM64, thin};
 use crate::supervisor::session::tests::{
@@ -10,7 +11,8 @@ use crate::supervisor::session::tests::{
 };
 use crate::supervisor::storage;
 use crate::supervisor::{client::SessionAlive, session::Operation};
-use std::fs;
+use obelisk_core::Platform;
+use std::{fs, path::PathBuf};
 
 const ACCOUNT: &str = "0123456789abcdef0123456789abcdef";
 
@@ -296,6 +298,7 @@ fn an_ownership_token_lives_as_long_as_its_prepared_game() {
     assert_eq!(fs::read(&token).unwrap(), b"ownership");
     let host = Host {
         _ownership: started.kept,
+        relaunch: None,
     };
     assert!(token.exists());
     drop(host);

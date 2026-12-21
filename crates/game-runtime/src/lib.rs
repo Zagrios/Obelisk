@@ -1,4 +1,6 @@
 //! Safe launcher-side supervision. Native ABI code lives in the separate helper.
+pub mod added;
+mod bytes;
 pub mod cloud;
 pub mod cloud_status;
 pub mod diagnostics;
@@ -14,6 +16,7 @@ pub mod launch_settings;
 mod launch_shell;
 mod locations;
 pub mod metal_hud;
+mod msi;
 mod native;
 pub mod notes;
 pub mod package;
