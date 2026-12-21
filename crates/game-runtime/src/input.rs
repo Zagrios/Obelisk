@@ -39,6 +39,7 @@ impl Service {
         let child = Command::new(program)
             .arg("--dir")
             .arg(&directory)
+            .env("OBELISK_INPUT_LAYOUT", config.settings.controller_layout.name())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(log)
