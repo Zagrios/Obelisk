@@ -509,31 +509,35 @@ final class SteamChatIntegrationTests: XCTestCase {
     @MainActor
     func testOpenGamePageReadsItsAchievementsAgainWhenItsGameSessionEnds() async throws {
         let portal = SteamGame(appId: 620, name: "Portal 2", iconHash: "", lastPlayed: 0, playtimeMinutes: 0)
-        let session = ChatBridgeTestSession(games: [portal])
+        let session = ChatBridgeTestSession(games: [portal]) { request in
+            [LibraryAchievement(id: "first", name: "First steps", description: "", iconUrl: "",
+                                hidden: false, unlocked: request.fresh, unlockedAt: nil)]
+        }
         let sessions = SteamGameSessions()
         let model = friendsTestModel(connect: { _ in session }, gameSessions: sessions)
         await model.start()
         defer { model.signOut() }
         try await eventually { model.isConnected }
         model.open(portal)
-        try await eventually { session.achievementRequests == [.init(appId: 620, fresh: false)] }
+        try await eventually { model.achievements.countText == "0/1" }
 
         sessions.fake.show(.steam(appID: 400, accountID: FriendsWireFixture.accountID))
         try await eventually { sessions.active != nil }
         sessions.fake.show(nil)
         try await eventually { sessions.active == nil }
-        sessions.fake.show(.steam(appID: 620, accountID: FriendsWireFixture.accountID + 1))
+        sessions.fake.show(.steam(appID: portal.appId, accountID: FriendsWireFixture.accountID + 1))
         try await eventually { sessions.active != nil }
         sessions.fake.show(nil)
         try await eventually { sessions.active == nil }
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(session.achievementRequests.count, 1, "Another game, or another account's, leaves the page alone")
 
-        sessions.fake.show(.steam(appID: 620, accountID: FriendsWireFixture.accountID))
+        sessions.fake.show(.steam(appID: portal.appId, accountID: FriendsWireFixture.accountID))
         try await eventually { sessions.active != nil }
+        XCTAssertEqual(model.achievements.countText, "0/1", "Other games and accounts leave this page alone")
         sessions.fake.show(nil)
-        try await eventually { session.achievementRequests.last == .init(appId: 620, fresh: true) }
-        XCTAssertEqual(model.achievements.countText, "0/0")
+        try await eventually { model.achievements.countText == "1/1" }
+        XCTAssertEqual(session.achievementRequests, [.init(appId: portal.appId, fresh: false),
+                                                     .init(appId: portal.appId, fresh: true)],
+                       "Only this account's game ending should refresh the open page")
     }
 
     @MainActor
@@ -814,7 +818,7 @@ final class ChatBridgeTestSession: SteamSessionProtocol, @unchecked Sendable {
     struct Ack: Equatable { let friend: UInt64; let timestamp: UInt32 }
     struct Invite: Equatable { let friend: UInt64; let appId: UInt32 }
     struct ReportedInvite: Equatable { let friend: UInt64; let appId: UInt32; let invite: SteamGameInvite }
-    struct AchievementRequest: Equatable { let appId: UInt32; let fresh: Bool }
+    struct AchievementRequest: Equatable, Sendable { let appId: UInt32; let fresh: Bool }
     static let friendID: UInt64 = 0x0110000100000001
 
     let friends: SteamFriendsFixture
@@ -825,6 +829,7 @@ final class ChatBridgeTestSession: SteamSessionProtocol, @unchecked Sendable {
     let sending = ChatTestGate()
     private let lock = NSLock()
     private let games: [SteamGame]
+    private let achievementResponse: @Sendable (AchievementRequest) -> [LibraryAchievement]
     private var _acks: [Ack] = []
     private var _invites: [Invite] = []
     private var _reportedInvites: [ReportedInvite] = []
@@ -866,8 +871,9 @@ final class ChatBridgeTestSession: SteamSessionProtocol, @unchecked Sendable {
         set { lock.withLock { _inviteFailure = newValue } }
     }
 
-    init(games: [SteamGame] = []) {
+    init(games: [SteamGame] = [], achievements: @escaping @Sendable (AchievementRequest) -> [LibraryAchievement] = { _ in [] }) {
         self.games = games
+        achievementResponse = achievements
         friends = SteamFriendsFixture(accountId: FriendsWireFixture.accountID)
         friends.receive(kind: 767, body: FriendsWireFixture.fullList)
         friends.receive(kind: 766, body: FriendsWireFixture.initialPersona)
@@ -887,8 +893,9 @@ final class ChatBridgeTestSession: SteamSessionProtocol, @unchecked Sendable {
 
     func setStatus(status: OnlineStatus) async throws { lock.withLock { _statusRequests.append(status) } }
     func achievements(appId: UInt32, language: String, fresh: Bool) async throws -> [LibraryAchievement] {
-        lock.withLock { _achievementRequests.append(AchievementRequest(appId: appId, fresh: fresh)) }
-        return []
+        let request = AchievementRequest(appId: appId, fresh: fresh)
+        lock.withLock { _achievementRequests.append(request) }
+        return achievementResponse(request)
     }
     func nextChat(afterSequence: UInt64) async -> SteamChatEvents {
         await gate.pass()
