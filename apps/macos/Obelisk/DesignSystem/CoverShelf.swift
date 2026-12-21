@@ -23,9 +23,11 @@ struct CoverShelf<Item: Identifiable, Card: View>: View {
     /// Names the shelf in its memory and its accessibility identifiers.
     let id: String
     let memory: ShelfScrollMemory
+    let focusID: ((Item) -> AnyHashable)?
     @ViewBuilder let card: (Item) -> Card
     @State private var position: ScrollPosition
     @State private var edges = Edges()
+    @Environment(GamepadNavigator.self) private var gamepad: GamepadNavigator?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static var cardWidth: CGFloat { 176 }
@@ -38,11 +40,13 @@ struct CoverShelf<Item: Identifiable, Card: View>: View {
     }
 
     init(title: String, items: [Item], id: String, memory: ShelfScrollMemory,
+         focusID: ((Item) -> AnyHashable)? = nil,
          @ViewBuilder card: @escaping (Item) -> Card) {
         self.title = title
         self.items = items
         self.id = id
         self.memory = memory
+        self.focusID = focusID
         self.card = card
         let offset = memory.shelves[id]?.offset ?? 0
         _position = State(initialValue: offset > 0 ? ScrollPosition(x: offset) : ScrollPosition())
@@ -67,23 +71,34 @@ struct CoverShelf<Item: Identifiable, Card: View>: View {
             .frame(height: 36)
             .padding(.horizontal, ObeliskStyle.contentPadding)
 
-            ScrollView(.horizontal) {
-                // Eager: a lazy stack measures its cards late and moves a
-                // restored position as it does. A shelf holds a few dozen.
-                HStack(alignment: .top, spacing: Self.spacing) {
-                    ForEach(items) { item in
-                        card(item).frame(width: Self.cardWidth)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    // Eager: a lazy stack measures its cards late and moves a
+                    // restored position as it does. A shelf holds a few dozen.
+                    HStack(alignment: .top, spacing: Self.spacing) {
+                        ForEach(items) { item in
+                            card(item)
+                                .frame(width: Self.cardWidth)
+                                .id(focusID?(item) ?? AnyHashable(item.id))
+                        }
+                    }
+                    .scrollTargetLayout()
+                    // Room for a card's lift and shadow under the pointer.
+                    .padding(.top, 10)
+                    .padding(.bottom, 26)
+                }
+                .contentMargins(.horizontal, ObeliskStyle.contentPadding, for: .scrollContent)
+                .scrollIndicators(.never)
+                .scrollTargetBehavior(.viewAligned)
+                .scrollPosition($position)
+                .onChange(of: gamepad?.focusedID) { _, focused in
+                    guard let focused, let focusID,
+                          items.contains(where: { focusID($0) == focused }) else { return }
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                        proxy.scrollTo(focused, anchor: .center)
                     }
                 }
-                .scrollTargetLayout()
-                // Room for a card's lift and shadow under the pointer.
-                .padding(.top, 10)
-                .padding(.bottom, 26)
             }
-            .contentMargins(.horizontal, ObeliskStyle.contentPadding, for: .scrollContent)
-            .scrollIndicators(.never)
-            .scrollTargetBehavior(.viewAligned)
-            .scrollPosition($position)
             // Offsets count from the first card at the margin. The shelf
             // reaches under the sidebar, so its leading inset holds the
             // sidebar's width besides the margin; the container leaves both out.

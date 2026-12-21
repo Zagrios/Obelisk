@@ -61,8 +61,56 @@ struct RootView: View {
         }
         .environment(model.ratings)
         .environment(model)
+        .environment(model.gamepad)
+        .overlay(alignment: .bottom) {
+            GamepadHintBar(navigator: model.gamepad)
+                .animation(.easeOut(duration: 0.18), value: model.gamepad.isActive)
+        }
+        .onAppear {
+            model.gamepad.fallbackHandler = { [model] command in
+                switch command {
+                case .previousTab:
+                    model.stepSidebarTab(by: -1)
+                    return true
+                case .nextTab:
+                    model.stepSidebarTab(by: 1)
+                    return true
+                case .cancel:
+                    if model.presentedFriends != nil {
+                        model.closeFriends()
+                        return true
+                    }
+                    if model.presentedStore != nil {
+                        model.presentedStore = nil
+                        return true
+                    }
+                    if model.bugReport != nil {
+                        model.bugReport = nil
+                        return true
+                    }
+                    if model.support.isPresented {
+                        model.support.isPresented = false
+                        return true
+                    }
+                    if model.homeGame != nil {
+                        model.closeHomeGame()
+                        return true
+                    }
+                    if model.selection != .home {
+                        model.show(.home)
+                        return true
+                    }
+                    return false
+                default:
+                    return false
+                }
+            }
+        }
         // A store belongs to the library it opened from.
-        .onChange(of: model.selection) { model.presentedStore = nil }
+        .onChange(of: model.selection) {
+            model.presentedStore = nil
+            model.gamepad.focusedID = nil
+        }
         .onChange(of: model.presentedFriends?.account, initial: true) { _, account in
             friendsAvatars.activate(account: account)
             if let friends = model.presentedFriends { shownFriends = friends }
