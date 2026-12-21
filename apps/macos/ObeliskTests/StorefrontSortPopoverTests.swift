@@ -8,7 +8,7 @@ final class StorefrontSortPopoverTests: XCTestCase {
     func testClickAppliesSortBeforeDismissingInTheSameEvent() async throws {
         var selected = "recent"
         var events: [String] = []
-        let option = StorefrontSortOption(id: "name", title: StorefrontLibrarySort.name.title, isSelected: false) {
+        let option = StorefrontMenuOption(id: "name", title: StorefrontLibrarySort.name.title, isSelected: false) {
             selected = "name"
             events.append("selected")
         }
@@ -31,7 +31,7 @@ final class StorefrontSortPopoverTests: XCTestCase {
         var selected = "recent"
         var events: [String] = []
         let options = ["recent", "name", "playtime"].map { id in
-            StorefrontSortOption(id: id, title: id, isSelected: id == selected) {
+            StorefrontMenuOption(id: id, title: id, isSelected: id == selected) {
                 selected = id
                 events.append("selected:\(id)")
             }
@@ -50,8 +50,9 @@ final class StorefrontSortPopoverTests: XCTestCase {
     func testArrowKeysThenReturnApplyTheFocusedOption() async throws {
         var selected = "recent"
         var events: [String] = []
-        let options = ["recent", "name", "playtime"].map { id in
-            StorefrontSortOption(id: id, title: id, isSelected: id == selected) {
+        // Start on the middle row so the arrows must wrap from both ends.
+        let options = ["playtime", "recent", "name"].map { id in
+            StorefrontMenuOption(id: id, title: id, isSelected: id == selected) {
                 selected = id
                 events.append("selected:\(id)")
             }
@@ -81,11 +82,11 @@ private final class SortPopoverFixture {
     let window: SortPopoverWindow
     private let mountState: SortPopoverMountState
 
-    init(options: [StorefrontSortOption], dismiss: @escaping @MainActor () -> Void) {
+    init(options: [StorefrontMenuOption], dismiss: @escaping @MainActor () -> Void) {
         let mountState = SortPopoverMountState()
         self.mountState = mountState
-        host = NSHostingView(rootView: StorefrontSortPopover(options: options, dismiss: dismiss)
-            .onAppear { mountState.appeared = true })
+        let menu = StorefrontMenuPopover(identifier: "storefront-sort", options: options, dismiss: dismiss)
+        host = NSHostingView(rootView: menu.onAppear { mountState.appeared = true })
         window = SortPopoverWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: 260, height: 180), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.sharingType = .none

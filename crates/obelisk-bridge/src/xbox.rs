@@ -302,6 +302,8 @@ impl WebStore for xbox::Xbox {
             installation_bytes: client
                 .installation_bytes(&product.product_id, language)
                 .await?,
+            macos_version: None,
+            windows_version: None,
         })
     }
 

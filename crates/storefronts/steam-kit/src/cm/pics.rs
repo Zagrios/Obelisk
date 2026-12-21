@@ -73,6 +73,18 @@ impl AppInfo {
         root.at(&["config", "installdir"]).and_then(kv::Kv::text)
     }
 
+    /// Steam's build number for `branch`, with `None` naming `public`.
+    /// A branch can use public depot manifests while keeping its own build number.
+    pub(crate) fn build_id_on(&self, branch: Option<&str>) -> Option<u64> {
+        self.branches
+            .iter()
+            .find(|listed| match branch {
+                Some(name) => listed.name.eq_ignore_ascii_case(name),
+                None => listed.is_public(),
+            })?
+            .build_id
+    }
+
     /// Older Windows games name an unflagged depot file in PICS. This is
     /// only a lookup key, never a path to execute directly.
     pub(crate) fn install_script(&self, platform: Platform) -> Option<String> {

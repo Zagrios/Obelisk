@@ -126,9 +126,12 @@ pub(crate) async fn read_bounded(
     .await
 }
 
+/// The public build and sizes of the account's licensed depots.
 #[derive(Clone, Debug)]
 pub struct GameDetails {
+    /// Steam's identifier for the game.
     pub app_id: u32,
+    /// The title from the game's PICS metadata.
     pub name: String,
     /// The build the game's page shows: the Mac build, unless a download
     /// found that its game does not run natively while it has a Windows
@@ -136,8 +139,12 @@ pub struct GameDetails {
     pub platform: Option<Platform>,
     /// Whether the account can install both builds.
     pub both_builds: bool,
+    /// Total size of the selected Windows depots in the requested language.
     pub windows_bytes: u64,
+    /// Total size of the selected Mac depots in the requested language.
     pub macos_bytes: u64,
+    /// Steam's build number for the public branch, shared by both platforms.
+    pub build_id: Option<u64>,
 }
 
 /// How Steam names the two builds, as PICS oslists do; also its receipts',
@@ -757,6 +764,10 @@ impl Client {
             .collect())
     }
 
+    /// Returns the public build and the sizes of its depots for `language`.
+    ///
+    /// # Errors
+    /// Returns a client error if Steam's licenses or app metadata cannot be read.
     pub async fn details(&self, app_id: u32, language: &str) -> Result<GameDetails, ClientError> {
         let owned = self.licensed_content().await?;
         let app = self.app_info(app_id).await?;
@@ -791,6 +802,7 @@ impl Client {
             both_builds,
             windows_bytes,
             macos_bytes,
+            build_id: app.build_id_on(None),
         })
     }
 

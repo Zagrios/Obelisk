@@ -30,6 +30,8 @@ import SwiftUI
     func libraryOffer(of game: Game) -> GameOffer?
     /// The messages the account has not read, which its menu tells.
     var unreadCount: Int { get }
+    /// What the storefront calls the current download on the open game's page.
+    func currentVersionName(for platform: GamePlatform) -> String?
     /// The versions of `game`'s `platform` build the account may install, the
     /// current one first, where `Store.offersVersions`.
     func versions(of game: Game, platform: GamePlatform) async throws -> [OfferedVersion]
@@ -39,6 +41,19 @@ extension LibraryStorefront {
     func syncCloud() { installations.syncCloud() }
     var unreadCount: Int { 0 }
     func versions(of game: Game, platform: GamePlatform) async throws -> [OfferedVersion] { [] }
+
+    /// Branches and pinned builds carry their own names. Only the current
+    /// version takes its label from the storefront's live metadata.
+    func versionName(for version: GameVersion, platform: GamePlatform) -> String? {
+        version.isCurrent ? currentVersionName(for: platform) : version.title
+    }
+
+    /// When an update is pending, the storefront's current number identifies
+    /// the download. The installation receipt only identifies its branch.
+    func versionName(for receipt: InstallationReceipt<Store.GameID>) -> String {
+        if receipt.updateAvailable && receipt.version.isCurrent { return L10n.string("ui.game.build_installed") }
+        return versionName(for: receipt.version, platform: receipt.platform) ?? receipt.version.title
+    }
 
     /// Names the game a Cloud question is about.
     func cloudTitle(for game: Store.GameID?) -> String {
@@ -231,16 +246,7 @@ struct StorefrontLibraryPage<Model: LibraryStorefront, HeroArtwork: View, HeroLo
     }
 
     private var sortButton: some View {
-        let library = model.library
-        return LibrarySortButton(
-            storeTitle: storeTitle,
-            sortTitle: library.sort.title,
-            options: StorefrontLibrarySort.allCases.map { sort in
-                StorefrontSortOption(id: sort.id, title: sort.menuTitle, isSelected: library.sort == sort) {
-                    library.sort = sort
-                }
-            }
-        )
+        LibrarySortButton(storeTitle: storeTitle, selection: Bindable(model.library).sort)
     }
 
     private func grid(_ games: [Model.Game], actions: GameActions<Model.Store>) -> some View {
@@ -264,5 +270,15 @@ struct StorefrontLibraryPage<Model: LibraryStorefront, HeroArtwork: View, HeroLo
     }
 }
 
-extension SteamModel: LibraryStorefront {}
-extension WebAccountModel: LibraryStorefront {}
+extension SteamModel: LibraryStorefront {
+    func currentVersionName(for platform: GamePlatform) -> String? {
+        guard let details, details.appId == selectedGame?.appId, let build = details.buildId else { return nil }
+        return L10n.string("ui.game.version_build", String(build))
+    }
+}
+
+extension WebAccountModel: LibraryStorefront {
+    func currentVersionName(for platform: GamePlatform) -> String? {
+        platform == .mac ? selectedGameDetails?.macosVersion : selectedGameDetails?.windowsVersion
+    }
+}

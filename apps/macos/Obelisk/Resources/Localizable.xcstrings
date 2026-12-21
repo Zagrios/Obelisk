@@ -22078,49 +22078,49 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Version „%@“ anzeigen"
+            "value": "„%@“ anzeigen"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Show the %@ version"
+            "value": "Show “%@”"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mostrar la versión %@"
+            "value": "Mostrar «%@»"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Afficher la version %@"
+            "value": "Afficher « %@ »"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mostra la versione %@"
+            "value": "Mostra «%@»"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "バージョン「%@」を表示"
+            "value": "「%@」を表示"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mostrar a versão %@"
+            "value": "Mostrar “%@”"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "显示版本“%@”"
+            "value": "显示“%@”"
           }
         }
       }
@@ -22131,49 +22131,49 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Version „%@“ laden"
+            "value": "„%@“ laden"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Download the %@ version"
+            "value": "Download “%@”"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Descargar la versión %@"
+            "value": "Descargar «%@»"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Télécharger la version %@"
+            "value": "Télécharger « %@ »"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scarica la versione %@"
+            "value": "Scarica «%@»"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "バージョン「%@」をダウンロード"
+            "value": "「%@」をダウンロード"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Baixar a versão %@"
+            "value": "Baixar “%@”"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "下载版本“%@”"
+            "value": "下载“%@”"
           }
         }
       }
@@ -57791,49 +57791,49 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Spielversion"
+            "value": "Plattform auswählen"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Game version"
+            "value": "Choose platform"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Versión del juego"
+            "value": "Elegir plataforma"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Version du jeu"
+            "value": "Choisir la plateforme"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Versione del gioco"
+            "value": "Scegli piattaforma"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ゲームのバージョン"
+            "value": "プラットフォームを選択"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Versão do jogo"
+            "value": "Escolher plataforma"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "游戏版本"
+            "value": "选择平台"
           }
         }
       }

@@ -75,15 +75,11 @@ impl InstalledApp {
                 dlc_app_id: depot.dlc_app_id,
             });
         }
-        let build_id = current
-            .then(|| {
-                let name = branch.unwrap_or("public");
-                app.branches
-                    .iter()
-                    .find(|listed| listed.name.eq_ignore_ascii_case(name))
-            })
-            .flatten()
-            .and_then(|branch| branch.build_id);
+        let build_id = if current {
+            app.build_id_on(branch)
+        } else {
+            None
+        };
         Self {
             app_id: installation.app_id,
             name: installation.name.clone(),
@@ -224,6 +220,14 @@ mod tests {
         assert_eq!(installed.build_id, Some(9100));
         assert_eq!(installed.branch.as_deref(), Some("beta"));
         assert_eq!(installed.depots[0].size_bytes, 7);
+    }
+
+    #[test]
+    fn a_branch_with_public_manifests_keeps_its_own_build_number() {
+        let app = app();
+        let installed = |name| InstalledApp::of(&app, &installation(&[(102, 2)], Some(name)));
+        assert_eq!(installed("BETA").build_id, Some(9100));
+        assert_eq!(installed("removed").build_id, None);
     }
 
     #[test]

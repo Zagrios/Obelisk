@@ -136,6 +136,8 @@ impl WebStore for Scripted {
             platform: Some(GamePlatform::Windows),
             both_builds: false,
             installation_bytes: Some(7),
+            macos_version: None,
+            windows_version: None,
         })
     }
     async fn disconnect(_: &ScriptedClient) -> Result<(), WebAccountError> {
@@ -285,6 +287,25 @@ async fn details_ask_for_the_product_an_offer_names_and_refuse_another_storefron
         Err(WebAccountError::InvalidResponse)
     );
     assert_eq!(asked(&session).len(), 1, "the storefront is not asked");
+}
+
+#[test]
+fn each_storefront_keeps_the_version_names_specific_to_their_platforms() {
+    let epic = WebGameDetails::from(epic_kit::client::GameDetails {
+        both_builds: true,
+        macos_version: Some("1.4.5".into()),
+        windows_version: Some("1.5".into()),
+        ..Default::default()
+    });
+    assert_eq!(epic.macos_version.as_deref(), Some("1.4.5"));
+    assert_eq!(epic.windows_version.as_deref(), Some("1.5"));
+
+    let gog = WebGameDetails::from(gog_kit::client::GameDetails {
+        windows_version: Some("2.31a".into()),
+        ..Default::default()
+    });
+    assert_eq!(gog.macos_version, None);
+    assert_eq!(gog.windows_version.as_deref(), Some("2.31a"));
 }
 
 #[test]

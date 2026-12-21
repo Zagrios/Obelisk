@@ -187,15 +187,7 @@ private struct AddedLibraryPage: View {
     }
 
     private var sortButton: some View {
-        LibrarySortButton(
-            storeTitle: storeTitle,
-            sortTitle: model.sort.title,
-            options: AddedProgramsModel.sorts.map { sort in
-                StorefrontSortOption(id: sort.id, title: sort.menuTitle, isSelected: model.sort == sort) {
-                    model.sort = sort
-                }
-            }
-        )
+        LibrarySortButton(storeTitle: storeTitle, sorts: AddedProgramsModel.sorts, selection: $model.sort)
     }
 
     @ViewBuilder private func content(_ shown: [AddedProgram]) -> some View {

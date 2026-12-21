@@ -56,8 +56,7 @@ pub enum WebAccountGames {
     Xbox { games: Vec<XboxGame> },
 }
 
-/// What a game's page adds to its library entry: the build it shows before
-/// any download, and its size.
+/// The default build, its installation size and each platform's current version.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct WebGameDetails {
     /// Unknown when the storefront could not tell.
@@ -66,8 +65,14 @@ pub struct WebGameDetails {
     /// then chooses between them on the game's page.
     #[uniffi(default = false)]
     pub both_builds: bool,
-    /// Unknown when the storefront serves no build to measure.
+    /// Estimated size of the default build alone, when available.
     pub installation_bytes: Option<u64>,
+    /// The storefront's version label for the current Mac build, when supplied.
+    #[uniffi(default = None)]
+    pub macos_version: Option<String>,
+    /// The storefront's version label for the current Windows build, when supplied.
+    #[uniffi(default = None)]
+    pub windows_version: Option<String>,
 }
 
 /// What a web storefront's kit supplies to its Account session: Epic's or

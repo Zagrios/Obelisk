@@ -359,6 +359,27 @@ fn of_the_account(path: &'static str, body: Value) -> Reply {
 }
 
 #[tokio::test]
+async fn game_details_name_both_versions_from_the_listings_and_measure_only_the_shown_build() {
+    let mac = mac_build();
+    let mut replies = mac.listed();
+    replies.push(public(
+        WINDOWS_BUILDS,
+        200,
+        json!({"items": [{"build_id": "71", "generation": 2, "version_name": "  1.2  "}]}),
+    ));
+    let gog = Gog::answering(replies);
+    let client = signed_in(gog.api.clone());
+    let details = client.game_details("7", "en-US").await.expect("game 7");
+
+    assert_eq!(details.platform, Some(Platform::Mac));
+    assert!(details.both_builds);
+    assert_eq!(details.macos_version.as_deref(), Some("1.0"));
+    assert_eq!(details.windows_version.as_deref(), Some("1.2"));
+    assert_eq!(details.installation_bytes, Some(mac.program.len() as u64));
+    assert_eq!(gog.requests().len(), 4);
+}
+
+#[tokio::test]
 async fn a_mac_build_whose_program_holds_an_arm64_slice_is_picked_and_its_download_starts_from_the_items_read()
  {
     let build = mac_build();

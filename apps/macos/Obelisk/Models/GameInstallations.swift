@@ -106,16 +106,32 @@ struct InstallationSelection<Store: InstallationStorefront> {
     /// The version the game's page shows, installs and plays: its other
     /// versions never stand in for it. None outside its page.
     var version: GameVersion?
+
+    func allows(_ build: GamePlatform) -> Bool {
+        choosesBuild || build == platform
+    }
 }
 
 /// The builds of the game on screen its player chooses between, on its page:
 /// each installs beside the other, and the page plays the one chosen.
 struct GameBuildChoice: Equatable {
-    var chosen: GamePlatform
-    var installed: Set<GamePlatform>
+    let chosen: GamePlatform
+    let installed: Set<GamePlatform>
     /// Whether a Transfer of the game runs: the build it installs stays the
     /// one shown until it ends. One that waits in the queue locks nothing.
     var isLocked = false
+}
+
+/// Actions on one platform of the game in the Versions sheet. An unavailable
+/// action has no handler, so its button cannot start an operation.
+struct GameVersionChoices {
+    typealias Action = @MainActor (GameVersion) -> Void
+
+    let offersBoth: Bool
+    /// Installed versions and interrupted downloads that the page can resume or remove.
+    let local: [GameVersion]
+    let show: Action?
+    let install: Action?
 }
 
 /// What may start now, of one kind of action, as Rust's Reservation shows it.
@@ -319,8 +335,8 @@ final class GameInstallations<Store: InstallationStorefront> {
     @ObservationIgnored var selection: @MainActor () -> InstallationSelection<Store>? = { nil }
     /// The build its player last chose on a game's page, and the game.
     private var chosenBuild: (game: Store.GameID, platform: GamePlatform)?
-    /// The version its player last chose on a game's page, and the game.
-    private var chosenVersion: (game: Store.GameID, version: GameVersion)?
+    /// Branches and past builds are specific to one platform.
+    private var chosenVersion: (game: Store.GameID, platform: GamePlatform, version: GameVersion)?
     /// The build each queued Transfer installs, where Rust knows it: the
     /// game's other build stays free to launch meanwhile.
     private(set) var queuedBuilds: [Store.GameID: GamePlatform] = [:]
@@ -591,7 +607,7 @@ final class GameInstallations<Store: InstallationStorefront> {
             shown.installsChosenBuild = chosenBuild?.game == shown.game || !choice.installed.isEmpty
                 || incompleteReceipts.contains { $0.gameID == shown.game }
         }
-        let version = shownVersion(of: shown)
+        let version = shownVersion(of: shown.game, platform: shown.platform)
         shown.version = version
         // Another version installs the build the page shows, as a game's
         // other build does.
@@ -604,14 +620,12 @@ final class GameInstallations<Store: InstallationStorefront> {
     /// player chose; else the installed one last played, the current one
     /// when installed, another installed one, one whose download stopped;
     /// else the current one.
-    private func shownVersion(of selection: InstallationSelection<Store>) -> GameVersion {
-        let game = selection.game
-        let platform = selection.platform
+    func shownVersion(of game: Store.GameID, platform: GamePlatform) -> GameVersion {
         if isDownloading, transferGame == game, resumableGame == game, let version = resumableVersion,
            resumableBuild.map({ $0 == platform }) ?? true {
             return version
         }
-        if let chosen = chosenVersion, chosen.game == game { return chosen.version }
+        if let chosen = chosenVersion, chosen.game == game, chosen.platform == platform { return chosen.version }
         let own = receipts(of: game, platform: platform)
         if let id = lastPlayedInstallation(of: game), let played = own.first(where: { $0.id == id }) {
             return played.version
@@ -629,25 +643,73 @@ final class GameInstallations<Store: InstallationStorefront> {
         receipts.filter { $0.gameID == game && $0.platform == platform }
     }
 
-    /// Shows `version` of the game on screen: its page then plays, installs
-    /// and manages that one. A Transfer of the game under way keeps the
-    /// version it installs on screen until it ends.
-    func chooseVersion(_ version: GameVersion) {
-        guard let game = selection()?.game, activeTransferGame != game else { return }
-        chosenVersion = (game, version)
+    /// Browsing the sheet leaves the page alone. Its actions stay bound to the
+    /// game and platform of the row, even if the page changes in the meantime.
+    func versionChoices(of game: Store.GameID, platform: GamePlatform) -> GameVersionChoices {
+        let page = shownSelection()
+        let available = page?.game == game && activeTransferGame != game && page?.allows(platform) == true
+        let canInstall = available && page?.offer != nil && canModify(game)
+        let show: GameVersionChoices.Action = { version in
+            guard self.selection()?.game == game,
+                  self.localVersions(of: game, platform: platform).contains(version) else { return }
+            self.chooseVersion(version, platform: platform)
+        }
+        let install: GameVersionChoices.Action = { version in
+            guard self.selection()?.game == game else { return }
+            self.installVersion(version, platform: platform)
+        }
+        return GameVersionChoices(offersBoth: page?.choosesBuild == true,
+                                  local: localVersions(of: game, platform: platform),
+                                  show: available ? show : nil, install: canInstall ? install : nil)
     }
 
-    /// Installs `version` of the game on screen, of the build its page
-    /// shows, beside its other versions, and shows it.
-    func installVersion(_ version: GameVersion) {
-        guard let selection = shownSelection(), let offer = selection.offer else { return }
-        let game = selection.game
-        guard canInstall(game, build: selection.platform, version: version) else {
-            chooseVersion(version)
-            return
+    private func localVersions(of game: Store.GameID, platform: GamePlatform) -> [GameVersion] {
+        var versions = receipts(of: game, platform: platform).map(\.version)
+        for receipt in incompleteReceipts where receipt.gameID == game && receipt.platform == platform {
+            if !versions.contains(receipt.version) { versions.append(receipt.version) }
         }
-        chosenVersion = (game, version)
-        act { $0.install(offer, build: selection.platform, version: version) }
+        return versions
+    }
+
+    /// Shows an installed version or previews a download without starting it.
+    func chooseVersion(_ version: GameVersion, platform: GamePlatform? = nil) {
+        guard let page = versionPage(for: platform) else { return }
+        select(version, platform: platform, on: page)
+    }
+
+    /// The sheet can request a different platform than the page shows. Never
+    /// substitute the page's build if that choice is no longer available.
+    func installVersion(_ version: GameVersion, platform: GamePlatform? = nil) {
+        guard let page = versionPage(for: platform), let offer = page.offer else { return }
+        let target = platform ?? page.platform
+        let installed = receipts(of: page.game, platform: target).contains { $0.version == version }
+        guard installed || canInstall(page.game, build: target, version: version) else { return }
+        select(version, platform: target, on: page)
+        if !installed { act { $0.install(offer, build: target, version: version) } }
+    }
+
+    private func versionPage(for platform: GamePlatform?) -> InstallationSelection<Store>? {
+        guard let page = shownSelection(), activeTransferGame != page.game else { return nil }
+        if let platform, !page.allows(platform) { return nil }
+        return page
+    }
+
+    private func select(_ version: GameVersion, platform: GamePlatform?, on page: InstallationSelection<Store>) {
+        if let platform, page.choosesBuild { chosenBuild = (page.game, platform) }
+        chosenVersion = (page.game, platform ?? page.platform, version)
+    }
+
+    /// Only the exact version behind each menu item counts as installed.
+    /// Another branch must neither hide the chevron nor mark this build as installed.
+    var downloadBuildChoice: GameBuildChoice? {
+        guard let selection = selection(), activeTransferGame != selection.game,
+              let choice = buildChoice(of: selection) else { return nil }
+        let installed = choice.installed.filter { platform in
+            let version = shownVersion(of: selection.game, platform: platform)
+            return receipts(of: selection.game, platform: platform).contains { $0.version == version }
+        }
+        guard !installed.contains(choice.chosen) else { return nil }
+        return GameBuildChoice(chosen: choice.chosen, installed: installed)
     }
 
     /// The builds the player chooses between on the page of the game on
@@ -863,7 +925,8 @@ final class GameInstallations<Store: InstallationStorefront> {
 
     /// The page of a version whose files go shows the game's other ones.
     private func forgetChosenVersion(of receipt: Receipt) {
-        if let chosen = chosenVersion, chosen.game == receipt.gameID, chosen.version == receipt.version {
+        if let chosen = chosenVersion, chosen.game == receipt.gameID, chosen.platform == receipt.platform,
+           chosen.version == receipt.version {
             chosenVersion = nil
         }
     }

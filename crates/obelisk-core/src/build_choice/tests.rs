@@ -3,6 +3,26 @@ use std::sync::Arc;
 
 use tokio::sync::Notify;
 
+#[test]
+fn version_names_omit_blank_labels_without_changing_which_builds_are_offered() {
+    let offered = Offered {
+        mac: Some(""),
+        windows: Some(" \t\n"),
+    };
+    let names = offered.version_names(|name| Some(*name));
+    assert_eq!(names.mac, None);
+    assert_eq!(names.windows, None);
+    assert!(offered.both());
+
+    let windows_only = Offered {
+        mac: None,
+        windows: Some("  1.4.5 (beta)  "),
+    };
+    let names = windows_only.version_names(|name| Some(*name));
+    assert_eq!(names.mac, None);
+    assert_eq!(names.windows.as_deref(), Some("1.4.5 (beta)"));
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum FakeError {
     Cancelled,

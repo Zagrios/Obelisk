@@ -398,6 +398,8 @@ async fn game_details_name_the_build_a_download_installs_whose_manifest_may_be_u
     assert_eq!(details.platform, Some(Platform::Windows));
     assert!(!details.both_builds);
     assert_eq!(details.installation_bytes, None);
+    assert_eq!(details.macos_version, None);
+    assert_eq!(details.windows_version, None);
     assert_eq!(
         mock.requests().len(),
         3,
@@ -463,26 +465,31 @@ async fn a_game_s_page_shows_its_mac_build_until_a_download_found_it_is_not_nati
         .collect();
     let mut asset = live_asset("mac.manifest");
     asset["elements"][0]["hash"] = json!(hash);
+    asset["elements"][0]["buildVersion"] = json!("1.0");
+    let mut windows = live_asset("windows.manifest");
+    windows["elements"][0]["buildVersion"] = json!("1.2");
     let mut found = reply("/mac.manifest", 200, Value::Null);
     found.body = manifest;
     let mock = Mock::new(vec![
         // The page: both builds, then the Mac build's size, unknown here.
         reply(MANIFEST_PATH, 200, asset.clone()),
-        reply(WINDOWS_MANIFEST_PATH, 200, live_asset("windows.manifest")),
+        reply(WINDOWS_MANIFEST_PATH, 200, windows.clone()),
         reply("/mac.manifest", 404, json!({})),
         // The download's pick reads the Mac build's manifest.
         reply(MANIFEST_PATH, 200, asset.clone()),
-        reply(WINDOWS_MANIFEST_PATH, 200, live_asset("windows.manifest")),
+        reply(WINDOWS_MANIFEST_PATH, 200, windows.clone()),
         found,
         // The page again.
         reply(MANIFEST_PATH, 200, asset),
-        reply(WINDOWS_MANIFEST_PATH, 200, live_asset("windows.manifest")),
+        reply(WINDOWS_MANIFEST_PATH, 200, windows),
         reply("/windows.manifest", 404, json!({})),
     ]);
     let client = mock.client(false);
     let shown = client.game_details("space", "base", "game").await.unwrap();
     assert_eq!(shown.platform, Some(Platform::Mac));
     assert!(shown.both_builds);
+    assert_eq!(shown.macos_version.as_deref(), Some("1.0"));
+    assert_eq!(shown.windows_version.as_deref(), Some("1.2"));
     assert_eq!(
         client
             .platform("space", "base", "game", None)
@@ -492,6 +499,7 @@ async fn a_game_s_page_shows_its_mac_build_until_a_download_found_it_is_not_nati
     );
     let shown = client.game_details("space", "base", "game").await.unwrap();
     assert_eq!(shown.platform, Some(Platform::Windows));
+    assert_eq!(shown.windows_version.as_deref(), Some("1.2"));
     assert_eq!(mock.requests().len(), 9);
 }
 

@@ -87,6 +87,7 @@ pub(crate) async fn shown_build(
     let identity = |platform| [namespace, catalog_item_id, app_name, platform];
     let offered = game.builds().await?;
     let both_builds = offered.both();
+    let versions = offered.version_names(|asset| asset.build_version.as_deref());
     let (platform, asset) = choice
         .shown(game, offered)
         .await
@@ -98,6 +99,8 @@ pub(crate) async fn shown_build(
         platform: Some(platform),
         both_builds,
         installation_bytes: reported(&mut trace, size).ok(),
+        macos_version: versions.mac,
+        windows_version: versions.windows,
     })
 }
 

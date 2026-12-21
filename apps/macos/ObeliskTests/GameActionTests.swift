@@ -75,12 +75,14 @@ final class GameActionTests: XCTestCase {
 
         XCTAssertEqual(installations.selectedReceipt?.platform, .mac)
         XCTAssertEqual(installations.selectedAction?.title, L10n.string("model.game.launch"))
+        XCTAssertEqual(installations.selectedAction?.build, .mac, "Launch names the platform on disk")
         XCTAssertEqual(installations.selectedAction?.isAvailable, true)
 
         var updated = fixture.receipt
         updated.updateAvailable = true
         fixture.backend.publish { $0.receipts = [updated] }
         try await eventually { installations.selectedReceipt?.updateAvailable == true }
+        XCTAssertEqual(installations.selectedAction?.build, .mac, "The button names the installed build")
         installations.selectedAction?.perform()
         XCTAssertEqual(fixture.backend.actions, [.update(updated)], "An update keeps the installed build")
     }
@@ -90,9 +92,45 @@ final class GameActionTests: XCTestCase {
         let installations = fixture.connect(platform: .windows)
 
         XCTAssertEqual(installations.selectedAction?.title, L10n.string("model.game.download"))
+        XCTAssertEqual(installations.selectedAction?.build, .windows)
         installations.selectedAction?.perform()
 
         XCTAssertEqual(fixture.backend.actions, [.install(fixture.offer())])
+    }
+
+    func testAnAutomaticDownloadKeepsTheShownBuildUntilTheStorefrontPicksAnother() async throws {
+        let fixture = InstallationsFixture(installed: false)
+        defer { fixture.finish() }
+        let installations = fixture.connect()
+        XCTAssertEqual(installations.selectedAction?.build, .mac)
+        fixture.backend.publish {
+            $0.downloading = true
+            $0.transferGame = 620
+            $0.resumable = 620
+            $0.gate = .transfer(620)
+        }
+        try await eventually { installations.selectedAction?.kind == .transferring(.files) }
+        XCTAssertEqual(installations.selectedAction?.build, .mac, "The storefront is checking the Mac build")
+
+        fixture.backend.publish { $0.resumableBuild = .windows }
+        try await eventually { installations.resumableBuild == .windows }
+        XCTAssertEqual(installations.selectedAction?.build, .windows)
+        XCTAssertNil(GameActions(installations, in: .library)(fixture.selection(620)).build)
+    }
+
+    func testATransferNeverNamesAnotherGamesInterruptedDownload() async throws {
+        let fixture = InstallationsFixture(installed: false)
+        defer { fixture.finish() }
+        let installations = fixture.connect()
+        fixture.backend.publish {
+            $0.downloading = true
+            $0.transferGame = 620
+            $0.resumable = 730
+            $0.resumableBuild = .windows
+            $0.gate = .transfer(620)
+        }
+        try await eventually { installations.selectedAction?.kind == .transferring(.files) }
+        XCTAssertNil(installations.selectedAction?.build)
     }
 
     func testAGameWithBothBuildsInstallsAndPlaysTheOneItsPlayerChose() async throws {
@@ -104,9 +142,10 @@ final class GameActionTests: XCTestCase {
         both.bothBuilds = true
         installations.selection = { both }
         XCTAssertEqual(installations.selectedBuildChoice, GameBuildChoice(chosen: .mac, installed: []))
+        XCTAssertEqual(installations.selectedAction?.build, .mac)
         // The build the page opened on is no choice yet: the storefront picks, as it does for the library.
         installations.selectedAction?.perform()
-        // Chosen on the switch, each build installs alone.
+        // Chosen in the menu, each build installs alone.
         installations.chooseBuild(.mac)
         installations.selectedAction?.perform()
         installations.chooseBuild(.windows)
@@ -133,6 +172,7 @@ final class GameActionTests: XCTestCase {
         XCTAssertEqual(installations.selectedAction?.kind, .launch)
         installations.chooseBuild(.windows)
         XCTAssertEqual(installations.selectedAction?.kind, .download(.resume))
+        XCTAssertEqual(installations.selectedAction?.build, .windows)
 
         // Queued, it leaves the installed Mac build free to launch.
         fixture.backend.publish {
@@ -141,6 +181,7 @@ final class GameActionTests: XCTestCase {
         }
         try await eventually { installations.isQueued(620) }
         XCTAssertEqual(installations.selectedAction?.kind, .queued)
+        XCTAssertEqual(installations.selectedAction?.build, .windows)
         installations.chooseBuild(.mac)
         XCTAssertEqual(installations.selectedAction?.kind, .launch)
 
@@ -154,7 +195,9 @@ final class GameActionTests: XCTestCase {
             $0.resumableBuild = .windows
         }
         try await eventually { installations.selectedBuildChoice?.isLocked == true }
+        installations.chooseBuild(.mac)
         XCTAssertEqual(installations.selectedBuildChoice?.chosen, .windows)
+        XCTAssertEqual(installations.selectedAction?.build, .windows)
 
         // A download of the Mac build that stopped leaves the Windows build nothing to resume.
         fixture.backend.publish {
@@ -180,8 +223,11 @@ final class GameActionTests: XCTestCase {
                                        message: "backend.install.macBuildUnavailable")
         }
         try await eventually { fixture.failedTransfers == [620] }
-        both.platform = .windows
+        var windows = both
+        windows.platform = .windows
+        installations.selection = { windows }
         XCTAssertNil(installations.selectedBuildChoice)
+        XCTAssertEqual(installations.selectedAction?.build, .windows)
         XCTAssertEqual(installations.selectedAction?.kind, .download(.install))
     }
 
@@ -390,6 +436,7 @@ final class GameActionTests: XCTestCase {
         try await eventually { installations.isQueued(620) }
 
         XCTAssertEqual(installations.selectedAction?.kind, .queued)
+        XCTAssertNil(installations.selectedAction?.build, "The automatic download has not picked a platform yet")
         XCTAssertEqual(installations.selectedAction?.title, L10n.string("model.game.queued"))
         XCTAssertEqual(installations.selectedAction?.isAvailable, false)
         installations.selectedAction?.perform()
@@ -455,12 +502,15 @@ final class GameActionTests: XCTestCase {
 
         fixture.backend.publish {
             $0.transferGame = 620
+            $0.resumable = 620
+            $0.resumableBuild = .mac
             $0.queued = []
             $0.gate = .action(620)
         }
         try await eventually { installations.activeTransferGame == 620 }
         for action in try everyPlace(fixture) {
             XCTAssertEqual(action.kind, .transferring(.launch))
+            XCTAssertNil(action.build)
             XCTAssertEqual(action.title, L10n.string("model.game.verifying"))
             XCTAssertTrue(action.isCancellable)
         }

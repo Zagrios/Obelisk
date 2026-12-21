@@ -82,65 +82,47 @@ struct GameManagementButton: View {
     }
 }
 
-/// The builds of a game its storefront offers both of, beside its launch
-/// button: the page plays, installs and manages the one chosen, and a check
-/// marks each installed one. The switch holds still while a Transfer of the
-/// game runs.
-struct GameBuildSwitch: View {
+/// The trailing part of the page's split button. Choosing a build only
+/// changes what the page shows. The main button starts the action.
+struct GameBuildMenu: View {
     let choice: GameBuildChoice
-    let choose: (GamePlatform) -> Void
-    @Namespace private var selection
-    @Environment(\.colorScheme) private var colorScheme
+    let choose: @MainActor (GamePlatform) -> Void
+    let versionName: (GamePlatform) -> String?
+    @State private var isHovered = false
 
-    var body: some View {
-        HStack(spacing: 2) {
-            segment(.windows, title: GamePlatform.windows.name)
-            segment(.mac, title: GamePlatform.mac.name)
+    private var title: String { L10n.string("ui.game.build") }
+
+    var options: [StorefrontMenuOption] {
+        [GamePlatform.mac, .windows].map { platform in
+            StorefrontMenuOption(id: platform == .mac ? "mac" : "windows", title: label(for: platform),
+                                 isSelected: choice.chosen == platform) {
+                choose(platform)
+            }
         }
-        .padding(3)
-        .frame(height: 36)
-        .modifier(StorefrontControlGlass(interactive: false))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(L10n.string("ui.game.build"))
-        .accessibilityIdentifier("game-build-switch")
     }
 
-    private func segment(_ build: GamePlatform, title: String) -> some View {
-        let isChosen = choice.chosen == build
-        let isInstalled = choice.installed.contains(build)
-        return Button {
-            withAnimation(.snappy(duration: 0.2)) { choose(build) }
-        } label: {
-            HStack(spacing: 5) {
-                if isInstalled {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 12, weight: .bold))
-                        // The gradient's deeper green where the chosen build's pill is light.
-                        .foregroundStyle(ObeliskStyle.launchGradient[isChosen && colorScheme == .dark ? 1 : 0])
-                        .accessibilityHidden(true)
+    var body: some View {
+        StorefrontMenuButton(identifier: "game-build", options: options, popoverSpacing: 8) {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.trailing, 4)
+                .frame(width: 42, height: GameActionButton.buttonHeight)
+                .background(.white.opacity(isHovered ? 0.14 : 0))
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(.white.opacity(0.35)).frame(width: 1, height: 24)
                 }
-                Text(title).font(.system(size: 12, weight: .semibold))
-            }
-            // The chosen build reads as a solid pill, its text in the page's color.
-            .foregroundStyle(isChosen ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor))
-                : AnyShapeStyle(.secondary))
-            .padding(.horizontal, 12)
-            .frame(maxHeight: .infinity)
-            .background {
-                if isChosen {
-                    // Not `.primary`, which here follows the label's own text color.
-                    Capsule().fill(Color(nsColor: .labelColor).opacity(0.92))
-                        .matchedGeometryEffect(id: "chosen", in: selection)
-                }
-            }
-            .contentShape(.capsule)
+                .contentShape(.rect)
         }
-        .obeliskButtonStyle(.plain)
-        .disabled(choice.isLocked)
-        .opacity(choice.isLocked && !isChosen ? 0.45 : 1)
-        .accessibilityAddTraits(isChosen ? .isSelected : [])
-        .accessibilityValue(isInstalled ? L10n.string("ui.game.build_installed") : "")
-        .help(isInstalled ? L10n.string("ui.game.build_installed") : title)
+        .onHover { isHovered = $0 }
+        .accessibilityLabel(title)
+        .accessibilityValue(label(for: choice.chosen))
+        .help(title)
+    }
+
+    private func label(for platform: GamePlatform) -> String {
+        platform.label(detail: choice.installed.contains(platform)
+            ? L10n.string("ui.game.build_installed") : versionName(platform))
     }
 }
 
@@ -380,4 +362,9 @@ struct GameMetricSymbol: View {
 extension GamePlatform {
     /// How a game's page and its cards name the build.
     var name: String { L10n.string(self == .mac ? "ui.game.build_mac" : "ui.game.build_windows") }
+
+    func label(detail: String?) -> String {
+        guard let detail, !detail.isEmpty else { return name }
+        return "\(name) · \(detail)"
+    }
 }
