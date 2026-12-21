@@ -97,12 +97,15 @@ enum WebAuthenticationError: LocalizedError {
     case invalidResponse(WebSignInStore)
     case network(WebSignInStore)
     case unsupportedPage(WebSignInStore)
+    /// Microsoft's page sign-in needs a browser that can use passkeys.
+    case passkeyBrowserMissing
 
     var errorDescription: String? {
         switch self {
         case let .invalidResponse(store): store.string(.invalidResponse)
         case let .network(store): store.string(.network)
         case let .unsupportedPage(store): store.string(.unsupportedPage)
+        case .passkeyBrowserMissing: L10n.string("model.xboxWeb.passkey_browser_missing")
         }
     }
 }
@@ -120,6 +123,10 @@ struct WebSignIn: Sendable {
         /// do. Beginning one may reach the storefront: the window is open
         /// by then, and shows the conversation's first page after.
         case conversation(@Sendable () async throws -> any XboxSignInProtocol)
+        /// The same conversation runs in Chrome, whose passkeys come from
+        /// iCloud Keychain: a WKWebView cannot use passkeys for Microsoft's
+        /// page, which is not one of the app's associated domains.
+        case browserConversation(@Sendable () async throws -> any XboxSignInProtocol)
         /// The sign-in shows no window: the player approves a code in a
         /// browser, and the sign-in waits for the account's record.
         case device(@Sendable () async throws -> any DeviceCodeSignIn)
@@ -172,7 +179,7 @@ struct WebSignIn: Sendable {
     /// account's record. `record` keeps the account's OAuth tokens, so the
     /// account stays signed in with the passkey it made.
     static func xboxPage(record: String, language: String) -> WebSignIn {
-        WebSignIn(store: .xbox, exchange: .conversation {
+        WebSignIn(store: .xbox, exchange: .browserConversation {
             try await XboxSignIn.begin(language: language, device: record)
         })
     }
@@ -229,7 +236,10 @@ final class WebAuthentication: NSObject, WKNavigationDelegate, WKUIDelegate, WKS
         _ flow: WebSignIn, slot: AccountSlot,
         deviceCode: (@MainActor (DeviceCode) -> Void)? = nil
     ) async throws -> String {
-        try await WebAuthentication(flow, slot: slot).authorize(deviceCode: deviceCode)
+        if case let .browserConversation(begin) = flow.exchange {
+            return try await XboxBrowserAuthentication.authorize(begin: begin)
+        }
+        return try await WebAuthentication(flow, slot: slot).authorize(deviceCode: deviceCode)
     }
 
     /// A loader allows WebKit integration tests to show a local fixture page
@@ -276,6 +286,9 @@ final class WebAuthentication: NSObject, WKNavigationDelegate, WKUIDelegate, WKS
                     finish(.failure(error))
                 }
             }
+        case .browserConversation:
+            // The static authorize sends this conversation to Chrome.
+            finish(.failure(WebAuthenticationError.passkeyBrowserMissing))
         case let .device(begin):
             // No window: the browser is where the player approves the code.
             deviceTask = Task {

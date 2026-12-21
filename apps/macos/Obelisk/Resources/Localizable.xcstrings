@@ -38500,6 +38500,59 @@
         }
       }
     },
+    "model.xboxWeb.passkey_browser_missing": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installiere Google Chrome, um dich mit deinem Passkey anzumelden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install Google Chrome to sign in with your passkey."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Instala Google Chrome para iniciar sesión con tu clave de acceso."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installez Google Chrome pour vous connecter avec votre clé d’accès."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installa Google Chrome per accedere con la passkey."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パスキーでサインインするには、Google Chrome をインストールしてください。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Instale o Google Chrome para entrar com sua chave de acesso."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装 Google Chrome 即可使用通行密钥登录。"
+          }
+        }
+      }
+    },
     "model.xboxWeb.host": {
       "extractionState": "manual",
       "localizations": {

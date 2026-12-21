@@ -590,15 +590,22 @@ impl Account {
             // ticket renews from, with the broker's: a sign-in it let
             // through without its approval page asks for that one too.
             if !approved && self.user_token().is_err() {
-                self.exchange_proof(&proof, &device, true).await?;
+                match self.exchange_proof(&proof, &device, true).await? {
+                    answer @ SignInAnswer::Approve(_) => return Ok(answer),
+                    SignInAnswer::Signed => {}
+                }
             }
-            let user_token = self.user_token().map_err(|_| XboxError::SignInRefused)?;
+            if self.user_token().is_err() {
+                return Err(XboxError::SignInRefused);
+            }
             // A record whose token answer named no PUID is checked by its
             // XUID once the page's account is known.
             if let Some(expected) = self.page_expected_xuid()? {
-                let xsts = self.xsts_token(&user_token.token, XBOX_LIVE).await?;
-                let player = first_claim(&xsts)?;
-                if !page_matches_xuid(&expected, &player.xid) {
+                // The page's Legacy STS is exchanged for an Xbox Live
+                // authorization first: XSTS does not take it as it is.
+                let xsts = self.authorize(XBOX_LIVE).await?;
+                let actual = xsts_xuid(&xsts)?;
+                if !page_matches_xuid(&expected, &actual) {
                     return Err(XboxError::Unauthorized);
                 }
             }
@@ -639,12 +646,16 @@ impl Account {
                 expires: proof.da_expires.clone(),
             },
         };
+        // The leg after an inline-auth fault may carry no flow token; leave
+        // it out of the request rather than sending an empty one.
+        let inline_token =
+            (!proof.sts_inline_flow_token.is_empty()).then(|| proof.sts_inline_flow_token.clone());
         let outcome = xodus::api::live::exchange_user_token(
             &self.http,
             user,
             proof.username.clone(),
             device.clone(),
-            Some(proof.sts_inline_flow_token.clone()),
+            inline_token,
             None,
             CLIENT_ID.to_owned(),
             &scopes,
@@ -1285,6 +1296,19 @@ fn page_matches_xuid(expected: &str, actual: &str) -> bool {
     !expected.is_empty() && expected == actual
 }
 
+/// The XUID of Xbox Live's authorization. An answer without one cannot
+/// check the page's account.
+fn xsts_xuid(answer: &XstsResponse) -> Result<String, XboxError> {
+    let claims = serde_json::to_value(answer).map_err(|_| XboxError::Protocol)?;
+    let xuid = claims["DisplayClaims"]["xui"][0]["xid"]
+        .as_str()
+        .unwrap_or_default();
+    if xuid.is_empty() {
+        return Err(XboxError::Protocol);
+    }
+    Ok(xuid.to_owned())
+}
+
 /// The player Microsoft's token answer names, when it names one.
 fn first_claim(answer: &UserTokenAnswer) -> Result<&Claim, XboxError> {
     answer
@@ -1359,9 +1383,33 @@ fn status_failure(error: reqwest::Error) -> XboxError {
     }
 }
 
+/// The tokens login.live.com leaves in `ServerData`. The session key is not
+/// read, the inline flow token is absent after an inline-auth approval, and
+/// the PUID can be a number.
+fn da_property(value: &serde_json::Value) -> Option<DAProperty> {
+    fn text(value: &serde_json::Value, name: &str) -> Option<String> {
+        match value.get(name)? {
+            serde_json::Value::String(text) => Some(text.clone()),
+            serde_json::Value::Number(number) => Some(number.to_string()),
+            _ => None,
+        }
+    }
+    Some(DAProperty {
+        da_token: text(value, "sDAToken")?,
+        da_session_key: text(value, "sDASessionKey").unwrap_or_default(),
+        da_start_time: text(value, "sDAStartTime")?,
+        da_expires: text(value, "sDAExpires")?,
+        sts_inline_flow_token: text(value, "sSTSInlineFlowToken").unwrap_or_default(),
+        username: text(value, "sSigninName")?,
+        puid: text(value, "K")?,
+    })
+}
+
 /// Reads what a sign-in page posted to its host.
 pub(crate) fn page_message(body: &str) -> PageMessage {
-    if let Ok(proof) = serde_json::from_str::<DAProperty>(body) {
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(body)
+        && let Some(proof) = da_property(&value)
+    {
         return PageMessage::Proof(Box::new(SignInProof(proof)));
     }
     match serde_json::from_str::<HostBridgeMessage>(body) {
@@ -1860,6 +1908,45 @@ mod tests {
         assert!(page_matches_xuid(xuid, xuid));
         assert!(!page_matches_xuid(xuid, "2535000000000001"));
         assert!(!page_matches_xuid("", xuid));
+    }
+
+    #[test]
+    fn an_authorization_names_the_xuid_only_when_its_claims_have_one() {
+        let answer = |claims: serde_json::Value| -> XstsResponse {
+            serde_json::from_value(serde_json::json!({
+                "NotAfter": "2030-01-01T00:00:00Z",
+                "Token": "token",
+                "DisplayClaims": claims,
+            }))
+            .unwrap()
+        };
+        let named = answer(serde_json::json!({
+            "xui": [{"uhs": "user", "xid": "2535000000000000"}]
+        }));
+        assert_eq!(xsts_xuid(&named).unwrap(), "2535000000000000");
+        let unnamed = answer(serde_json::json!({"xui": [{"uhs": "user"}]}));
+        assert!(matches!(xsts_xuid(&unnamed), Err(XboxError::Protocol)));
+        let empty = answer(serde_json::json!({"xui": []}));
+        assert!(matches!(xsts_xuid(&empty), Err(XboxError::Protocol)));
+    }
+
+    #[test]
+    fn a_page_proof_without_session_key_or_flow_token_still_reads() {
+        let message = serde_json::json!({
+            "sDAToken": "token",
+            "sDAStartTime": "2026-01-01T00:00:00Z",
+            "sDAExpires": "2026-01-01T01:00:00Z",
+            "sSigninName": "player@example.com",
+            "K": 123,
+        })
+        .to_string();
+        let PageMessage::Proof(proof) = page_message(&message) else {
+            panic!("The page's tokens were not read");
+        };
+        let SignInProof(proof) = *proof;
+        assert_eq!(proof.puid, "123");
+        assert_eq!(proof.da_session_key, "");
+        assert_eq!(proof.sts_inline_flow_token, "");
     }
 
     #[tokio::test]

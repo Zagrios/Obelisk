@@ -149,7 +149,9 @@ impl SignIn {
                     self.approved = true;
                     Ok(Step::Open(Page {
                         url: approval_url(&url)?,
-                        headers: Vec::new(),
+                        // The approval page is the sign-in's second leg and
+                        // needs the host headers as the first one does.
+                        headers: host_headers(&uuid::Uuid::new_v4().to_string()),
                     }))
                 }
                 SignInAnswer::Signed => Ok(Step::Done(self.account.record())),
@@ -251,7 +253,18 @@ fn first_page(language: &str, correlation: &str) -> Page {
         .append_pair("Platform", "Windows10")
         .append_pair("clientid", CLIENT_ID)
         .append_pair("hosted", "1");
-    let headers = [
+    Page {
+        url: url.into(),
+        headers: host_headers(correlation),
+    }
+}
+
+/// The headers that tell login.live.com it talks to the token broker. Both
+/// legs of a sign-in carry them: the first page, and the approval page a
+/// faulted exchange names, which would show the ordinary consumer interrupt
+/// without them. `correlation` identifies one request.
+fn host_headers(correlation: &str) -> Vec<(String, String)> {
+    [
         ("cxh-capabilities", CAPABILITIES),
         ("cxh-correlationId", correlation),
         ("cxh-msaBinaryVersion", "55"),
@@ -264,14 +277,10 @@ fn first_page(language: &str, correlation: &str) -> Page {
         ("cxh-protocol", "TokenBroker"),
         ("cxh-source", "TokenBroker"),
         ("hostApp", "CloudExperienceHost"),
-    ];
-    Page {
-        url: url.into(),
-        headers: headers
-            .into_iter()
-            .map(|(name, value)| (name.to_owned(), value.to_owned()))
-            .collect(),
-    }
+    ]
+    .into_iter()
+    .map(|(name, value)| (name.to_owned(), value.to_owned()))
+    .collect()
 }
 
 /// The language the page speaks: `language` when it is a language and a
