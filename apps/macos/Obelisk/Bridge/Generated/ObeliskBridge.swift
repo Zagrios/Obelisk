@@ -7470,14 +7470,30 @@ public struct GamePlayed: Equatable, Hashable {
     public var voile: String?
     public var profileArguments: [String]
     public var customArguments: [String]
+    /**
+     * Local only. Identifies the build that ran, including its branch.
+     */
+    public var installation: String?
+    /**
+     * Local only. Normal exits and stops requested by Obelisk have no failure.
+     */
+    public var failure: GameFailureStage?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(launchOptions: LaunchChoices, voile: String?, profileArguments: [String] = [], customArguments: [String] = []) {
+    public init(launchOptions: LaunchChoices, voile: String?, profileArguments: [String] = [], customArguments: [String] = [],
+        /**
+         * Local only. Identifies the build that ran, including its branch.
+         */installation: String? = nil,
+        /**
+         * Local only. Normal exits and stops requested by Obelisk have no failure.
+         */failure: GameFailureStage? = nil) {
         self.launchOptions = launchOptions
         self.voile = voile
         self.profileArguments = profileArguments
         self.customArguments = customArguments
+        self.installation = installation
+        self.failure = failure
     }
 
     
@@ -7499,7 +7515,9 @@ public struct FfiConverterTypeGamePlayed: FfiConverterRustBuffer {
                 launchOptions: FfiConverterTypeLaunchChoices.read(from: &buf), 
                 voile: FfiConverterOptionString.read(from: &buf), 
                 profileArguments: FfiConverterSequenceString.read(from: &buf), 
-                customArguments: FfiConverterSequenceString.read(from: &buf)
+                customArguments: FfiConverterSequenceString.read(from: &buf),
+                installation: FfiConverterOptionString.read(from: &buf),
+                failure: FfiConverterOptionTypeGameFailureStage.read(from: &buf)
         )
     }
 
@@ -7508,6 +7526,8 @@ public struct FfiConverterTypeGamePlayed: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.voile, into: &buf)
         FfiConverterSequenceString.write(value.profileArguments, into: &buf)
         FfiConverterSequenceString.write(value.customArguments, into: &buf)
+        FfiConverterOptionString.write(value.installation, into: &buf)
+        FfiConverterOptionTypeGameFailureStage.write(value.failure, into: &buf)
     }
 }
 
@@ -8982,6 +9002,10 @@ public struct LaunchSettings: Equatable, Hashable {
      * without choices.
      */
     public var engines: [LaunchEngineOffer]
+    /**
+     * Effective controls after restoring the game's matched profile, when different.
+     */
+    public var recommended: LaunchChoices?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9027,7 +9051,10 @@ public struct LaunchSettings: Equatable, Hashable {
         /**
          * Every engine, with what it offers and how the game runs there
          * without choices.
-         */engines: [LaunchEngineOffer]) {
+         */engines: [LaunchEngineOffer],
+        /**
+         * Effective controls after restoring the game's matched profile, when different.
+         */recommended: LaunchChoices? = nil) {
         self.engine = engine
         self.graphics = graphics
         self.rayTracing = rayTracing
@@ -9043,6 +9070,7 @@ public struct LaunchSettings: Equatable, Hashable {
         self.choices = choices
         self.defaultEngine = defaultEngine
         self.engines = engines
+        self.recommended = recommended
     }
 
     
@@ -9075,7 +9103,8 @@ public struct FfiConverterTypeLaunchSettings: FfiConverterRustBuffer {
                 frameCap: FfiConverterOptionUInt32.read(from: &buf), 
                 choices: FfiConverterTypeLaunchChoices.read(from: &buf), 
                 defaultEngine: FfiConverterTypeLaunchEngine.read(from: &buf), 
-                engines: FfiConverterSequenceTypeLaunchEngineOffer.read(from: &buf)
+                engines: FfiConverterSequenceTypeLaunchEngineOffer.read(from: &buf),
+                recommended: FfiConverterOptionTypeLaunchChoices.read(from: &buf)
         )
     }
 
@@ -9095,6 +9124,7 @@ public struct FfiConverterTypeLaunchSettings: FfiConverterRustBuffer {
         FfiConverterTypeLaunchChoices.write(value.choices, into: &buf)
         FfiConverterTypeLaunchEngine.write(value.defaultEngine, into: &buf)
         FfiConverterSequenceTypeLaunchEngineOffer.write(value.engines, into: &buf)
+        FfiConverterOptionTypeLaunchChoices.write(value.recommended, into: &buf)
     }
 }
 
@@ -13335,6 +13365,81 @@ public func FfiConverterTypeGameAccount_lower(_ value: GameAccount) -> RustBuffe
 
 
 /**
+ * When an unexpected exit occurred, for local profile recovery.
+ */
+
+public enum GameFailureStage: Equatable, Hashable {
+
+    /**
+     * A short run can prompt the player to try a different profile.
+     */
+    case startup
+    /**
+     * Remember the failed profile without prompting on exit.
+     */
+    case running
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension GameFailureStage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGameFailureStage: FfiConverterRustBuffer {
+    typealias SwiftType = GameFailureStage
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GameFailureStage {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .startup
+
+        case 2: return .running
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: GameFailureStage, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .startup:
+            writeInt(&buf, Int32(1))
+
+
+        case .running:
+            writeInt(&buf, Int32(2))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGameFailureStage_lift(_ buf: RustBuffer) throws -> GameFailureStage {
+    return try FfiConverterTypeGameFailureStage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGameFailureStage_lower(_ value: GameFailureStage) -> RustBuffer {
+    return FfiConverterTypeGameFailureStage.lower(value)
+}
+
+
+
+/**
  * The game and account a launch is admitted for.
  */
 
@@ -16568,6 +16673,30 @@ fileprivate struct FfiConverterOptionTypeInstallationWarning: FfiConverterRustBu
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeLaunchChoices: FfiConverterRustBuffer {
+    typealias SwiftType = LaunchChoices?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeLaunchChoices.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeLaunchChoices.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeLaunchSettings: FfiConverterRustBuffer {
     typealias SwiftType = LaunchSettings?
 
@@ -16848,6 +16977,30 @@ fileprivate struct FfiConverterOptionTypeVoileUpdateOffer: FfiConverterRustBuffe
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeVoileUpdateOffer.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeGameFailureStage: FfiConverterRustBuffer {
+    typealias SwiftType = GameFailureStage?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeGameFailureStage.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeGameFailureStage.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

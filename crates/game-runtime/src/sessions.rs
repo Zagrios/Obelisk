@@ -249,6 +249,8 @@ impl From<runtimes::Progress> for RuntimeInstall {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Session<P: Storefront> {
     pub id: String,
+    /// The receipt named on admission. Recovered games have no known receipt.
+    pub installation: Option<String>,
     pub game: P::Game,
     pub account: P::Account,
     pub phase: Phase,
@@ -273,9 +275,10 @@ pub struct Session<P: Storefront> {
     rosetta: Option<u64>,
 }
 impl<P: Storefront> Session<P> {
-    fn admitted(game: P::Game, account: P::Account) -> Self {
+    fn admitted(game: P::Game, account: P::Account, installation: Option<String>) -> Self {
         Self {
             id: uuid::Uuid::new_v4().to_string(),
+            installation,
             game,
             account,
             phase: Phase::Preparing,
@@ -293,6 +296,7 @@ impl<P: Storefront> Session<P> {
     fn observed(observation: &Observation<P>) -> Self {
         Self {
             id: observation.id.clone(),
+            installation: None,
             game: P::game(&observation.store),
             account: observation.account.clone(),
             phase: observation.phase,
@@ -638,7 +642,8 @@ impl<P: Storefront> Shared<P> {
                 session.reconnecting = true;
             }
             self.update(|inner| {
-                if let Some(active) = &inner.active {
+                if let Some(active) = inner.active.take() {
+                    session.installation = active.installation;
                     let started = matches!(
                         session.phase,
                         Phase::Running | Phase::Finalizing | Phase::Finished
@@ -786,6 +791,15 @@ impl<P: Storefront> Sessions<P> {
     /// here, before any verification or authentication can suspend. `None`
     /// while another session or a recovery holds the storefront.
     pub fn admit(&self, game: P::Game, account: P::Account) -> Option<Admission<P>> {
+        self.admit_installation(game, account, None)
+    }
+
+    pub(crate) fn admit_installation(
+        &self,
+        game: P::Game,
+        account: P::Account,
+        installation: Option<String>,
+    ) -> Option<Admission<P>> {
         let operation = Operation::new();
         let admitted = self.shared.update(|inner| {
             if inner.active.is_some() || inner.recovering {
@@ -795,7 +809,7 @@ impl<P: Storefront> Sessions<P> {
             // account. Revocations from a finished session must not disable it.
             inner.revoked.clear();
             inner.applied.clear();
-            inner.active = Some(Session::admitted(game, account));
+            inner.active = Some(Session::admitted(game, account, installation));
             inner.recovery_failed = false;
             inner.operation = Some(operation.clone());
             true

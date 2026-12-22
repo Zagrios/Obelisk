@@ -72,18 +72,25 @@ final class AddedProgramsModel {
     let gameSessions: AddedGameSessions
     let rosetta: RosettaModel<AddedGameSessions>
     @ObservationIgnored private let core: (any AddedProgramsProtocol)?
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var offeredSession: String?
     @ObservationIgnored private var revision: UInt64 = 0
     /// The number of the last launch failure shown, so each one shows once.
     @ObservationIgnored private var shownReport: UInt64 = 0
 
     /// The Added programs `core` keeps, whose Game sessions `gameSessions`
     /// holds. Without a core, as in the test host, there are none.
-    init(core: (any AddedProgramsProtocol)?, gameSessions: AddedGameSessions) {
+    init(core: (any AddedProgramsProtocol)?, gameSessions: AddedGameSessions, defaults: UserDefaults = .standard) {
         self.core = core
         self.gameSessions = gameSessions
+        self.defaults = defaults
         rosetta = RosettaModel(sessions: gameSessions)
         rosetta.connect(accountId: AddedGames.player)
         guard let core else { return }
+        gameSessions.didPlay = { [weak self] id, _, played in
+            guard played.failure != nil else { return }
+            self?.launchProfiles(for: id).record(played.launchOptions)
+        }
         apply(core.state())
         let revision = revision
         Task { [weak self] in
@@ -99,10 +106,11 @@ final class AddedProgramsModel {
 
     /// The Added programs of Obelisk's library, whose Game sessions are
     /// `gameSessions`. The test host gets none.
-    static func live(gameSessions: AddedGameSessions = AddedGames.sessions) -> AddedProgramsModel {
+    static func live(gameSessions: AddedGameSessions = AddedGames.sessions,
+                     defaults: UserDefaults = .standard) -> AddedProgramsModel {
         let sessions = AppIdentity.isTestHost ? nil : gameSessions.core as? StorefrontSessions
         let core = sessions.flatMap { try? AddedPrograms(sessions: $0, locations: .live) }
-        return AddedProgramsModel(core: core, gameSessions: gameSessions)
+        return AddedProgramsModel(core: core, gameSessions: gameSessions, defaults: defaults)
     }
 
     private func apply(_ state: AddedProgramsState) {
@@ -240,6 +248,39 @@ final class AddedProgramsModel {
             try await core.remove(id: program.id)
             if self.selectedID == program.id { self.selectedID = nil }
         }
+    }
+
+    // Added programs have no public game ID. Use the local profile matched by file
+    // and keep both the program ID and its failure history on this Mac.
+    private func launchProfiles(for id: String) -> LaunchProfiles {
+        LaunchProfiles(defaults: defaults, game: RatedGame(store: .added, id: id, platform: .windows),
+                       player: AddedGames.player)
+    }
+
+    func failedSession(for program: AddedProgram) -> String? {
+        guard program.isWindows, !program.isInstaller, let selected = selectedProgram,
+              selected.id == program.id, selected.path == program.path, selected.kind == program.kind,
+              !gameSessions.isBusy, let last = gameSessions.lastPlayedSession,
+              last.game == program.id, last.played?.failure == .startup else { return nil }
+        return last.id
+    }
+
+    func recommendation(for program: AddedProgram, session: String) async -> LaunchProfilePrompt? {
+        guard session != offeredSession, failedSession(for: program) == session,
+              let played = gameSessions.lastPlayedSession?.played else { return nil }
+        let target = { [weak self] () -> (any AddedProgramsProtocol)? in
+            guard let self, self.failedSession(for: program) == session else { return nil }
+            return self.core
+        }
+        let installation = RatingInstallation(
+            load: { try await target()?.launchSettings(id: program.id) },
+            save: { try await target()?.setLaunchSettings(id: program.id, choices: $0) }
+        )
+        let profiles = launchProfiles(for: program.id)
+        guard case .profile(let prompt) = await profiles.recovery(after: played, session: session, installation: installation),
+              target() != nil, session != offeredSession else { return nil }
+        offeredSession = session
+        return prompt
     }
 
     func launchSettings(_ program: AddedProgram) -> LaunchSettingsModel? {

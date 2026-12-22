@@ -372,6 +372,8 @@ final class GameInstallations<Store: InstallationStorefront> {
     @ObservationIgnored private var activity: ApplicationActivityObservation?
     /// Whether a Game session was active, and its game running, when last seen.
     @ObservationIgnored private var observedSession: (busy: Bool, running: Bool)?
+    /// Dismissing a recommendation also dismisses it on the next visit to this page.
+    @ObservationIgnored private var offeredSession: String?
 
     init(sessions: GameSessions<Store>, cloud: CloudModel<Store>, defaults: UserDefaults = .standard) {
         self.sessions = sessions
@@ -933,13 +935,44 @@ final class GameInstallations<Store: InstallationStorefront> {
 
     // MARK: Launch settings
 
-    /// Only the account and version that opened the reviews may receive a profile.
-    func ratingInstallation(for game: Store.GameID) -> RatingInstallation? {
+    /// Only the page of the account and build that just ran may offer a different profile.
+    func failedLaunch(for game: Store.GameID, ratings: CompatibilityRatings?) -> GameSessions<Store>.Session? {
+        guard !sessions.isBusy, let last = sessions.lastPlayedSession,
+              last.account == account, last.game == game, let played = last.played,
+              let receipt = selectedReceipt, receipt.gameID == game, receipt.platform == .windows,
+              played.installation == receipt.id, let id = Store.storeGameID(game) else { return nil }
+        if played.failure == .startup { return last }
+
+        // A launcher may exit successfully even when its game never opened.
+        let rated = RatedGame(store: Store.storefront, id: id, platform: .windows)
+        guard let run = ratings?.lastRun(rated), run.rating == 1,
+              run.player == nil || run.player == String(describing: last.account), let options = run.options,
+              options == RatingOptions(played.launchOptions, profileArguments: played.profileArguments,
+                                       customArguments: played.customArguments) else { return nil }
+        return last
+    }
+
+    func recommendation(for game: Store.GameID, session: String, ratings: CompatibilityRatings) async -> LaunchRecovery? {
+        guard session != offeredSession, let last = failedLaunch(for: game, ratings: ratings),
+              last.id == session, let played = last.played, let id = Store.storeGameID(game),
+              let target = ratingInstallation(for: game, after: session) else { return nil }
+
+        let rated = RatedGame(store: Store.storefront, id: id, platform: .windows)
+        let profiles = ratings.launchProfiles(for: rated, player: String(describing: last.account))
+        guard let recovery = await profiles.recovery(after: played, session: session, installation: target),
+              session != offeredSession, failedLaunch(for: game, ratings: ratings)?.id == session else { return nil }
+        offeredSession = session
+        return recovery
+    }
+
+    /// Only the account and version that opened the sheet may receive a profile.
+    func ratingInstallation(for game: Store.GameID, after session: String? = nil) -> RatingInstallation? {
         guard let backend, let account, let receipt = selectedReceipt, receipt.gameID == game,
               receipt.platform == .windows else { return nil }
         let target = { [weak self, weak backend] () -> GameInstallations? in
             guard let self, let backend, self.backend === backend, self.account == account,
                   self.selectedReceipt == receipt else { return nil }
+            if let session, self.sessions.isBusy || self.sessions.lastPlayedSession?.id != session { return nil }
             return self
         }
         return RatingInstallation(

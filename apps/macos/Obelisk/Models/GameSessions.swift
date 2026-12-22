@@ -297,9 +297,9 @@ final class GameSessions<Store: GameStorefront> {
     /// The last session whose launch `history` recorded.
     @ObservationIgnored private var recordedLaunch: String?
     /// Told once of each session whose game ran and exited, with what it played.
-    @ObservationIgnored var didPlay: ((Store.GameID, GamePlayed) -> Void)?
+    @ObservationIgnored var didPlay: ((Store.GameID, Store.AccountID, GamePlayed) -> Void)?
     /// The last session `didPlay` was told of.
-    @ObservationIgnored private var lastPlayedSession: String?
+    private(set) var lastPlayedSession: Session?
     @ObservationIgnored private var revision: UInt64 = 0
     @ObservationIgnored private var escalation: Task<Void, Never>?
 
@@ -346,9 +346,9 @@ final class GameSessions<Store: GameStorefront> {
             history.record(last.game, account: last.account, in: Store.self, at: startedAt)
         }
         // The Cloud sync may still need a decision during finalization.
-        if let last, last.phase == .finished, let played = last.played, last.id != lastPlayedSession {
-            lastPlayedSession = last.id
-            didPlay?(last.game, played)
+        if let last, last.phase == .finished, let played = last.played, last.id != lastPlayedSession?.id {
+            lastPlayedSession = last
+            didPlay?(last.game, last.account, played)
         }
         // Repeated states do not invalidate unchanged presentation.
         if self.active != active { self.active = active }

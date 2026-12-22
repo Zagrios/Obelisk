@@ -618,6 +618,38 @@ pub struct GamePlayed {
     pub profile_arguments: Vec<String>,
     #[uniffi(default = [])]
     pub custom_arguments: Vec<String>,
+    /// Local only. Identifies the build that ran, including its branch.
+    #[uniffi(default = None)]
+    pub installation: Option<String>,
+    /// Local only. Normal exits and stops requested by Obelisk have no failure.
+    #[uniffi(default = None)]
+    pub failure: Option<GameFailureStage>,
+}
+
+/// When an unexpected exit occurred, for local profile recovery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum GameFailureStage {
+    /// A short run can prompt the player to try a different profile.
+    Startup,
+    /// Remember the failed profile without prompting on exit.
+    Running,
+}
+
+impl GameFailureStage {
+    /// Keep the automatic prompt limited to the first minute and a half.
+    const STARTUP_SECONDS: u64 = 90;
+
+    fn classify(played: &supervisor::Played) -> Option<Self> {
+        let abnormal =
+            played.exit_signal.is_some() || played.exit_code.is_some_and(|code| code != 0);
+        if played.ended_by_obelisk || !abnormal {
+            None
+        } else if played.seconds <= Self::STARTUP_SECONDS {
+            Some(Self::Startup)
+        } else {
+            Some(Self::Running)
+        }
+    }
 }
 
 /// A Rosetta requirement the player can answer.
@@ -668,6 +700,8 @@ fn session_state<P: Bridged>(session: sessions::Session<P>) -> GameSessionState 
         started_at: session.started_at,
         played: session.played.and_then(|played| {
             Some(GamePlayed {
+                installation: session.installation,
+                failure: GameFailureStage::classify(&played),
                 launch_options: played.launch_options?.into(),
                 voile: played.voile,
                 profile_arguments: played.profile_arguments,
@@ -1030,6 +1064,42 @@ mod tests {
 
     const LOBBY: u64 = 109_775_244_421_126_053;
     const FRIEND: u64 = 76_561_197_960_265_729;
+
+    #[test]
+    fn only_an_unrequested_abnormal_exit_is_a_profile_failure() {
+        let mut run = supervisor::Played {
+            seconds: 12,
+            exit_code: Some(1),
+            exit_signal: None,
+            ended_by_obelisk: false,
+            launch_options: None,
+            voile: None,
+            profile_arguments: vec![],
+            custom_arguments: vec![],
+        };
+        assert_eq!(
+            GameFailureStage::classify(&run),
+            Some(GameFailureStage::Startup)
+        );
+        run.exit_code = Some(0);
+        assert_eq!(GameFailureStage::classify(&run), None);
+        run.exit_code = None;
+        assert_eq!(GameFailureStage::classify(&run), None);
+        run.exit_signal = Some(11);
+        run.seconds = 90;
+        assert_eq!(
+            GameFailureStage::classify(&run),
+            Some(GameFailureStage::Startup)
+        );
+        run.ended_by_obelisk = true;
+        assert_eq!(GameFailureStage::classify(&run), None);
+        run.ended_by_obelisk = false;
+        run.seconds = 91;
+        assert_eq!(
+            GameFailureStage::classify(&run),
+            Some(GameFailureStage::Running)
+        );
+    }
 
     #[test]
     fn only_a_steam_session_carries_its_games_invite_request_and_lobby() {

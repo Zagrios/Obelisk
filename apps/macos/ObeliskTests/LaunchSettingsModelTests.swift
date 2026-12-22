@@ -30,6 +30,75 @@ final class LaunchSettingsModelTests: XCTestCase {
     }
 
     @MainActor
+    func testRecommendationUsesTheProfileAndKeepsCurrentArgumentsAndOtherChoices() async throws {
+        let failed = LaunchChoices(engine: .linux, graphics: .dxmt)
+        var current = Self.settings(choices: LaunchChoices(engine: .linux), engine: .linux)
+        current.recommended = LaunchChoices(engine: .rosetta, graphics: .d3dMetal, rayTracing: true, renderPercent: 100)
+        let fixture = StorefrontsFixture()
+        defer { fixture.finish() }
+        let game = RatedGame(store: .steam, id: "42", platform: .windows)
+        let profiles = fixture.app.ratings.launchProfiles(for: game, player: "42")
+        let played = GamePlayed(launchOptions: failed, voile: nil)
+        var saved: [LaunchChoices] = []
+        let installation = RatingInstallation(load: { current }, save: {
+            saved.append($0)
+            return Self.settings(choices: $0)
+        })
+        guard case .profile(let prompt) = await profiles.recovery(after: played, session: "s", installation: installation)
+        else { return XCTFail("Missing built-in profile") }
+        let suggestion = prompt.recommendation
+        XCTAssertEqual(suggestion.proposed.engine, .rosetta)
+        XCTAssertEqual(suggestion.proposed.renderer, .backend(.d3dMetal))
+        XCTAssertEqual(suggestion.rows.prefix(3).map(\.changed), [true, true, true])
+        current.choices.arguments = "-windowed \"my custom argument\""
+        current.choices.performanceHud = true
+        current.choices.frameCap = 60
+        let applied = try await prompt.apply()
+        XCTAssertTrue(applied)
+        XCTAssertEqual(saved, [LaunchChoices(arguments: current.choices.arguments, performanceHud: true, frameCap: 60)])
+
+        current = Self.settings(choices: LaunchChoices(graphics: .dxmt))
+        let stale = try await prompt.apply()
+        XCTAssertFalse(stale)
+        XCTAssertEqual(saved.count, 1, "The player has already switched engines")
+        let obsolete = await profiles.recovery(after: played, session: "s", installation: installation)
+        XCTAssertNil(obsolete)
+    }
+
+    @MainActor
+    func testNoRecommendationForTheDefaultOrAnUnavailableBackend() throws {
+        var current = Self.settings()
+        current.recommended = LaunchChoices(engine: .rosetta, graphics: .d3dMetal)
+        XCTAssertNil(LaunchRecommendation(current: current))
+        current.compatibility = true
+        let profile = try XCTUnwrap(LaunchRecommendation(current: current))
+        XCTAssertEqual(profile.rows.map(\.changed), [false, false, true])
+        XCTAssertEqual(profile.rows.last?.before, LaunchSettingsSheet.name(of: .compatibility))
+        current.engines[0].graphics = []
+        XCTAssertNil(LaunchRecommendation(current: current))
+    }
+
+    @MainActor
+    func testComparisonShowsOnlyTheAdditionalSettingsThatChange() async throws {
+        let failed = LaunchChoices(engine: .linux, graphics: .dxmt, renderPercent: 70)
+        var current = Self.settings(choices: failed, engine: .linux)
+        current.recommended = LaunchChoices(engine: .rosetta, graphics: .d3dMetal, renderPercent: 100)
+        let fixture = StorefrontsFixture()
+        defer { fixture.finish() }
+        let game = RatedGame(store: .steam, id: "42", platform: .windows)
+        let profiles = fixture.app.ratings.launchProfiles(for: game, player: "42")
+        let played = GamePlayed(launchOptions: failed, voile: nil)
+        let target = RatingInstallation(load: { current }, save: { _ in XCTFail("Stale comparison"); return nil })
+        guard case .profile(let prompt) = await profiles.recovery(after: played, session: "s", installation: target)
+        else { return XCTFail("Missing built-in profile") }
+        XCTAssertEqual(prompt.recommendation.rows.map(\.id), ["ui.launch_settings.engine", "ui.launch_settings.translator",
+                                               "ui.launch_settings.backend", "ui.launch_settings.render_percent"])
+        current.renderPercent = 75
+        let applied = try await prompt.apply()
+        XCTAssertFalse(applied)
+    }
+
+    @MainActor
     func testAChoiceKeepsTheOthersAndTheOffersFollowTheEngineRustReturns() async throws {
         var saved: [LaunchChoices] = []
         let saving = expectation(description: "saved")

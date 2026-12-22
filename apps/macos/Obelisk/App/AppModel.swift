@@ -120,7 +120,7 @@ final class AppModel {
         self.xbox = AccountList(.xbox, first: xbox, defaults: defaults) { slot in
             XboxModel(directory: directory, slot: slot, gameSessions: xboxSessions, libraryCache: libraryCache)
         }
-        self.added = added ?? .live()
+        self.added = added ?? .live(defaults: defaults)
         restoringAccounts = Set(self.steam.accounts.map(\.slot) + self.epic.accounts.map(\.slot)
             + self.gog.accounts.map(\.slot) + self.xbox.accounts.map(\.slot))
         self.overlay = GameOverlayController(steam: self.steam, epic: self.epic, gog: self.gog, xbox: self.xbox,
@@ -153,9 +153,10 @@ final class AppModel {
 
     private func observeExit<Store: GameStorefront>(_ sessions: GameSessions<Store>,
                                                     title: @escaping (Store.GameID) -> String?) {
-        sessions.didPlay = { [ratings] game, played in
+        sessions.didPlay = { [ratings] game, account, played in
             guard let id = Store.storeGameID(game) else { return }
-            ratings.finished(played, id: id, title: title(game), store: Store.storefront)
+            ratings.finished(played, id: id, title: title(game), store: Store.storefront,
+                             player: String(describing: account))
         }
     }
 

@@ -17,6 +17,9 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
     @State private var appeared = false
     /// The launch settings sheet of the installed Windows build, while open.
     @State private var launchSettings: LaunchSettingsModel?
+    @State private var profilePrompt: LaunchProfilePrompt?
+    @State private var offerReport = false
+    @Environment(\.reportBug) private var reportBug
     /// Browsing the Versions sheet leaves the page's selection in place.
     @State private var versions: GameVersionsModel?
     @State private var versionLayout: GameVersionLayout?
@@ -102,6 +105,36 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         }
         .sheet(item: $launchSettings) { LaunchSettingsSheet(model: $0, gameName: name) }
         .sheet(item: $versions) { GameVersionsSheet(model: $0, gameName: name) }
+        .sheet(item: $profilePrompt) { LaunchProfileSheet(prompt: $0, gameName: name) }
+        .alert(L10n.string("ui.launch_settings.no_alternative"), isPresented: $offerReport) {
+            if let id = Model.Store.storeGameID(game.id) {
+                Button(L10n.string("ui.game.report", name)) {
+                    reportBug?(.game(store: Model.Store.storefront, id: id, name: name))
+                }
+            }
+            Button(L10n.string("ui.common.cancel"), role: .cancel) {}
+        }
+        .task(id: failedSession) {
+            guard let session = failedSession, let ratings else {
+                profilePrompt = nil
+                offerReport = false
+                return
+            }
+            let recovery = await installations.recommendation(for: game.id, session: session, ratings: ratings)
+            guard !Task.isCancelled, session == failedSession else { return }
+            switch recovery {
+            case .profile(let prompt): profilePrompt = prompt
+            case .report: offerReport = reportBug != nil
+            case nil: break
+            }
+        }
+    }
+
+    /// The rating sheet can itself report the failure. Wait until it has closed.
+    private var failedSession: String? {
+        guard ratings?.draft == nil, ratings?.browsing == nil, launchSettings == nil, versions == nil,
+              !model.achievements.isPresented else { return nil }
+        return installations.failedLaunch(for: game.id, ratings: ratings)?.id
     }
 
     private func showVersions() {

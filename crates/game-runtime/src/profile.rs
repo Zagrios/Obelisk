@@ -331,26 +331,49 @@ fn known(game: Game<'_>, install: &Path) -> Option<Profile> {
         .map(Known::profile)
 }
 
+/// A table entry can deliberately select exactly the generic defaults.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Resolution {
+    pub profile: Profile,
+    source: Source,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    Table,
+    Automatic,
+}
+
+impl Resolution {
+    /// Only a matched table entry compatible with the installation can be offered.
+    pub(crate) fn recommendation(&self, pinned: Option<Engine>) -> Option<&Profile> {
+        match self.source {
+            Source::Table if pinned.is_none_or(|engine| engine == self.profile.engine) => {
+                Some(&self.profile)
+            }
+            _ => None,
+        }
+    }
+}
+
 /// The profile of `game`, installed in `install`: the table's, else the one
 /// of its Easy Anti-Cheat, else the defaults; with the installation's Easy
 /// Anti-Cheat bootstrapper in any case. `engine` gives its engine alone, in
 /// the same order.
-pub(crate) fn of(game: Game<'_>, install: &Path) -> Profile {
+pub(crate) fn resolve(game: Game<'_>, install: &Path) -> Resolution {
     let easy_anti_cheat = easy_anti_cheat::of(install);
-    let profile = match (known(game, install), &easy_anti_cheat) {
-        (Some(profile), _) => profile,
-        (None, Some(found)) => protected(install, found),
-        (None, None) => Profile::default(),
+    let (mut profile, source) = match (known(game, install), &easy_anti_cheat) {
+        (Some(profile), _) => (profile, Source::Table),
+        (None, Some(found)) => (protected(install, found), Source::Automatic),
+        (None, None) => (Profile::default(), Source::Automatic),
     };
-    Profile {
-        bootstrapper: easy_anti_cheat
-            .map(|found| found.bootstrapper.to_string_lossy().into_owned()),
-        ..profile
-    }
+    profile.bootstrapper =
+        easy_anti_cheat.map(|found| found.bootstrapper.to_string_lossy().into_owned());
+    Resolution { profile, source }
 }
 
 /// The engine `game`, installed in `install`, runs on without choices, as
-/// `of` gives it: the table's, else the Linux engine when the installation
+/// `resolve` gives it: the table's, else the Linux engine when the installation
 /// holds Easy Anti-Cheat, else Rosetta's Wine. Only an installation the table
 /// does not name is searched for its anti-cheat.
 pub(crate) fn engine(game: Game<'_>, install: &Path) -> Engine {
