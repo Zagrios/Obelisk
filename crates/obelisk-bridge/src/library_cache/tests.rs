@@ -372,6 +372,7 @@ fn achievement(id: &str, unlocked: bool) -> LibraryAchievement {
         hidden: false,
         unlocked,
         unlocked_at: unlocked.then_some(1_790_000_000),
+        players_share: Some(0.125),
     }
 }
 

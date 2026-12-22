@@ -28,8 +28,9 @@ const ID: &str = "id";
 /// The entry field that keeps a game's achievement progress.
 const ACHIEVEMENTS: &str = "achievements";
 /// What a kept achievement tells. A list kept in another format is read again;
-/// 1 has Steam's current icon addresses.
-const ACHIEVEMENTS_FORMAT: u32 = 1;
+/// 1 has Steam's current icon addresses, 2 the share of players who unlocked
+/// each.
+const ACHIEVEMENTS_FORMAT: u32 = 2;
 /// The entry field that keeps when a Steam game joined the library.
 const ADDED_AT: &str = "addedAt";
 
@@ -40,7 +41,7 @@ pub struct LibraryCache {
 }
 
 /// One achievement of a game, the same for every storefront.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryAchievement {
     pub id: String,
@@ -52,11 +53,15 @@ pub struct LibraryAchievement {
     /// Seconds since the Unix epoch; nil while locked, or when the
     /// storefront did not tell.
     pub unlocked_at: Option<u64>,
+    /// The share of the game's players who unlocked it, from 0 to 1; nil
+    /// when the storefront does not tell.
+    #[uniffi(default = None)]
+    pub players_share: Option<f64>,
 }
 
 /// A game's achievements, by the id its storefront reads them with: Steam's
 /// app ID, Epic's sandbox, GOG's product id.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct GameAchievements {
     pub(crate) id: String,
     pub(crate) achievements: Vec<LibraryAchievement>,

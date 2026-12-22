@@ -12,6 +12,9 @@ pub struct Achievement {
     pub hidden: bool,
     pub unlocked: bool,
     pub unlock_time: u32,
+    /// The share of the game's players who unlocked it, from 0 to 1; none
+    /// when Steam does not tell.
+    pub players_share: Option<f64>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -57,6 +60,8 @@ struct Definition {
     icon_gray: String,
     #[prost(bool, tag = "6")]
     hidden: bool,
+    #[prost(string, optional, tag = "7")]
+    player_percent_unlocked: Option<String>,
     #[prost(uint32, optional, tag = "8")]
     key: Option<u32>,
     #[prost(bool, tag = "12")]
@@ -195,6 +200,10 @@ pub(crate) fn combine(
             hidden,
             unlocked,
             unlock_time: state.map_or(0, |state| state.time),
+            players_share: definition
+                .player_percent_unlocked
+                .as_deref()
+                .and_then(share),
         });
     }
     // Unknown keys usually mean a schema changed between the two requests.
@@ -208,6 +217,12 @@ pub(crate) fn combine(
             .then_with(|| a.id.cmp(&b.id))
     });
     Ok(result)
+}
+
+/// `percent`, such as "12.5", from 0 to 1; none when it is no percentage.
+fn share(percent: &str) -> Option<f64> {
+    let percent: f64 = percent.parse().ok()?;
+    (0.0..=100.0).contains(&percent).then_some(percent / 100.0)
 }
 
 fn achievement_icon(app_id: u32, icon: &str) -> String {
@@ -273,6 +288,36 @@ mod tests {
         assert_eq!(values[0].unlock_time, 123);
         assert!(values[1].hidden);
         assert!(values[1].name.is_empty() && values[1].description.is_empty());
+    }
+    #[test]
+    fn tells_the_share_of_players_who_unlocked_each_achievement() {
+        let shares = |percents: &[Option<&str>]| -> Vec<Option<f64>> {
+            let achievements = percents
+                .iter()
+                .zip(1..)
+                .map(|(percent, key)| Definition {
+                    player_percent_unlocked: percent.map(String::from),
+                    ..definition(&key.to_string(), key)
+                })
+                .collect();
+            let schema = GameResponse {
+                achievements,
+                ..Default::default()
+            };
+            combine(620, schema, None)
+                .unwrap()
+                .into_iter()
+                .map(|achievement| achievement.players_share)
+                .collect()
+        };
+        assert_eq!(
+            shares(&[Some("12.5"), Some("0.0"), Some("100")]),
+            [Some(0.125), Some(0.0), Some(1.0)]
+        );
+        assert_eq!(
+            shares(&[None, Some(""), Some("NaN"), Some("-1"), Some("101")]),
+            [None; 5]
+        );
     }
     #[test]
     fn no_stats_means_no_achievements_or_none_unlocked() {

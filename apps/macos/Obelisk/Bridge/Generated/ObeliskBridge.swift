@@ -9159,6 +9159,11 @@ public struct LibraryAchievement: Equatable, Hashable {
      * storefront did not tell.
      */
     public var unlockedAt: UInt64?
+    /**
+     * The share of the game's players who unlocked it, from 0 to 1; nil
+     * when the storefront does not tell.
+     */
+    public var playersShare: Double?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9166,7 +9171,11 @@ public struct LibraryAchievement: Equatable, Hashable {
         /**
          * Seconds since the Unix epoch; nil while locked, or when the
          * storefront did not tell.
-         */unlockedAt: UInt64?) {
+         */unlockedAt: UInt64?, 
+        /**
+         * The share of the game's players who unlocked it, from 0 to 1; nil
+         * when the storefront does not tell.
+         */playersShare: Double? = nil) {
         self.id = id
         self.name = name
         self.description = description
@@ -9174,6 +9183,7 @@ public struct LibraryAchievement: Equatable, Hashable {
         self.hidden = hidden
         self.unlocked = unlocked
         self.unlockedAt = unlockedAt
+        self.playersShare = playersShare
     }
 
     
@@ -9198,7 +9208,8 @@ public struct FfiConverterTypeLibraryAchievement: FfiConverterRustBuffer {
                 iconUrl: FfiConverterString.read(from: &buf), 
                 hidden: FfiConverterBool.read(from: &buf), 
                 unlocked: FfiConverterBool.read(from: &buf), 
-                unlockedAt: FfiConverterOptionUInt64.read(from: &buf)
+                unlockedAt: FfiConverterOptionUInt64.read(from: &buf), 
+                playersShare: FfiConverterOptionDouble.read(from: &buf)
         )
     }
 
@@ -9210,6 +9221,7 @@ public struct FfiConverterTypeLibraryAchievement: FfiConverterRustBuffer {
         FfiConverterBool.write(value.hidden, into: &buf)
         FfiConverterBool.write(value.unlocked, into: &buf)
         FfiConverterOptionUInt64.write(value.unlockedAt, into: &buf)
+        FfiConverterOptionDouble.write(value.playersShare, into: &buf)
     }
 }
 
