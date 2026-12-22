@@ -119,6 +119,8 @@ const ROSETTA: Facts = Facts {
             "DXMT_SHADER_CACHE_PATH",
             GAME_BUNDLE_VARIABLE,
             "D3DM_ENABLE_METALFX",
+            // The Game session adds it to the game's own.
+            super::FSR4_MODEL,
             "CX_HIDE_BUILTIN_VERSION_RESOURCES",
             // The Game session adds these to the game's own.
             crate::input::SOCKET,

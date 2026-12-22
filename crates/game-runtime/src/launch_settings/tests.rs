@@ -319,6 +319,7 @@ fn every_kind_of_choices() -> [Choices; 5] {
             ray_tracing: Some(true),
             compatibility: false,
             dlss_on_metalfx: Some(false),
+            fsr4: None,
             render_percent: Some(100),
             performance_hud: false,
             game_mode: Some(true),
@@ -1361,6 +1362,7 @@ fn every_choice() -> Choices {
         ray_tracing: Some(false),
         compatibility: true,
         dlss_on_metalfx: Some(true),
+        fsr4: Some(Fsr4::Full),
         render_percent: Some(50),
         performance_hud: true,
         game_mode: Some(false),
@@ -1782,4 +1784,43 @@ fn an_early_failure_turns_dlss_on_metalfx_off_until_the_player_turns_it_on_again
         load(library.path(), OTHER, Install::new(install.path())).dlss_on_metalfx,
         Some(true)
     );
+}
+
+#[test]
+fn fsr_4_is_kept_only_with_dlss_on_metalfx_and_an_early_failure_turns_it_off_first() {
+    let library = with_ngx();
+    let install = with_dlss();
+    let install = Install::new(install.path());
+    let chosen = |choices| choose(library.path(), OTHER, install, None, None, choices).unwrap();
+    let both = Choices {
+        dlss_on_metalfx: Some(true),
+        fsr4: Some(Fsr4::ReducedGrid),
+        ..Choices::default()
+    };
+
+    let alone = chosen(Choices {
+        dlss_on_metalfx: None,
+        ..both.clone()
+    });
+    assert_eq!(alone.settings.options.fsr4, None);
+    assert_eq!(alone.choices.fsr4, None);
+    let view = chosen(both.clone());
+    assert_eq!(view.settings.options.fsr4, Some(Fsr4::ReducedGrid));
+    assert_eq!(view.choices, both);
+
+    let stopped = library.path().join("stopped");
+    let fail = || {
+        chosen(both.clone());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        fs::write(&stopped, []).unwrap();
+        stop_dlss_on_metalfx(library.path(), OTHER, install, &stopped);
+        let kept = load(library.path(), OTHER, install);
+        // The launch that kept it starts the game anew.
+        fs::remove_file(&stopped).unwrap();
+        (kept.dlss_on_metalfx, kept.fsr4)
+    };
+    // Never downloaded, it is not what failed.
+    assert_eq!(fail(), (None, None));
+    crate::fsr4::tests::place(library.path());
+    assert_eq!(fail(), (Some(true), None));
 }

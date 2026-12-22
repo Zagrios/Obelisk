@@ -28,6 +28,10 @@ pub(crate) use macos::process::EpicRelaunch;
 
 /// The Windows account every engine uses for its saves.
 const USER: &str = "crossover";
+/// The libraries dyld loads into a process before its own.
+const INSERTED: &str = "DYLD_INSERT_LIBRARIES";
+/// The model MFXSwitch upscales with.
+const FSR4_MODEL: &str = "MFXSWITCH_BUNDLED_DEFAULT";
 /// A command that ends a game is stopped after this long: the Wine server it
 /// talks to may be frozen with the game.
 const QUIT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -47,6 +51,9 @@ pub struct Config {
     pub prefix: PathBuf,
     pub log: PathBuf,
     pub settings: crate::launch_settings::Settings,
+    /// FSR 4's library, once downloaded, for a game whose settings ask for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) fsr4: Option<PathBuf>,
 }
 
 /// What runs a Windows game's Wine.
@@ -115,6 +122,27 @@ pub struct GraphicsOptions {
     pub ray_tracing: bool,
     /// The game's DLSS runs on MetalFX, through D3DMetal's nvngx.dll.
     pub dlss_on_metalfx: bool,
+    /// FSR 4 upscales in place of MetalFX's own model, where the game's DLSS
+    /// runs on MetalFX.
+    pub fsr4: Option<Fsr4>,
+}
+
+/// The FSR 4 model that upscales a game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Fsr4 {
+    /// It works on a reduced grid, for less GPU time.
+    ReducedGrid,
+    Full,
+}
+
+impl Fsr4 {
+    /// The name MFXSwitch knows it by.
+    fn id(self) -> &'static str {
+        match self {
+            Self::ReducedGrid => "fsr.4.1.1.rg",
+            Self::Full => "mfx.amd.fsr.4.1.1",
+        }
+    }
 }
 
 impl Default for GraphicsOptions {
@@ -122,6 +150,7 @@ impl Default for GraphicsOptions {
         Self {
             ray_tracing: true,
             dlss_on_metalfx: false,
+            fsr4: None,
         }
     }
 }
@@ -255,6 +284,30 @@ impl Config {
         macos::nvngx(self).is_some()
     }
 
+    /// Has the game load FSR 4 in place of MetalFX's own upscaling, when its
+    /// settings ask for it and it was downloaded. `environment` is the game's
+    /// whole one: Steam's adapter may be in the same variable, and stays.
+    pub(crate) fn load_fsr4(&self, environment: &mut HashMap<String, String>) {
+        let Some((model, library)) = self.fsr4() else {
+            return;
+        };
+        let libraries = std::iter::once(library)
+            .chain(environment.get(INSERTED).map(String::as_str))
+            .collect::<Vec<_>>()
+            .join(":");
+        environment.insert(INSERTED.into(), libraries);
+        environment.insert(FSR4_MODEL.into(), model.id().into());
+    }
+
+    /// The FSR 4 model the game runs with, and its library. dyld splits the
+    /// variable at each colon, so a library under a folder with one is left
+    /// out.
+    fn fsr4(&self) -> Option<(Fsr4, &str)> {
+        let model = self.settings.options.fsr4?;
+        let library = self.fsr4.as_ref()?.to_str()?;
+        (self.runs_dlss_on_metalfx() && !library.contains(':')).then_some((model, library))
+    }
+
     /// The line the game's log starts with: how Obelisk runs it, for whoever
     /// reads the log, such as a bug report's reader. Of the arguments, only
     /// those its player adds: a storefront's may carry credentials.
@@ -280,6 +333,10 @@ impl Config {
         }
         if self.runs_dlss_on_metalfx() {
             header.push_str(" dlss_on_metalfx=on");
+            if self.settings.options.fsr4.is_some() {
+                let model = self.fsr4().map_or("missing", |(model, _)| model.id());
+                header.push_str(&format!(" fsr4={model}"));
+            }
         }
         if self.settings.render_percent != crate::launch_settings::FULL_RENDER_PERCENT {
             header.push_str(&format!(" render_percent={}", self.settings.render_percent));
@@ -728,6 +785,11 @@ impl Installation {
         }
     }
 
+    /// Whether its game upscales with FSR 4, which its launch then gets.
+    pub(crate) fn wants_fsr4(&self) -> bool {
+        self.settings.options.fsr4.is_some()
+    }
+
     /// The Windows machine the installation runs in.
     pub fn prefix(&self) -> &Path {
         &self.prefix
@@ -764,6 +826,10 @@ impl Installation {
             prefix: self.prefix.clone(),
             log: self.log.clone(),
             settings: self.settings.clone(),
+            fsr4: self
+                .wants_fsr4()
+                .then(|| crate::fsr4::installed(&crate::fsr4::root(&locations.library)))
+                .flatten(),
         })
     }
 }

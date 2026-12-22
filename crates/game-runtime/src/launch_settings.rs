@@ -23,7 +23,7 @@
 //! screens change, so that each frame shows for about as many refreshes.
 use crate::{
     profile::{self, Profile},
-    wine::{Engine, Graphics, GraphicsOptions, Install},
+    wine::{Engine, Fsr4, Graphics, GraphicsOptions, Install},
 };
 use obelisk_core::launch::LaunchTarget;
 use serde::{Deserialize, Serialize};
@@ -172,6 +172,7 @@ impl Settings {
             ray_tracing: Some(self.options.ray_tracing),
             compatibility: self.compatibility,
             dlss_on_metalfx: None,
+            fsr4: None,
             render_percent: Some(self.render_percent),
             metalfx_spatial: self.metalfx_spatial,
             low_latency: self.low_latency,
@@ -465,6 +466,10 @@ pub struct Choices {
     /// Only `Some(true)` is kept: no profile turns it on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dlss_on_metalfx: Option<bool>,
+    /// FSR 4 upscales in place of MetalFX's own model: kept only with DLSS
+    /// on MetalFX.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fsr4: Option<Fsr4>,
     /// A plain integer, so an older build still reads the file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub render_percent: Option<u32>,
@@ -650,6 +655,7 @@ impl Choices {
             options: GraphicsOptions {
                 ray_tracing: self.ray_tracing.unwrap_or(options.ray_tracing),
                 dlss_on_metalfx: false,
+                fsr4: None,
             },
             compatibility: self.compatibility && offered.compatibility,
             metalfx_spatial: false,
@@ -687,6 +693,7 @@ impl Choices {
         settings.options.dlss_on_metalfx = profile.dlss
             && self.dlss_on_metalfx.unwrap_or(options.dlss_on_metalfx)
             && settings.takes(GraphicsOption::DlssOnMetalFx);
+        settings.options.fsr4 = self.fsr4.filter(|_| settings.options.dlss_on_metalfx);
         settings
     }
 
@@ -742,6 +749,7 @@ impl Choices {
             compatibility: applied.compatibility,
             dlss_on_metalfx: (applied.options.dlss_on_metalfx != options.dlss_on_metalfx)
                 .then_some(applied.options.dlss_on_metalfx),
+            fsr4: applied.options.fsr4,
             render_percent: (applied.render_percent != FULL_RENDER_PERCENT)
                 .then_some(applied.render_percent),
             metalfx_spatial: applied.metalfx_spatial,
@@ -822,10 +830,10 @@ fn pinned(game: profile::Game<'_>, install: Install<'_>, choices: Choices) -> Ch
     }
 }
 
-/// The player's choices for the installation `install`, with DLSS on
-/// MetalFX off when its game failed early with it on after its player last
-/// chose, as the file `stopped` its Game session left says, and whether it is
-/// off for that. A player who turns it on again after keeps it.
+/// The player's choices for the installation `install`, with FSR 4 off, or
+/// else DLSS on MetalFX, when its game failed early with it on after its
+/// player last chose, as the file `stopped` its Game session left says, and
+/// whether it is off for that. A player who turns it on again after keeps it.
 fn without_stopped_dlss_on_metalfx(
     library: &Path,
     game: profile::Game<'_>,
@@ -844,7 +852,12 @@ fn without_stopped_dlss_on_metalfx(
     if chosen.is_some_and(|chosen| chosen > at) {
         return (choices, false);
     }
-    choices.dlss_on_metalfx = None;
+    // FSR 4 goes first: the game may well run on MetalFX's own model, unless
+    // it already did, for want of the download.
+    let loaded = crate::fsr4::installed(&crate::fsr4::root(library)).is_some();
+    if choices.fsr4.take().is_none() || !loaded {
+        choices.dlss_on_metalfx = None;
+    }
     (choices, true)
 }
 

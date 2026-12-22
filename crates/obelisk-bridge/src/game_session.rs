@@ -40,12 +40,15 @@ pub enum RuntimeComponent {
     Voile,
     /// Valve's Steam components, which Obelisk's Steam host loads.
     SteamComponents,
+    /// FSR 4, for a game whose launch settings ask for it.
+    Fsr4,
 }
 impl From<runtimes::Runtime> for RuntimeComponent {
     fn from(runtime: runtimes::Runtime) -> Self {
         match runtime {
             runtimes::Runtime::Voile => Self::Voile,
             runtimes::Runtime::SteamComponents => Self::SteamComponents,
+            runtimes::Runtime::Fsr4 => Self::Fsr4,
         }
     }
 }

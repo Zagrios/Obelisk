@@ -29,6 +29,7 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
     /// DLSS on MetalFX went off by itself after the installed Windows build's
     /// last run.
     @State private var dlssOnMetalfxStopped = false
+    @State private var fsr4Stopped = false
     @State private var isCompact = false
     @Environment(\.gameTransition) private var transition
     @Environment(\.storefrontBar) private var bar
@@ -139,12 +140,14 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
             // Another installation's finding and note never show meanwhile.
             runFinding = nil
             dlssOnMetalfxStopped = false
+            fsr4Stopped = false
             guard findingSource != nil, let receipt = installations.selectedReceipt else { return }
             let found = await installations.runFinding(receipt)
             let settings = try? await installations.launchSettings(receipt)
             guard !Task.isCancelled else { return }
             runFinding = found
             dlssOnMetalfxStopped = settings.map { $0.dlssOnMetalfxStopped && !$0.dlssOnMetalfx } ?? false
+            fsr4Stopped = settings?.fsr4Stopped ?? false
         }
     }
 
@@ -328,6 +331,7 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         let notes = [
             gameNote(storefront: Model.Store.storefront, id: Model.Store.name(game.id), language: L10n.languageCode),
             dlssOnMetalfxStopped ? L10n.string("ui.game.dlss_on_metalfx_stopped") : nil,
+            fsr4Stopped ? L10n.string("ui.game.fsr4_stopped") : nil,
         ].compactMap { $0 }
         return notes.isEmpty ? nil : notes.joined(separator: "\n\n")
     }

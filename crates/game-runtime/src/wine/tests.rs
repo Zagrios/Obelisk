@@ -81,6 +81,7 @@ pub(crate) fn config(root: &Path) -> Config {
         runtime: root.join("runtime"),
         prefix: root.join("prefix"),
         log: root.join("logs/wine-game.log"),
+        fsr4: None,
         settings: Settings::default(),
     }
 }
@@ -423,6 +424,7 @@ fn every_variable_and_dll_an_engine_sets_is_one_it_reserves() {
                 options: GraphicsOptions {
                     ray_tracing: false,
                     dlss_on_metalfx: true,
+                    fsr4: None,
                 },
                 ..config.settings.clone()
             },
@@ -1945,6 +1947,7 @@ fn a_configuration_reaches_its_game_session_whole() {
         runtime: "/Voile/v1/linux".into(),
         prefix: "/Prefixes/game-linux/prefix".into(),
         log: "/logs/game.log".into(),
+        fsr4: None,
         settings: Settings {
             engine: Engine::Linux,
             graphics: Graphics::Dxmt,

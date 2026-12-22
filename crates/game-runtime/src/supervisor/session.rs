@@ -840,6 +840,9 @@ async fn run_game<L: Launch>(
                 .map(|(name, value)| (name.to_owned(), value.to_owned())),
         );
     }
+    if let Some(wine) = wine {
+        wine.load_fsr4(&mut prepared.environment);
+    }
     let host = Arc::new(prepared.host);
     let log_header = wine.map(crate::wine::Config::log_header);
     let helper = exec::Helper::new(

@@ -216,6 +216,7 @@ struct LaunchRecommendation: Equatable {
             controls.scrollPercent = choices.scrollPercent
             controls.frameCap = choices.frameCap
             controls.dlssOnMetalfx = choices.dlssOnMetalfx
+            controls.fsr4 = choices.fsr4
             return controls
         }
         choices.engine = nil

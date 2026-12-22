@@ -8723,6 +8723,7 @@ public struct LaunchChoices: Equatable, Hashable {
     public var rayTracing: Bool?
     public var compatibility: Bool
     public var dlssOnMetalfx: Bool?
+    public var fsr4: LaunchFsr4?
     public var renderPercent: UInt32?
     public var metalfxSpatial: Bool
     public var lowLatency: Bool
@@ -8740,7 +8741,7 @@ public struct LaunchChoices: Equatable, Hashable {
     public init(
         /**
          * What the player adds to the game's command line, as typed.
-         */arguments: String? = nil, engine: LaunchEngine? = nil, graphics: LaunchGraphics? = nil, rayTracing: Bool? = nil, compatibility: Bool = false, dlssOnMetalfx: Bool? = nil, renderPercent: UInt32? = nil, metalfxSpatial: Bool = false, lowLatency: Bool = false, emulateModes: Bool = false, scrollPercent: UInt16? = nil, performanceHud: Bool = false, gameMode: Bool? = nil, 
+         */arguments: String? = nil, engine: LaunchEngine? = nil, graphics: LaunchGraphics? = nil, rayTracing: Bool? = nil, compatibility: Bool = false, dlssOnMetalfx: Bool? = nil, fsr4: LaunchFsr4? = nil, renderPercent: UInt32? = nil, metalfxSpatial: Bool = false, lowLatency: Bool = false, emulateModes: Bool = false, scrollPercent: UInt16? = nil, performanceHud: Bool = false, gameMode: Bool? = nil,
         /**
          * The most frames a second, 0 for the screen's refresh rate.
          */frameCap: UInt32? = nil) {
@@ -8750,6 +8751,7 @@ public struct LaunchChoices: Equatable, Hashable {
         self.rayTracing = rayTracing
         self.compatibility = compatibility
         self.dlssOnMetalfx = dlssOnMetalfx
+        self.fsr4 = fsr4
         self.renderPercent = renderPercent
         self.metalfxSpatial = metalfxSpatial
         self.lowLatency = lowLatency
@@ -8782,6 +8784,7 @@ public struct FfiConverterTypeLaunchChoices: FfiConverterRustBuffer {
                 rayTracing: FfiConverterOptionBool.read(from: &buf), 
                 compatibility: FfiConverterBool.read(from: &buf), 
                 dlssOnMetalfx: FfiConverterOptionBool.read(from: &buf), 
+                fsr4: FfiConverterOptionTypeLaunchFsr4.read(from: &buf),
                 renderPercent: FfiConverterOptionUInt32.read(from: &buf), 
                 metalfxSpatial: FfiConverterBool.read(from: &buf), 
                 lowLatency: FfiConverterBool.read(from: &buf), 
@@ -8800,6 +8803,7 @@ public struct FfiConverterTypeLaunchChoices: FfiConverterRustBuffer {
         FfiConverterOptionBool.write(value.rayTracing, into: &buf)
         FfiConverterBool.write(value.compatibility, into: &buf)
         FfiConverterOptionBool.write(value.dlssOnMetalfx, into: &buf)
+        FfiConverterOptionTypeLaunchFsr4.write(value.fsr4, into: &buf)
         FfiConverterOptionUInt32.write(value.renderPercent, into: &buf)
         FfiConverterBool.write(value.metalfxSpatial, into: &buf)
         FfiConverterBool.write(value.lowLatency, into: &buf)
@@ -9019,9 +9023,15 @@ public struct LaunchSettings: Equatable, Hashable {
      */
     public var dlssOnMetalfx: Bool
     /**
-     * DLSS on MetalFX went off by itself: the game failed early with it on.
+     * DLSS on MetalFX, or FSR 4 alone when the game ran with it, went off by
+     * itself: the game failed early with it on.
      */
     public var dlssOnMetalfxStopped: Bool
+    /**
+     * FSR 4 upscales in place of MetalFX's own model, where the game's DLSS
+     * runs on MetalFX.
+     */
+    public var fsr4: LaunchFsr4?
     /**
      * The share of the screen's pixels the game renders at, in whole percent.
      */
@@ -9088,8 +9098,13 @@ public struct LaunchSettings: Equatable, Hashable {
          * DLSS in a runtime that has D3DMetal's NGX: the backend then offers it.
          */dlssOnMetalfx: Bool = false, 
         /**
-         * DLSS on MetalFX went off by itself: the game failed early with it on.
+         * DLSS on MetalFX, or FSR 4 alone when the game ran with it, went off by
+         * itself: the game failed early with it on.
          */dlssOnMetalfxStopped: Bool = false, 
+        /**
+         * FSR 4 upscales in place of MetalFX's own model, where the game's DLSS
+         * runs on MetalFX.
+         */fsr4: LaunchFsr4? = nil,
         /**
          * The share of the screen's pixels the game renders at, in whole percent.
          */renderPercent: UInt32, 
@@ -9134,6 +9149,7 @@ public struct LaunchSettings: Equatable, Hashable {
         self.compatibility = compatibility
         self.dlssOnMetalfx = dlssOnMetalfx
         self.dlssOnMetalfxStopped = dlssOnMetalfxStopped
+        self.fsr4 = fsr4
         self.renderPercent = renderPercent
         self.metalfxSpatial = metalfxSpatial
         self.lowLatency = lowLatency
@@ -9170,6 +9186,7 @@ public struct FfiConverterTypeLaunchSettings: FfiConverterRustBuffer {
                 compatibility: FfiConverterBool.read(from: &buf), 
                 dlssOnMetalfx: FfiConverterBool.read(from: &buf), 
                 dlssOnMetalfxStopped: FfiConverterBool.read(from: &buf), 
+                fsr4: FfiConverterOptionTypeLaunchFsr4.read(from: &buf),
                 renderPercent: FfiConverterUInt32.read(from: &buf), 
                 metalfxSpatial: FfiConverterBool.read(from: &buf), 
                 lowLatency: FfiConverterBool.read(from: &buf), 
@@ -9192,6 +9209,7 @@ public struct FfiConverterTypeLaunchSettings: FfiConverterRustBuffer {
         FfiConverterBool.write(value.compatibility, into: &buf)
         FfiConverterBool.write(value.dlssOnMetalfx, into: &buf)
         FfiConverterBool.write(value.dlssOnMetalfxStopped, into: &buf)
+        FfiConverterOptionTypeLaunchFsr4.write(value.fsr4, into: &buf)
         FfiConverterUInt32.write(value.renderPercent, into: &buf)
         FfiConverterBool.write(value.metalfxSpatial, into: &buf)
         FfiConverterBool.write(value.lowLatency, into: &buf)
@@ -14419,6 +14437,78 @@ public func FfiConverterTypeLaunchEngine_lower(_ value: LaunchEngine) -> RustBuf
 
 
 /**
+ * The FSR 4 model that upscales a game.
+ */
+
+public enum LaunchFsr4: Equatable, Hashable {
+    
+    /**
+     * It works on a reduced grid, for less GPU time.
+     */
+    case reducedGrid
+    case full
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LaunchFsr4: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLaunchFsr4: FfiConverterRustBuffer {
+    typealias SwiftType = LaunchFsr4
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LaunchFsr4 {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .reducedGrid
+        
+        case 2: return .full
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: LaunchFsr4, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .reducedGrid:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .full:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLaunchFsr4_lift(_ buf: RustBuffer) throws -> LaunchFsr4 {
+    return try FfiConverterTypeLaunchFsr4.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLaunchFsr4_lower(_ value: LaunchFsr4) -> RustBuffer {
+    return FfiConverterTypeLaunchFsr4.lower(value)
+}
+
+
+
+/**
  * What renders a Windows game's Direct3D.
  */
 
@@ -14930,6 +15020,10 @@ public enum RuntimeComponent: Equatable, Hashable {
      * Valve's Steam components, which Obelisk's Steam host loads.
      */
     case steamComponents
+    /**
+     * FSR 4, for a game whose launch settings ask for it.
+     */
+    case fsr4
 
 
 
@@ -14955,6 +15049,8 @@ public struct FfiConverterTypeRuntimeComponent: FfiConverterRustBuffer {
         
         case 2: return .steamComponents
         
+        case 3: return .fsr4
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -14969,6 +15065,10 @@ public struct FfiConverterTypeRuntimeComponent: FfiConverterRustBuffer {
         
         case .steamComponents:
             writeInt(&buf, Int32(2))
+        
+        
+        case .fsr4:
+            writeInt(&buf, Int32(3))
         
         }
     }
@@ -17435,6 +17535,30 @@ fileprivate struct FfiConverterOptionTypeLaunchEngine: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeLaunchEngine.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeLaunchFsr4: FfiConverterRustBuffer {
+    typealias SwiftType = LaunchFsr4?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeLaunchFsr4.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeLaunchFsr4.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

@@ -9,6 +9,7 @@ pub mod epic;
 pub mod explain;
 mod files;
 mod freeze;
+mod fsr4;
 pub mod games_folder;
 pub mod gog;
 mod input;

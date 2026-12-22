@@ -123,7 +123,7 @@ final class CompatibilityRatingsTests: XCTestCase {
         defer { fixture.finish() }
         let game = RatedGame(store: .steam, id: "252950", platform: .windows)
         let currentOptions = LaunchChoices(arguments: "-windowed", engine: .linux, graphics: .dxmt, rayTracing: false,
-                                           dlssOnMetalfx: true, renderPercent: 100, scrollPercent: 125,
+                                           dlssOnMetalfx: true, fsr4: .full, renderPercent: 100, scrollPercent: 125,
                                            performanceHud: true, gameMode: true, frameCap: 60)
         let played = GamePlayed(launchOptions: currentOptions, voile: "v26")
         let current = DeveloperModals.launchSettings(currentOptions)
@@ -173,6 +173,7 @@ final class CompatibilityRatingsTests: XCTestCase {
         XCTAssertEqual(LaunchProfileKey(actual), LaunchProfileKey(best))
         XCTAssertEqual(actual.arguments, "-windowed")
         XCTAssertEqual(actual.dlssOnMetalfx, true)
+        XCTAssertEqual(actual.fsr4, .full)
         XCTAssertEqual(actual.scrollPercent, 125)
         XCTAssertTrue(actual.performanceHud)
         XCTAssertEqual(actual.frameCap, 60)
@@ -345,7 +346,7 @@ final class CompatibilityRatingsTests: XCTestCase {
 
     func testReviewProfilePreviewsBeforeSavingAndKeepsWhatNoRatingTells() async {
         var saved: [LaunchChoices] = []
-        let local = LaunchChoices(arguments: "-myLocalFlag", dlssOnMetalfx: true, performanceHud: true)
+        let local = LaunchChoices(arguments: "-myLocalFlag", dlssOnMetalfx: true, fsr4: .full, performanceHud: true)
         let installation = RatingInstallation(load: { DeveloperModals.launchSettings(local) }, save: {
             saved.append($0)
             return DeveloperModals.launchSettings($0)
@@ -363,7 +364,7 @@ final class CompatibilityRatingsTests: XCTestCase {
         await profile.apply()
         XCTAssertEqual(profile.phase, .saved)
         XCTAssertEqual(saved, [LaunchChoices(arguments: local.arguments, engine: .linux, graphics: .dxmt,
-                                             dlssOnMetalfx: true, renderPercent: 75, lowLatency: true, scrollPercent: 100,
+                                             dlssOnMetalfx: true, fsr4: .full, renderPercent: 75, lowLatency: true, scrollPercent: 100,
                                              gameMode: true, frameCap: 60)])
     }
 

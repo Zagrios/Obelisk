@@ -298,6 +298,7 @@ fn a_finding_is_kept_beside_the_log_for_its_installation_until_its_next_launch()
         runtime: folder.path().join("runtime"),
         prefix: folder.path().join("prefix"),
         log: log.clone(),
+        fsr4: None,
         settings: crate::launch_settings::Settings::default(),
     };
     let (install, other) = (Path::new("/Games/Game"), Path::new("/Games/Game (beta)"));

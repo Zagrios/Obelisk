@@ -358,6 +358,35 @@ fn dlss_on_metalfx_takes_the_runtime_s_ngx_into_the_prefix_and_reaches_d3dmetal_
     ready(&config, &root, &[]);
     assert_eq!(updates(), before + 1);
 
+    // FSR 4 joins what Steam loads into the game, once it is downloaded.
+    let mut fsr4 = config.clone();
+    fsr4.settings.options.fsr4 = Some(crate::wine::Fsr4::ReducedGrid);
+    let loaded = |config: &Config| {
+        let mut environment = HashMap::from([(
+            "DYLD_INSERT_LIBRARIES".to_owned(),
+            "/steam.dylib".to_owned(),
+        )]);
+        config.load_fsr4(&mut environment);
+        environment
+    };
+    assert_eq!(loaded(&fsr4)["DYLD_INSERT_LIBRARIES"], "/steam.dylib");
+    assert!(fsr4.log_header().contains(" fsr4=missing"));
+    fsr4.fsr4 = Some("/FSR4/lib.dylib".into());
+    let started = loaded(&fsr4);
+    assert_eq!(
+        started["DYLD_INSERT_LIBRARIES"],
+        "/FSR4/lib.dylib:/steam.dylib"
+    );
+    assert_eq!(started["MFXSWITCH_BUNDLED_DEFAULT"], "fsr.4.1.1.rg");
+    assert!(fsr4.log_header().contains(" fsr4=fsr.4.1.1.rg"));
+    // Not from a folder dyld would split, nor for a game on DXMT.
+    let mut split = fsr4.clone();
+    split.fsr4 = Some("/a:b/lib.dylib".into());
+    assert_eq!(loaded(&split).len(), 1);
+    let mut dxmt = fsr4;
+    dxmt.settings.graphics = Graphics::Dxmt;
+    assert_eq!(loaded(&dxmt).len(), 1);
+
     let dxmt = Config {
         settings: crate::launch_settings::Settings {
             graphics: Graphics::Dxmt,

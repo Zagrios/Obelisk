@@ -24192,6 +24192,59 @@
         }
       }
     },
+    "ui.game.fsr4_stopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk hat FSR 4 ausgeschaltet: Das Spiel ist damit innerhalb von drei Minuten abgestürzt. Sie können es in den Starteinstellungen wieder einschalten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk turned off FSR 4: the game crashed within three minutes with it on. You can turn it on again in the launch settings."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk desactivó FSR 4: el juego falló en menos de tres minutos con esta opción. Puedes volver a activarla en los ajustes de inicio."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk a désactivé FSR 4 : le jeu a planté dans les trois minutes avec cette option. Vous pouvez la réactiver dans les options de lancement."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk ha disattivato FSR 4: il gioco è andato in crash entro tre minuti con questa opzione attiva. Puoi riattivarla nelle impostazioni di avvio."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ObeliskはFSR 4をオフにしました。オンの状態でゲームが3分以内にクラッシュしたためです。起動設定でもう一度オンにできます。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Obelisk desativou o FSR 4: o jogo falhou em até três minutos com isto ativado. Você pode ativar de novo nas configurações de inicialização."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obelisk 已关闭 FSR 4：开启后游戏在三分钟内崩溃。你可以在启动设置中重新打开。"
+          }
+        }
+      }
+    },
     "ui.game.finding": {
       "extractionState": "manual",
       "localizations": {
@@ -38390,6 +38443,59 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在获取 Steam 组件…"
+          }
+        }
+      }
+    },
+    "model.game.installingFsr4": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4 wird geladen …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Getting FSR 4…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obteniendo FSR 4…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajout de FSR 4…"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recupero di FSR 4…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4を取得中…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obtendo o FSR 4…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在获取 FSR 4…"
           }
         }
       }
@@ -54737,6 +54843,271 @@
           "stringUnit": {
             "state": "translated",
             "value": "由于开启此选项后游戏在三分钟内崩溃，已将其关闭。重新打开即可再试。"
+          }
+        }
+      }
+    },
+    "ui.launch_settings.upscaler": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upscaler"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upscaler"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escalador"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mise à l'échelle"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upscaler"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アップスケーラー"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upscaler"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "超分辨率模型"
+          }
+        }
+      }
+    },
+    "ui.launch_settings.upscaler_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4 ist AMDs Upscaling-Modell. Es braucht mehr GPU-Zeit als MetalFX und kann vor dem M5 Bilder pro Sekunde kosten. Obelisk lädt es beim nächsten Start (26 MB)."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4 is AMD's upscaling model. It takes more GPU time than MetalFX and can cost frames on chips before the M5. Obelisk downloads it at the next launch (26 MB)."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4 es el modelo de escalado de AMD. Usa más tiempo de GPU que MetalFX y puede costar fotogramas en chips anteriores al M5. Obelisk lo descarga en el próximo inicio (26 MB)."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4 est le modèle de mise à l'échelle d'AMD. Il demande plus de temps GPU que MetalFX et peut coûter des images par seconde avant la puce M5. Obelisk le télécharge au prochain lancement (26 Mo)."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4 è il modello di upscaling di AMD. Richiede più tempo GPU di MetalFX e può costare fotogrammi sui chip precedenti all'M5. Obelisk lo scarica al prossimo avvio (26 MB)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4はAMDのアップスケーリングモデルです。MetalFXよりGPU時間を使い、M5より前のチップではフレームレートが下がることがあります。次回の起動時にダウンロードします（26 MB）。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4 é o modelo de upscaling da AMD. Usa mais tempo de GPU que o MetalFX e pode custar quadros em chips anteriores ao M5. O Obelisk o baixa na próxima inicialização (26 MB)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4 是 AMD 的超分辨率模型，比 MetalFX 占用更多 GPU 时间，在 M5 之前的芯片上可能降低帧率。Obelisk 会在下次启动时下载（26 MB）。"
+          }
+        }
+      }
+    },
+    "ui.launch_settings.upscaler.metalfx": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MetalFX"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MetalFX"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MetalFX"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MetalFX"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MetalFX"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MetalFX"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MetalFX"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MetalFX"
+          }
+        }
+      }
+    },
+    "ui.launch_settings.upscaler.fsr4_light": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4 (leichter)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4 (lighter)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4 (más ligero)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4 (allégé)"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4 (leggero)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4（軽量）"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4 (mais leve)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4（轻量）"
+          }
+        }
+      }
+    },
+    "ui.launch_settings.upscaler.fsr4": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4"
           }
         }
       }
