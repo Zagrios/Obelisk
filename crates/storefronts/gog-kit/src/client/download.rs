@@ -396,6 +396,7 @@ impl Client {
         };
         let offered = game.builds().await?;
         let both_builds = offered.both();
+        let versions = offered.version_names(|build| Some(&build.version_name));
         let (platform, build) = self
             .build_choice
             .shown(&game, offered)
@@ -413,6 +414,8 @@ impl Client {
             platform: Some(platform),
             both_builds,
             installation_bytes,
+            macos_version: versions.mac,
+            windows_version: versions.windows,
         })
     }
 

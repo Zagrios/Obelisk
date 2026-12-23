@@ -7599,14 +7599,30 @@ public struct GamePlayed: Equatable, Hashable {
     public var voile: String?
     public var profileArguments: [String]
     public var customArguments: [String]
+    /**
+     * Local only. Identifies the build that ran, including its branch.
+     */
+    public var installation: String?
+    /**
+     * Local only. Normal exits and stops requested by Obelisk have no failure.
+     */
+    public var failure: GameFailureStage?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(launchOptions: LaunchChoices, voile: String?, profileArguments: [String] = [], customArguments: [String] = []) {
+    public init(launchOptions: LaunchChoices, voile: String?, profileArguments: [String] = [], customArguments: [String] = [], 
+        /**
+         * Local only. Identifies the build that ran, including its branch.
+         */installation: String? = nil, 
+        /**
+         * Local only. Normal exits and stops requested by Obelisk have no failure.
+         */failure: GameFailureStage? = nil) {
         self.launchOptions = launchOptions
         self.voile = voile
         self.profileArguments = profileArguments
         self.customArguments = customArguments
+        self.installation = installation
+        self.failure = failure
     }
 
     
@@ -7628,7 +7644,9 @@ public struct FfiConverterTypeGamePlayed: FfiConverterRustBuffer {
                 launchOptions: FfiConverterTypeLaunchChoices.read(from: &buf), 
                 voile: FfiConverterOptionString.read(from: &buf), 
                 profileArguments: FfiConverterSequenceString.read(from: &buf), 
-                customArguments: FfiConverterSequenceString.read(from: &buf)
+                customArguments: FfiConverterSequenceString.read(from: &buf), 
+                installation: FfiConverterOptionString.read(from: &buf), 
+                failure: FfiConverterOptionTypeGameFailureStage.read(from: &buf)
         )
     }
 
@@ -7637,6 +7655,8 @@ public struct FfiConverterTypeGamePlayed: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.voile, into: &buf)
         FfiConverterSequenceString.write(value.profileArguments, into: &buf)
         FfiConverterSequenceString.write(value.customArguments, into: &buf)
+        FfiConverterOptionString.write(value.installation, into: &buf)
+        FfiConverterOptionTypeGameFailureStage.write(value.failure, into: &buf)
     }
 }
 
@@ -9111,6 +9131,10 @@ public struct LaunchSettings: Equatable, Hashable {
      * without choices.
      */
     public var engines: [LaunchEngineOffer]
+    /**
+     * Effective controls after restoring the game's matched profile, when different.
+     */
+    public var recommended: LaunchChoices?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9156,7 +9180,10 @@ public struct LaunchSettings: Equatable, Hashable {
         /**
          * Every engine, with what it offers and how the game runs there
          * without choices.
-         */engines: [LaunchEngineOffer]) {
+         */engines: [LaunchEngineOffer], 
+        /**
+         * Effective controls after restoring the game's matched profile, when different.
+         */recommended: LaunchChoices? = nil) {
         self.engine = engine
         self.graphics = graphics
         self.rayTracing = rayTracing
@@ -9172,6 +9199,7 @@ public struct LaunchSettings: Equatable, Hashable {
         self.choices = choices
         self.defaultEngine = defaultEngine
         self.engines = engines
+        self.recommended = recommended
     }
 
     
@@ -9204,7 +9232,8 @@ public struct FfiConverterTypeLaunchSettings: FfiConverterRustBuffer {
                 frameCap: FfiConverterOptionUInt32.read(from: &buf), 
                 choices: FfiConverterTypeLaunchChoices.read(from: &buf), 
                 defaultEngine: FfiConverterTypeLaunchEngine.read(from: &buf), 
-                engines: FfiConverterSequenceTypeLaunchEngineOffer.read(from: &buf)
+                engines: FfiConverterSequenceTypeLaunchEngineOffer.read(from: &buf), 
+                recommended: FfiConverterOptionTypeLaunchChoices.read(from: &buf)
         )
     }
 
@@ -9224,6 +9253,7 @@ public struct FfiConverterTypeLaunchSettings: FfiConverterRustBuffer {
         FfiConverterTypeLaunchChoices.write(value.choices, into: &buf)
         FfiConverterTypeLaunchEngine.write(value.defaultEngine, into: &buf)
         FfiConverterSequenceTypeLaunchEngineOffer.write(value.engines, into: &buf)
+        FfiConverterOptionTypeLaunchChoices.write(value.recommended, into: &buf)
     }
 }
 
@@ -10785,6 +10815,10 @@ public struct SteamGameDetails: Equatable, Hashable {
     public var bothBuilds: Bool
     public var windowsBytes: UInt64
     public var macosBytes: UInt64
+    /**
+     * Steam's build number for the public branch, shared by both platforms.
+     */
+    public var buildId: UInt64?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -10796,13 +10830,17 @@ public struct SteamGameDetails: Equatable, Hashable {
         /**
          * Whether the account can install both builds: its player then chooses
          * between them on the game's page.
-         */bothBuilds: Bool = false, windowsBytes: UInt64, macosBytes: UInt64) {
+         */bothBuilds: Bool = false, windowsBytes: UInt64, macosBytes: UInt64, 
+        /**
+         * Steam's build number for the public branch, shared by both platforms.
+         */buildId: UInt64? = nil) {
         self.appId = appId
         self.name = name
         self.platform = platform
         self.bothBuilds = bothBuilds
         self.windowsBytes = windowsBytes
         self.macosBytes = macosBytes
+        self.buildId = buildId
     }
 
     
@@ -10826,7 +10864,8 @@ public struct FfiConverterTypeSteamGameDetails: FfiConverterRustBuffer {
                 platform: FfiConverterOptionTypeGamePlatform.read(from: &buf), 
                 bothBuilds: FfiConverterBool.read(from: &buf), 
                 windowsBytes: FfiConverterUInt64.read(from: &buf), 
-                macosBytes: FfiConverterUInt64.read(from: &buf)
+                macosBytes: FfiConverterUInt64.read(from: &buf), 
+                buildId: FfiConverterOptionUInt64.read(from: &buf)
         )
     }
 
@@ -10837,6 +10876,7 @@ public struct FfiConverterTypeSteamGameDetails: FfiConverterRustBuffer {
         FfiConverterBool.write(value.bothBuilds, into: &buf)
         FfiConverterUInt64.write(value.windowsBytes, into: &buf)
         FfiConverterUInt64.write(value.macosBytes, into: &buf)
+        FfiConverterOptionUInt64.write(value.buildId, into: &buf)
     }
 }
 
@@ -11889,8 +11929,7 @@ public func FfiConverterTypeWebAccountCredentials_lower(_ value: WebAccountCrede
 
 
 /**
- * What a game's page adds to its library entry: the build it shows before
- * any download, and its size.
+ * The default build, its installation size and each platform's current version.
  */
 public struct WebGameDetails: Equatable, Hashable {
     /**
@@ -11903,9 +11942,17 @@ public struct WebGameDetails: Equatable, Hashable {
      */
     public var bothBuilds: Bool
     /**
-     * Unknown when the storefront serves no build to measure.
+     * Estimated size of the default build alone, when available.
      */
     public var installationBytes: UInt64?
+    /**
+     * The storefront's version label for the current Mac build, when supplied.
+     */
+    public var macosVersion: String?
+    /**
+     * The storefront's version label for the current Windows build, when supplied.
+     */
+    public var windowsVersion: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -11918,11 +11965,19 @@ public struct WebGameDetails: Equatable, Hashable {
          * then chooses between them on the game's page.
          */bothBuilds: Bool = false, 
         /**
-         * Unknown when the storefront serves no build to measure.
-         */installationBytes: UInt64?) {
+         * Estimated size of the default build alone, when available.
+         */installationBytes: UInt64?, 
+        /**
+         * The storefront's version label for the current Mac build, when supplied.
+         */macosVersion: String? = nil, 
+        /**
+         * The storefront's version label for the current Windows build, when supplied.
+         */windowsVersion: String? = nil) {
         self.platform = platform
         self.bothBuilds = bothBuilds
         self.installationBytes = installationBytes
+        self.macosVersion = macosVersion
+        self.windowsVersion = windowsVersion
     }
 
     
@@ -11943,7 +11998,9 @@ public struct FfiConverterTypeWebGameDetails: FfiConverterRustBuffer {
             try WebGameDetails(
                 platform: FfiConverterOptionTypeGamePlatform.read(from: &buf), 
                 bothBuilds: FfiConverterBool.read(from: &buf), 
-                installationBytes: FfiConverterOptionUInt64.read(from: &buf)
+                installationBytes: FfiConverterOptionUInt64.read(from: &buf), 
+                macosVersion: FfiConverterOptionString.read(from: &buf), 
+                windowsVersion: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -11951,6 +12008,8 @@ public struct FfiConverterTypeWebGameDetails: FfiConverterRustBuffer {
         FfiConverterOptionTypeGamePlatform.write(value.platform, into: &buf)
         FfiConverterBool.write(value.bothBuilds, into: &buf)
         FfiConverterOptionUInt64.write(value.installationBytes, into: &buf)
+        FfiConverterOptionString.write(value.macosVersion, into: &buf)
+        FfiConverterOptionString.write(value.windowsVersion, into: &buf)
     }
 }
 
@@ -13754,6 +13813,81 @@ public func FfiConverterTypeGameAccount_lift(_ buf: RustBuffer) throws -> GameAc
 #endif
 public func FfiConverterTypeGameAccount_lower(_ value: GameAccount) -> RustBuffer {
     return FfiConverterTypeGameAccount.lower(value)
+}
+
+
+
+/**
+ * When an unexpected exit occurred, for local profile recovery.
+ */
+
+public enum GameFailureStage: Equatable, Hashable {
+    
+    /**
+     * A short run can prompt the player to try a different profile.
+     */
+    case startup
+    /**
+     * Remember the failed profile without prompting on exit.
+     */
+    case running
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension GameFailureStage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGameFailureStage: FfiConverterRustBuffer {
+    typealias SwiftType = GameFailureStage
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GameFailureStage {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .startup
+        
+        case 2: return .running
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: GameFailureStage, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .startup:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .running:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGameFailureStage_lift(_ buf: RustBuffer) throws -> GameFailureStage {
+    return try FfiConverterTypeGameFailureStage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGameFailureStage_lower(_ value: GameFailureStage) -> RustBuffer {
+    return FfiConverterTypeGameFailureStage.lower(value)
 }
 
 
@@ -16992,6 +17126,30 @@ fileprivate struct FfiConverterOptionTypeInstallationWarning: FfiConverterRustBu
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeLaunchChoices: FfiConverterRustBuffer {
+    typealias SwiftType = LaunchChoices?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeLaunchChoices.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeLaunchChoices.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeLaunchSettings: FfiConverterRustBuffer {
     typealias SwiftType = LaunchSettings?
 
@@ -17296,6 +17454,30 @@ fileprivate struct FfiConverterOptionTypeWorkshopTransfer: FfiConverterRustBuffe
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeWorkshopTransfer.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeGameFailureStage: FfiConverterRustBuffer {
+    typealias SwiftType = GameFailureStage?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeGameFailureStage.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeGameFailureStage.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

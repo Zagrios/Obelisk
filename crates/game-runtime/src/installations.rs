@@ -1692,9 +1692,11 @@ impl<S: Storefront> Installations<S> {
             if !shared.gate(inner).launch.allows(&game) {
                 return None;
             }
-            let admission = shared
-                .sessions
-                .admit(game.clone(), shared.account.clone())?;
+            let admission = shared.sessions.admit_installation(
+                game.clone(),
+                shared.account.clone(),
+                Some(receipt.id()),
+            )?;
             let verify = receipt.needs_verification;
             inner.state.launching = true;
             inner.state.verifying_before_launch = verify;

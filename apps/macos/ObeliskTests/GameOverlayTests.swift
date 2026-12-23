@@ -312,6 +312,11 @@ final class GameOverlayTests: XCTestCase {
 
         XCTAssertTrue(match.contains(app(nil, bundle: "com.zagrios.obelisk.game.thronefall")), "The Linux engine's wsd")
         XCTAssertTrue(match.contains(app(voile.appending(path: "26.3.0-12/bin/wine"))), "Rosetta Wine")
+        let bundle = root.appending(path: "Prefixes/steam-620-windows/obelisk-game.app/Contents/MacOS/wine")
+        XCTAssertTrue(match.contains(app(bundle, bundle: "com.zagrios.obelisk.rosetta.steam-620-windows")),
+                      "Rosetta Wine's game bundle, its loader copied into the prefix")
+        XCTAssertFalse(match.contains(app(bundle, bundle: "com.zagrios.obelisk.rosetta-helper")),
+                       "A similar bundle name is not a game")
         XCTAssertTrue(match.contains(app(development.appending(path: "bin/wine"))), "A linked development runtime")
         XCTAssertTrue(match.contains(app(game.appending(path: "Thronefall.app/Contents/MacOS/Thronefall"))), "A Mac game")
         XCTAssertFalse(match.contains(app(nil, bundle: "com.zagrios.obelisk")), "Obelisk itself")

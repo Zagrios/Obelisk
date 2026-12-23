@@ -107,7 +107,8 @@ Obelisk is signed and notarized by Apple, so it opens without a security warning
 
 ### Downloads and updates
 
-- **Download** picks the Mac version of a game when there is one, otherwise the Windows version.
+- **Download** prefers the Mac version when it runs natively on Apple silicon. Otherwise, Obelisk downloads the Windows version if available. When both versions are offered, use the arrow on the button to choose one, then click **Download**.
+- Each additional installation has a card beside the game's cover. Click a card to switch versions or platforms. Click **+** to open **Versions** and install another one alongside it.
 - Downloads wait in one queue, whatever their store, and run one at a time. The **downloads** button above Settings in the sidebar shows the download speed and lets you pause, resume, reorder or remove each download.
 - An interrupted download resumes where it stopped, even after quitting Obelisk.
 - To keep downloads from using your whole connection, limit their speed with **Download settings** in **Settings → Games**. The limit applies at once, whatever the store. The same row chooses whether speeds read in bytes or in megabits per second.

@@ -64,6 +64,138 @@ fn publisher(executable: &str, arguments: &[&str]) -> LaunchTarget {
 }
 
 #[test]
+fn generic_settings_are_never_offered_as_a_game_profile() {
+    let overridden = || Choices {
+        engine: Some(Engine::Linux),
+        ..Default::default()
+    };
+    for game in [
+        OTHER,
+        Game::Epic {
+            namespace: "unlisted",
+            app_name: "unlisted",
+        },
+        Game::Gog { product_id: "42" },
+        Game::Xbox {
+            product_id: "unlisted",
+        },
+    ] {
+        let view = chosen(game, overridden());
+        assert_eq!(view.settings.engine, Engine::Linux);
+        assert_eq!(view.default_engine, Engine::Rosetta);
+        assert!(view.recommended.is_none(), "{game:?}");
+    }
+
+    // A real entry can have exactly the generic engine and renderer.
+    let preview = chosen(GROUNDED, overridden())
+        .recommended
+        .expect("Grounded has a table entry");
+    assert_eq!(preview.engine, Some(Engine::Rosetta));
+    assert_eq!(preview.graphics, Some(Graphics::D3DMetal));
+}
+
+#[test]
+fn a_profile_recognized_by_file_also_applies_on_another_store() -> std::io::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let install = directory.path().join("game");
+    fs::create_dir(&install)?;
+    fs::write(install.join("Raft.exe"), [])?;
+    let view = choose(
+        directory.path(),
+        Game::Gog { product_id: "42" },
+        Install::new(&install),
+        None,
+        None,
+        Choices {
+            engine: Some(Engine::Linux),
+            ..Default::default()
+        },
+    )?;
+    assert_eq!(
+        view.recommended
+            .expect("Raft.exe matches a profile")
+            .graphics,
+        Some(Graphics::Dxmt)
+    );
+
+    // An installer can fix the engine but still allow a renderer change.
+    let local = |engine| {
+        choose(
+            directory.path(),
+            Game::Added { id: "local" },
+            Install::new(&install).pinned(Some(engine)),
+            None,
+            None,
+            Choices {
+                graphics: Some(Graphics::D3DMetal),
+                ..Default::default()
+            },
+        )
+    };
+    let preview = local(Engine::Rosetta)?
+        .recommended
+        .expect("Raft supports the pinned engine");
+    assert_eq!(preview.engine, Some(Engine::Rosetta));
+    assert_eq!(preview.graphics, Some(Graphics::Dxmt));
+    assert!(local(Engine::Linux)?.recommended.is_none());
+    Ok(())
+}
+
+#[test]
+fn profile_preview_matches_the_next_launch_without_writing_the_players_settings()
+-> std::io::Result<()> {
+    let library = tempfile::tempdir()?;
+    let install = Install::new(Path::new("/library/Games/game"));
+    let read = || {
+        of(
+            library.path(),
+            ROCKET_LEAGUE_ON_STEAM,
+            install,
+            None,
+            Some(120),
+        )
+    };
+    let write = |choices| {
+        choose(
+            library.path(),
+            ROCKET_LEAGUE_ON_STEAM,
+            install,
+            None,
+            Some(120),
+            choices,
+        )
+    };
+    assert!(read().recommended.is_none());
+    let current = write(Choices {
+        engine: Some(Engine::Rosetta),
+        graphics: Some(Graphics::Dxmt),
+        metalfx_spatial: true,
+        arguments: Some("-windowed".into()),
+        frame_cap: Some(80),
+        ..Default::default()
+    })?;
+    let preview = read()
+        .recommended
+        .expect("Rocket League has a different default engine");
+    assert_eq!(preview.engine, Some(Engine::Linux));
+    assert_eq!(preview.graphics, Some(Graphics::Dxmt));
+    assert!(preview.arguments.is_none());
+    assert!(current.settings.metalfx_spatial && !preview.metalfx_spatial);
+    assert_eq!(preview.frame_cap, Some(60));
+    assert_eq!(read(), current);
+    let applied = write(Choices {
+        engine: None,
+        graphics: None,
+        compatibility: false,
+        ..current.choices
+    })?;
+    assert_eq!(applied.settings.rating_options(), preview);
+    assert!(applied.recommended.is_none());
+    assert_eq!(applied.choices.arguments.as_deref(), Some("-windowed"));
+    Ok(())
+}
+
+#[test]
 fn renderer_defaults_yield_to_the_store_and_the_player_without_dropping_other_options() {
     let launch = |app_id, store: &[&str], custom: &str| {
         let choices = Choices {
@@ -1340,6 +1472,22 @@ fn a_rating_keeps_effective_controls_but_no_free_text() {
     for private in ["secret", "private.exe", "-profile", "PRIVATE"] {
         assert!(!json.contains(private));
     }
+}
+
+#[test]
+fn mach9_never_takes_a_partial_agility_sdk_profile() {
+    let enhanced = Game::Epic {
+        namespace: "b0cd075465c44f87be3b505ac04a2e46",
+        app_name: "8769e24080ea413b8ebca3f1b8c50951",
+    };
+    let view = chosen(
+        enhanced,
+        Choices {
+            engine: Some(Engine::Arm64),
+            ..Default::default()
+        },
+    );
+    assert!(view.settings.processes.is_none());
 }
 
 #[test]

@@ -1,6 +1,10 @@
 use super::*;
 use std::collections::HashSet;
 
+fn of(game: Game<'_>, install: &Path) -> Profile {
+    resolve(game, install).profile
+}
+
 /// The profile of `game` found by its id, in an installation that holds no
 /// file of the table.
 fn by_id(game: Game<'_>) -> Profile {

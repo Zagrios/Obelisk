@@ -500,9 +500,15 @@ final class DeveloperModals {
     }
 
     func versions(installed: [GameVersion] = [], _ load: @escaping () async throws -> [OfferedVersion]) {
-        let model = GameVersionsModel(platform: .windows, load: load, describe: { $0.localizedDescription },
-                                      installed: { installed }, canInstall: { true }, install: { _ in },
-                                      show: { _ in })
+        let model = GameVersionsModel(
+            platform: .windows,
+            choices: { platform in
+                GameVersionChoices(offersBoth: !installed.isEmpty, local: platform == .windows ? installed : [],
+                                   show: { _ in }, install: { _ in })
+            },
+            describe: { $0.localizedDescription },
+            load: { _ in try await load() }
+        )
         present { _ in GameVersionsSheet(model: model, gameName: Self.gameName) }
     }
 

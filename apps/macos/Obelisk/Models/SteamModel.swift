@@ -711,12 +711,17 @@ final class SteamModel {
 
     /// A game's own Steam session can leave the account's presence behind it,
     /// so the account shows its status again once its Game session ends.
-    /// While it runs, the chat follows what the game can invite into.
+    /// While it runs, the chat follows what the game can invite into. The
+    /// game's page, if open, reads its achievements again: the game may have
+    /// unlocked some while it ran.
     private func observeGameSessions() {
         let active = withObservationTracking { gameSessions.active } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observeGameSessions() }
         }
-        if let ended = observedGameSession, active?.id != ended.id, ended.account == steamId { chat.setStatus(onlineStatus.status) }
+        if let ended = observedGameSession, active?.id != ended.id, ended.account == steamId {
+            chat.setStatus(onlineStatus.status)
+            if selectedGame?.appId == ended.game { reloadAchievements() }
+        }
         observedGameSession = active
         followGameSession(account: steamId)
     }

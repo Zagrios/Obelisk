@@ -218,6 +218,52 @@ final class AddedProgramsModelTests: XCTestCase {
         XCTAssertEqual(fixture.model.errorMessage, "backend.added.arm")
     }
 
+    #if DEBUG
+    func testLocalGameUsesOnlyItsMatchedProfileAndRemembersALateCrash() async throws {
+        let suite = "ObeliskTests.AddedRecovery.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let fixture = AddedFixture(defaults: defaults)
+        let game = AddedProgram.make(id: "local", title: "Game")
+        fixture.core.publish { $0.programs = [game] }
+        try await eventually { fixture.model.programs == [game] }
+        fixture.model.open(game)
+        let initial = LaunchChoices(engine: .linux, graphics: .dxmt, rayTracing: false, renderPercent: 100,
+                                    scrollPercent: 100, gameMode: true)
+        let matched = LaunchChoices(engine: .rosetta, graphics: .d3dMetal, rayTracing: true, renderPercent: 100,
+                                    scrollPercent: 100, gameMode: true)
+        func crash(_ controls: LaunchChoices, recommended: LaunchChoices?, stage: GameFailureStage = .startup) -> String {
+            var current = DeveloperModals.launchSettings(controls)
+            current.recommended = recommended
+            fixture.core.settings = current
+            var session = GameSessionState.added(game.id, phase: .finished)
+            session.played = GamePlayed(launchOptions: controls, voile: nil, failure: stage)
+            fixture.sessions.fake.publish { $0.last = session }
+            fixture.sessions.refresh()
+            return session.id
+        }
+        let unknown = crash(initial, recommended: nil)
+        let noMatch = await fixture.model.recommendation(for: game, session: unknown)
+        XCTAssertNil(noMatch)
+        let first = crash(initial, recommended: matched)
+        let found = await fixture.model.recommendation(for: game, session: first)
+        let prompt = try XCTUnwrap(found)
+        XCTAssertEqual(prompt.recommendation.proposed.key, LaunchProfileKey(matched))
+        XCTAssertNil(prompt.recommendation.community)
+        let duplicate = await fixture.model.recommendation(for: game, session: first)
+        XCTAssertNil(duplicate)
+        fixture.model.closeProgram()
+        let stale = try await prompt.apply()
+        XCTAssertFalse(stale)
+        _ = crash(matched, recommended: nil, stage: .running)
+        fixture.model.open(game)
+        XCTAssertNil(fixture.model.failedSession(for: game))
+        let next = crash(initial, recommended: matched)
+        let excluded = await fixture.model.recommendation(for: game, session: next)
+        XCTAssertNil(excluded)
+    }
+    #endif
+
     func testANewerVoileAsksOverTheWholeWindow() async throws {
         let fixture = AddedFixture()
         XCTAssertNil(fixture.model.pendingPrompt)
@@ -242,8 +288,8 @@ private struct AddedFixture {
     let sessions = AddedGameSessions()
     let model: AddedProgramsModel
 
-    init() {
-        model = AddedProgramsModel(core: core, gameSessions: sessions)
+    init(defaults: UserDefaults = .standard) {
+        model = AddedProgramsModel(core: core, gameSessions: sessions, defaults: defaults)
     }
 }
 
@@ -334,6 +380,11 @@ final class FakeAddedPrograms: AddedProgramsProtocol, @unchecked Sendable {
     func launch(id: String) { lock.withLock { _launches.append(id) } }
     func cancel(id: String) { lock.withLock { _cancels.append(id) } }
     func remove(id: String) async throws { try failIfAsked() }
-    func launchSettings(id: String) async throws -> LaunchSettings? { nil }
+    private var _settings: LaunchSettings?
+    var settings: LaunchSettings? {
+        get { lock.withLock { _settings } }
+        set { lock.withLock { _settings = newValue } }
+    }
+    func launchSettings(id: String) async throws -> LaunchSettings? { settings }
     func setLaunchSettings(id: String, choices: LaunchChoices) async throws -> LaunchSettings? { nil }
 }

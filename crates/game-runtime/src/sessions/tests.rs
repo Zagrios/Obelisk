@@ -805,6 +805,22 @@ async fn cancelling_a_cloud_check_or_sync_cancels_preparation_without_inventing_
 }
 
 #[tokio::test]
+async fn the_finished_session_identifies_the_installation_that_was_launched() {
+    let sessions = sessions();
+    settled(&sessions).await;
+    let game = steam(42, Phase::Running);
+    let admission = sessions
+        .admit_installation(42, 42, Some("42-windows@beta".into()))
+        .expect("an idle storefront admits its beta installation");
+    let launch = tokio::spawn(admission.follow(game.clone()));
+    eventually(|| running(&sessions)).await;
+    game.finish(false);
+    assert_eq!(launch.await.expect("session task completed"), Ok(()));
+    let last = sessions.state().last.expect("a completed session");
+    assert_eq!(last.installation.as_deref(), Some("42-windows@beta"));
+}
+
+#[tokio::test]
 async fn finalizing_reserves_the_game_and_the_last_session_keeps_its_pending_cloud_status() {
     let sessions = sessions();
     settled(&sessions).await;

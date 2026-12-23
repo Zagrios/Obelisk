@@ -94,8 +94,8 @@ fn world() -> World {
                     .on_branch("beta", 2003, 120),
             )
             .depot(windows_depot(108).on_branch("beta", 2008, 8))
-            .branch("public", 30, 1_700)
             .branch("previous", 10, 1_500)
+            .branch("public", 30, 1_700)
             .branch("beta", 20, 1_800)
             .private_branch("staff", 40)
             .depot(
@@ -808,6 +808,7 @@ mod game_page {
         let details = steam.during(client.details(GAME, ENGLISH)).await.unwrap();
         assert_eq!(details.name, "Game");
         assert_eq!(details.platform, Some(Platform::Mac));
+        assert_eq!(details.build_id, Some(30), "the public branch");
         assert_eq!(details.windows_bytes, 500 + 100);
         assert_eq!(details.macos_bytes, 300 + 100);
         let french = steam.during(client.details(GAME, "french")).await.unwrap();
@@ -827,6 +828,7 @@ mod game_page {
             .unwrap();
         assert_eq!(details.platform, Some(Platform::Mac));
         assert!(details.both_builds);
+        assert_eq!(details.build_id, None);
         assert_eq!(details.windows_bytes, 10 + 60);
         assert_eq!(details.macos_bytes, 40 + 60);
         assert_eq!(steam.app_queries(), [vec![SHARED_GAME], vec![BASE]]);

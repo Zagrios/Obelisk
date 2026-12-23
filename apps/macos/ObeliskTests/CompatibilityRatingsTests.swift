@@ -22,6 +22,226 @@ final class CompatibilityRatingsTests: XCTestCase {
     )
 
     #if DEBUG
+    func testRecommendationOnlyChangesTheNextLaunchAfterAClick() async throws {
+        let failed = LaunchChoices(engine: .linux, graphics: .dxmt)
+        var saved: [LaunchChoices] = []
+        var current = DeveloperModals.launchSettings(failed)
+        current.recommended = LaunchChoices(engine: .rosetta, graphics: .d3dMetal, renderPercent: 100)
+        let installation = RatingInstallation(load: { current }, save: {
+            saved.append($0)
+            return DeveloperModals.launchSettings($0)
+        })
+        let fixture = StorefrontsFixture()
+        defer { fixture.finish() }
+        let game = RatedGame(store: .steam, id: "1174180", platform: .windows)
+        let profiles = fixture.app.ratings.launchProfiles(for: game, player: "42")
+        let played = GamePlayed(launchOptions: failed, voile: nil)
+        guard case .profile(let prompt) = await profiles.recovery(after: played, session: "test", installation: installation)
+        else { return XCTFail("Missing built-in profile") }
+        let host = NSHostingView(rootView: LaunchProfileSheet(prompt: prompt, gameName: "Red Dead Redemption 2"))
+        let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: host.fittingSize),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        await drainMainQueue(times: 5)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertTrue(saved.isEmpty)
+        try click(NSPoint(x: window.frame.width - 80, y: 42), in: window)
+        try await eventually { saved.count == 1 }
+        XCTAssertEqual(saved, [LaunchChoices()])
+    }
+
+    func testUnlistedWindowsGamesRememberCrashesOnEveryStoreEvenWithoutAPrompt() throws {
+        let fixture = StorefrontsFixture()
+        defer { fixture.finish() }
+        let ratings = fixture.app.ratings
+        let stores: [SessionStorefront] = [.steam, .epic, .gog, .xbox]
+        for (index, store) in stores.enumerated() {
+            var crash = Self.windows
+            crash.launchOptions.renderPercent = UInt32(70 + index)
+            crash.failure = .running
+            ratings.finished(crash, id: "42", title: nil, store: store, player: "same-account")
+            let game = RatedGame(store: store, id: "42", platform: .windows)
+            let history = ratings.launchProfiles(for: game, player: "same-account")
+            XCTAssertTrue(history.excludes(try XCTUnwrap(LaunchProfileKey(crash.launchOptions))))
+        }
+        XCTAssertNil(ratings.draft)
+    }
+
+    func testFailedControlsSurviveAnotherRunAndRestartOnlyForTheRightPlayerAndGame() async throws {
+        let fixture = StorefrontsFixture()
+        defer { fixture.finish() }
+        let ratings = fixture.app.ratings
+        let game = RatedGame(store: .steam, id: "252950", platform: .windows)
+        var crash = Self.windows
+        crash.failure = .running
+        // No visible page, title, early-exit flag or rating is required to remember a crash.
+        ratings.finished(crash, id: game.id, title: nil, store: .steam, player: "42")
+        var another = Self.windows
+        another.launchOptions.graphics = .dxmt
+        ratings.finished(another, id: game.id, title: "Rocket League", store: .steam, player: "42")
+        let draft = try XCTUnwrap(ratings.draft)
+        draft.rating = 1
+        await ratings.send(draft)
+        var later = another
+        later.voile = "new-runtime"
+        later.launchOptions.renderPercent = 100
+        ratings.finished(later, id: game.id, title: "Rocket League", store: .steam, player: "42")
+
+        let reopened = CompatibilityRatings(defaults: fixture.defaults, obeliskVersion: "new-build")
+        let history = reopened.launchProfiles(for: game, player: "42")
+        var variant = crash.launchOptions
+        variant.arguments = nil
+        variant.scrollPercent = 125
+        variant.rayTracing = true // Inactive on Linux.
+        variant.performanceHud = true
+        variant.frameCap = nil
+        XCTAssertTrue(history.excludes(try XCTUnwrap(LaunchProfileKey(variant))))
+        XCTAssertTrue(history.excludes(try XCTUnwrap(LaunchProfileKey(another.launchOptions))))
+        XCTAssertFalse(history.excludes(try XCTUnwrap(LaunchProfileKey(later.launchOptions))))
+        let key = try XCTUnwrap(LaunchProfileKey(variant))
+        XCTAssertFalse(reopened.launchProfiles(for: game, player: "43").excludes(key))
+        let otherGame = RatedGame(store: .steam, id: "271590", platform: .windows)
+        XCTAssertFalse(reopened.launchProfiles(for: otherGame, player: "42").excludes(key))
+        let reports = await fixture.sent.reports
+        let data = try XCTUnwrap(CompatibilityAPI.request(try XCTUnwrap(reports.first)).httpBody)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("player"))
+    }
+
+    private func review(_ choices: LaunchChoices, _ stars: Int, chip: String = "M4",
+                        voile: String = "v26", arguments: [String] = []) -> PlayerRating {
+        let options = RatingOptions(choices, customArguments: arguments)
+        let config = RatingConfiguration(chip: chip, launchOptions: options, macosVersion: "27",
+                                         obeliskVersion: "1.0", voileVersion: voile)
+        return PlayerRating(rating: stars, comment: nil, receivedAt: 0, configuration: config)
+    }
+
+    func testCommunityCountsAllPagesAndAppliesOnlyReviewedControlsUnlessTheyFailed() async throws {
+        let fixture = StorefrontsFixture()
+        defer { fixture.finish() }
+        let game = RatedGame(store: .steam, id: "252950", platform: .windows)
+        let currentOptions = LaunchChoices(arguments: "-windowed", engine: .linux, graphics: .dxmt, rayTracing: false,
+                                           renderPercent: 100, scrollPercent: 125, performanceHud: true,
+                                           gameMode: true, frameCap: 60)
+        let played = GamePlayed(launchOptions: currentOptions, voile: "v26")
+        let current = DeveloperModals.launchSettings(currentOptions)
+        var failed = currentOptions
+        failed.engine = .rosetta
+        var best = failed
+        best.graphics = .d3dMetal
+        best.rayTracing = true
+        best.gameMode = false
+        best.scrollPercent = 100
+        best.performanceHud = false
+        best.frameCap = 30
+        var same = best
+        same.frameCap = nil
+        var invalid = currentOptions
+        invalid.metalfxSpatial = true
+        var other = currentOptions
+        other.renderPercent = 70
+        let first = [review(currentOptions, 5), review(failed, 5), review(invalid, 5),
+                     review(other, 5), review(best, 5)]
+        let second = [review(other, 1), review(same, 4), review(other, 5, arguments: ["-dx12"])]
+        let ratings = CompatibilityRatings(defaults: fixture.defaults, loadReviews: { request, cursor in
+            XCTAssertEqual(request, game)
+            if let cursor {
+                XCTAssertEqual(cursor, "older")
+                return RatingPage(reviews: second, next: nil)
+            }
+            return RatingPage(reviews: first, next: "older")
+        })
+        let profiles = ratings.launchProfiles(for: game, player: "42")
+        profiles.record(failed)
+        var saved: [LaunchChoices] = []
+        let installation = RatingInstallation(load: { current }, save: {
+            saved.append($0)
+            return DeveloperModals.launchSettings($0)
+        })
+        guard case .profile(let prompt) = await profiles.recovery(after: played, session: "a", installation: installation)
+        else { return XCTFail("Missing community alternative") }
+        let suggestion = prompt.recommendation
+        XCTAssertEqual(suggestion.community?.rating, 4.5)
+        XCTAssertEqual(suggestion.community?.count, 2)
+        XCTAssertEqual(suggestion.proposed.key, LaunchProfileKey(best))
+        XCTAssertFalse(suggestion.rows.contains { $0.id == "ui.launch_settings.frame_cap" })
+        let applied = try await prompt.apply()
+        XCTAssertTrue(applied)
+        let actual = try XCTUnwrap(saved.first)
+        XCTAssertEqual(LaunchProfileKey(actual), LaunchProfileKey(best))
+        XCTAssertEqual(actual.arguments, "-windowed")
+        XCTAssertEqual(actual.scrollPercent, 125)
+        XCTAssertTrue(actual.performanceHud)
+        XCTAssertEqual(actual.frameCap, 60)
+
+        profiles.record(same)
+        let blocked = try await prompt.apply()
+        XCTAssertFalse(blocked)
+        XCTAssertEqual(saved.count, 1)
+        guard case .profile(let next) = await profiles.recovery(after: played, session: "b", installation: installation)
+        else { return XCTFail("Missing next available profile") }
+        XCTAssertEqual(next.recommendation.community?.rating, 3)
+        XCTAssertEqual(next.recommendation.community?.count, 2)
+    }
+
+    func testAProfileThatFailsWhileReviewsLoadIsSkippedInFavorOfTheNextBest() async throws {
+        let fixture = StorefrontsFixture()
+        defer { fixture.finish() }
+        let game = RatedGame(store: .steam, id: "42", platform: .windows)
+        let played = GamePlayed(launchOptions: LaunchChoices(engine: .linux, graphics: .dxmt,
+            rayTracing: false, renderPercent: 100, scrollPercent: 100, gameMode: true), voile: "v26")
+        let current = DeveloperModals.launchSettings(played.launchOptions)
+        var alternative = played.launchOptions
+        alternative.renderPercent = 80
+        let preferred = LaunchChoices(engine: .linux, graphics: .dxmt, rayTracing: false, renderPercent: 75,
+                                      lowLatency: true, scrollPercent: 100, gameMode: true)
+        let reviews = [review(preferred, 5), review(alternative, 4)]
+        let otherPage = fixture.app.ratings.launchProfiles(for: game, player: "42")
+        let source = CommunityReviews(chip: "M4") { _, _ in
+            await otherPage.record(preferred)
+            return RatingPage(reviews: reviews, next: nil)
+        }
+        let profiles = LaunchProfiles(defaults: fixture.defaults, game: game, player: "42", community: source)
+        let target = RatingInstallation(load: { current }, save: { _ in XCTFail("Preview only"); return nil })
+        guard case .profile(let prompt) = await profiles.recovery(after: played, session: "s", installation: target)
+        else { return XCTFail("The four-star profile is still available") }
+        XCTAssertEqual(prompt.recommendation.proposed.key, LaunchProfileKey(alternative))
+    }
+
+    func testCommunityTieBreaksByHardwareThenReviewCountAndRejectsPoorOrPartialResults() async throws {
+        let fixture = StorefrontsFixture()
+        defer { fixture.finish() }
+        let game = RatedGame(store: .steam, id: "252950", platform: .windows)
+        var active = Self.windows.launchOptions
+        active.graphics = .dxmt
+        let played = GamePlayed(launchOptions: active, voile: "v26")
+        let current = DeveloperModals.launchSettings(active)
+        var a = active
+        a.renderPercent = 100
+        var b = active
+        b.renderPercent = 80
+        var c = active
+        c.renderPercent = 50
+        let installation = RatingInstallation(load: { current }, save: { _ in XCTFail("Preview only"); return nil })
+        func recover(_ reviews: [PlayerRating], next: String? = nil) async -> LaunchRecovery? {
+            let source = CommunityReviews(chip: "M4") { _, _ in RatingPage(reviews: reviews, next: next) }
+            let profiles = LaunchProfiles(defaults: fixture.defaults, game: game, player: "42", community: source)
+            return await profiles.recovery(after: played, session: "s", installation: installation)
+        }
+        let differentChip = review(a, 4, chip: "M3")
+        let reviews = [differentChip, differentChip, differentChip, review(b, 4), review(c, 4), review(c, 4)]
+        guard case .profile(let winner) = await recover(reviews) else { return XCTFail("Missing recommendation") }
+        XCTAssertEqual(winner.recommendation.proposed.key.renderPercent, 50)
+        guard case .report = await recover([review(b, 2), review(active, 5)]) else {
+            return XCTFail("A poor or already failed profile must be excluded")
+        }
+        guard case .report = await recover(reviews, next: "loop") else {
+            return XCTFail("An incomplete page sequence must never produce a recommendation")
+        }
+    }
+
     private func profileConfiguration(_ choices: LaunchChoices? = nil,
                                       arguments: [String] = []) -> RatingConfiguration {
         var config = choices ?? Self.windows.launchOptions
@@ -252,7 +472,7 @@ final class CompatibilityRatingsTests: XCTestCase {
         let core = FakeSessions()
         let sessions = EpicGameSessions(core, history: LaunchHistory(cache: LibraryCache(directory: directory.path)))
         var reported: [(String, GamePlayed)] = []
-        sessions.didPlay = { reported.append(($0, $1)) }
+        sessions.didPlay = { game, _, played in reported.append((game, played)) }
         let launch = GameSessionState.epic(account: "epic-a", appName: "Sugar", phase: .running)
         core.show(launch)
         try await eventually { sessions.active?.running == true }

@@ -1,57 +1,102 @@
 import SwiftUI
 
-/// The versions of one build of a game its storefront offers, as its page's
-/// Versions sheet lists them: loaded as the sheet opens, each installed
-/// beside the others.
+/// The sheet browses one platform at a time. Only Show and Download change
+/// the platform and version on the game page.
 @MainActor @Observable
 final class GameVersionsModel: Identifiable {
     let id = UUID()
-    /// The build whose versions it lists: the one the page shows.
-    let platform: GamePlatform
-    private(set) var versions: [OfferedVersion] = []
-    private(set) var isLoading = true
-    private(set) var error: String?
-    /// The versions of the build installed now, read as the sheet draws.
-    @ObservationIgnored let installed: @MainActor () -> [GameVersion]
-    /// Whether a Transfer of the game may join the download queue now.
-    @ObservationIgnored let canInstall: @MainActor () -> Bool
-    /// Installs a version beside the others, and shows it on the page.
-    @ObservationIgnored let install: @MainActor (GameVersion) -> Void
-    /// Shows an installed version on the page.
-    @ObservationIgnored let show: @MainActor (GameVersion) -> Void
-    @ObservationIgnored private let load: () async throws -> [OfferedVersion]
-    @ObservationIgnored private let describe: @MainActor (Error) -> String
+    private(set) var platform: GamePlatform
+    private(set) var requestID = UUID()
 
-    init(platform: GamePlatform, load: @escaping () async throws -> [OfferedVersion],
-         describe: @escaping @MainActor (Error) -> String, installed: @escaping @MainActor () -> [GameVersion],
-         canInstall: @escaping @MainActor () -> Bool, install: @escaping @MainActor (GameVersion) -> Void,
-         show: @escaping @MainActor (GameVersion) -> Void) {
+    private enum Catalog {
+        case loading
+        case loaded([OfferedVersion])
+        case failed(String)
+    }
+
+    private var catalog = Catalog.loading
+    private let choicesFor: @MainActor (GamePlatform) -> GameVersionChoices
+    private let load: @MainActor (GamePlatform) async throws -> [OfferedVersion]
+    private let describe: @MainActor (Error) -> String
+
+    convenience init?<Model: LibraryStorefront>(store: Model, game: Model.Game) {
+        let installations = store.installations
+        guard let selection = installations.shownSelection(), selection.game == game.id else { return nil }
+        self.init(
+            platform: selection.platform,
+            choices: { installations.versionChoices(of: game.id, platform: $0) },
+            describe: { Model.Store.describe($0) },
+            load: { platform in
+                if Model.Store.offersVersions {
+                    return try await store.versions(of: game, platform: platform)
+                }
+                // Epic offers the current version of each platform without a catalog.
+                return [OfferedVersion(GameVersion(), name: store.currentVersionName(for: platform) ?? "")]
+            }
+        )
+    }
+
+    init(platform: GamePlatform, choices: @escaping @MainActor (GamePlatform) -> GameVersionChoices,
+         describe: @escaping @MainActor (Error) -> String,
+         load: @escaping @MainActor (GamePlatform) async throws -> [OfferedVersion]) {
         self.platform = platform
-        self.load = load
+        self.choicesFor = choices
         self.describe = describe
-        self.installed = installed
-        self.canInstall = canInstall
-        self.install = install
-        self.show = show
+        self.load = load
+    }
+
+    func selectPlatform(_ platform: GamePlatform) {
+        guard self.platform != platform, choicesFor(self.platform).offersBoth else { return }
+        self.platform = platform
+        reload()
+    }
+
+    func reload() {
+        catalog = .loading
+        requestID = UUID()
     }
 
     func appear() async {
-        isLoading = true
-        error = nil
+        let request = requestID
+        let result: Catalog
         do {
-            versions = try await load()
+            result = .loaded(try await load(platform))
         } catch {
-            self.error = describe(error)
+            result = .failed(describe(error))
         }
-        isLoading = false
+        guard request == requestID, !Task.isCancelled else { return }
+        catalog = result
     }
 
-    /// The storefront's current version, which every player gets.
-    var current: OfferedVersion? { versions.first { $0.version.isCurrent } }
-    /// The newest build of each other branch, which follows it.
-    var branches: [OfferedVersion] { versions.filter { !$0.version.isCurrent && !$0.version.isPinned } }
-    /// The past builds, which never update.
-    var pastBuilds: [OfferedVersion] { versions.filter(\.version.isPinned) }
+    /// The catalog can arrive before or after a local installation changes.
+    /// Always merge it with the latest choices for this platform.
+    struct Listing {
+        let choices: GameVersionChoices
+        let versions: [OfferedVersion]
+        let error: String?
+    }
+
+    var offersBoth: Bool { choicesFor(platform).offersBoth }
+
+    var listing: Listing? {
+        let choices = choicesFor(platform)
+        switch catalog {
+        case .loading:
+            return nil
+        case .loaded(let offered):
+            let known = Set(offered.map(\.version))
+            let local = choices.local.filter { !known.contains($0) }.map { OfferedVersion($0) }
+            return Listing(choices: choices, versions: offered + local, error: nil)
+        case .failed(let error):
+            return Listing(choices: choices, versions: choices.local.map { OfferedVersion($0) }, error: error)
+        }
+    }
+}
+
+private extension OfferedVersion {
+    init(_ version: GameVersion, name: String = "") {
+        self.init(version: version, buildName: name, description: nil, buildId: nil, updatedAt: nil, sizeBytes: nil)
+    }
 }
 
 /// A game's Versions sheet: the current version, then the branches its
@@ -64,49 +109,73 @@ struct GameVersionsSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let both = model.offersBoth
         VStack(alignment: .leading, spacing: 0) {
             SheetHeader(title: L10n.string("ui.game.versions_title"),
-                        subtitle: "\(gameName) · \(model.platform.name)",
+                        subtitle: both ? gameName : "\(gameName) · \(model.platform.name)",
                         symbol: "square.stack.3d.up.fill", colors: TileColors.violet, close: { dismiss() },
                         closeIdentifier: "game-versions-close")
                 .padding(.horizontal, 24)
                 .padding(.top, 24)
                 .padding(.bottom, 18)
+            if both {
+                Picker(L10n.string("ui.game.build"), selection: Binding(
+                    get: { model.platform }, set: model.selectPlatform
+                )) {
+                    Text(GamePlatform.mac.name).tag(GamePlatform.mac)
+                    Text(GamePlatform.windows.name).tag(GamePlatform.windows)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.large)
+                .accessibilityIdentifier("game-versions-platform")
+                .padding(.horizontal, 24)
+                .padding(.bottom, 16)
+            }
             content
         }
         .frame(width: 540, height: 600)
         .tint(ObeliskStyle.accent)
-        .task { await model.appear() }
+        .task(id: model.requestID) { await model.appear() }
         .accessibilityIdentifier("game-versions-sheet")
     }
 
     @ViewBuilder
     private var content: some View {
-        if model.isLoading {
+        if let listing = model.listing {
+            if let error = listing.error, listing.versions.isEmpty {
+                SheetFailure(message: error) { retry }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                list(listing).id(model.platform)
+            }
+        } else {
             ProgressView(L10n.string("ui.game.versions_loading"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let error = model.error {
-            SheetFailure(message: error) {
-                GlassCapsuleButton(title: L10n.string("ui.common.retry"), identifier: "game-versions-retry") {
-                    Task { await model.appear() }
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            list
         }
     }
 
-    private var list: some View {
-        let installed = model.installed()
+    private var retry: some View {
+        GlassCapsuleButton(title: L10n.string("ui.common.retry"), identifier: "game-versions-retry",
+                           action: model.reload)
+    }
+
+    private func list(_ listing: GameVersionsModel.Listing) -> some View {
+        let choices = listing.choices
+        let versions = listing.versions
+        let branches = versions.filter { !$0.version.isCurrent && !$0.version.isPinned }
+        let pastBuilds = versions.filter(\.version.isPinned)
         return ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                if let current = model.current {
-                    ObeliskCard { row(current, installed: installed) }
+                if let current = versions.first(where: { $0.version.isCurrent }) {
+                    ObeliskCard { row(current, choices: choices) }
                 }
-                section(L10n.string("ui.game.versions_branches"), model.branches, installed: installed)
-                section(L10n.string("ui.game.versions_past_builds"), model.pastBuilds, installed: installed)
-                if model.branches.isEmpty && model.pastBuilds.isEmpty {
+                section(L10n.string("ui.game.versions_branches"), branches, choices: choices)
+                section(L10n.string("ui.game.versions_past_builds"), pastBuilds, choices: choices)
+                if let error = listing.error {
+                    SheetNotice(kind: .failure, text: error)
+                    retry
+                } else if branches.isEmpty && pastBuilds.isEmpty && (!choices.offersBoth || versions.isEmpty) {
                     SheetNotice(kind: .warning, text: L10n.string("ui.game.versions_none"))
                 }
                 Text(L10n.string("ui.game.versions_note"))
@@ -120,22 +189,21 @@ struct GameVersionsSheet: View {
     }
 
     @ViewBuilder
-    private func section(_ title: String, _ versions: [OfferedVersion], installed: [GameVersion]) -> some View {
+    private func section(_ title: String, _ versions: [OfferedVersion], choices: GameVersionChoices) -> some View {
         if !versions.isEmpty {
             SheetSection(title: title) {
                 ObeliskCard {
                     ForEach(Array(versions.enumerated()), id: \.element.version) { index, version in
                         if index > 0 { ObeliskCardDivider() }
-                        row(version, installed: installed)
+                        row(version, choices: choices)
                     }
                 }
             }
         }
     }
 
-    private func row(_ offered: OfferedVersion, installed: [GameVersion]) -> some View {
+    private func row(_ offered: OfferedVersion, choices: GameVersionChoices) -> some View {
         let version = offered.version
-        let isInstalled = installed.contains(version)
         return ObeliskRow(title: version.title) {
             SymbolTile(name: Self.symbol(of: version), colors: Self.colors(of: version))
         } detail: {
@@ -146,22 +214,23 @@ struct GameVersionsSheet: View {
                 Text(Self.detail(of: offered))
             }
         } accessory: {
-            if isInstalled {
+            if choices.local.contains(version) {
                 GlassCapsuleButton(title: L10n.string("ui.game.version_show"), systemImage: "checkmark.circle.fill",
                                    accessibilityLabel: L10n.string("ui.game.version_show_named", version.title),
                                    identifier: "game-version-show") {
-                    model.show(version)
+                    choices.show?(version)
                     dismiss()
                 }
+                .disabled(choices.show == nil)
             } else {
                 AccentCapsuleButton(title: L10n.string("model.game.download"), systemImage: "arrow.down",
                                     accessibilityLabel: L10n.string("ui.game.version_download_named",
                                                                     version.title),
                                     identifier: "game-version-download") {
-                    model.install(version)
+                    choices.install?(version)
                     dismiss()
                 }
-                .disabled(!model.canInstall())
+                .disabled(choices.install == nil)
             }
         }
     }
@@ -200,36 +269,143 @@ struct GameVersionsSheet: View {
     }
 }
 
+/// Only two installed covers exchange places. Loading, installing or removing
+/// a version can also change the selection, without a card to animate.
+struct GameVersionLayout: Equatable {
+    let main: String?
+    let slots: [String]
+
+    /// The outgoing cover takes the tapped slot. Unchanged cards keep their
+    /// order, and newly installed versions follow them in receipt order.
+    func ordered<GameID>(_ cards: [InstallationReceipt<GameID>], selecting id: String?)
+        -> [InstallationReceipt<GameID>] {
+        var remaining = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let kept = slots.compactMap { slot in
+            (slot == id ? main : slot).flatMap { remaining.removeValue(forKey: $0) }
+        }
+        return kept + cards.filter { remaining[$0.id] != nil }
+    }
+
+    func exchangesCover(with previous: Self?, reduceMotion: Bool) -> Bool {
+        guard !reduceMotion, let previous, let old = previous.main, let main else { return false }
+        return previous.slots.contains(main) && slots.contains(old)
+    }
+}
+
+/// The game's cover and its other installations, read once per render.
+@MainActor
+struct ShownVersions<Store: InstallationStorefront> {
+    let game: Store.GameID
+    let shown: InstallationReceipt<Store.GameID>?
+    let layout: GameVersionLayout
+    let hasOffer: Bool
+    let showsShelf: Bool
+    let coverVersion: GameVersion?
+    let others: [InstallationReceipt<Store.GameID>]
+
+    init?(_ installations: GameInstallations<Store>, previous: GameVersionLayout? = nil) {
+        guard let selection = installations.shownSelection(),
+              Store.offersVersions || selection.choosesBuild else { return nil }
+        let installed = installations.receipts.filter { $0.gameID == selection.game }
+        // Mac and Windows can both have the same version, including the current one.
+        let shown = InstallationReceipt.shown(among: installed, for: selection)
+        let version = selection.version ?? GameVersion()
+        game = selection.game
+        self.shown = shown
+        hasOffer = Store.offersVersions && selection.offer != nil
+        showsShelf = !installed.isEmpty || !version.isCurrent
+        coverVersion = !version.isCurrent || installed.count > 1 ? version : nil
+        let cards = installed.filter { $0.id != shown?.id }
+        others = previous?.ordered(cards, selecting: shown?.id) ?? cards
+        layout = GameVersionLayout(main: shown?.id, slots: others.map(\.id))
+    }
+}
+
 /// How tall a version's card stands on a game's page.
 private let versionCardHeight: CGFloat = 126
 
-/// The installed versions of the build a game's page shows, as cards of its
-/// cover over its artwork: the one shown is the page's cover, each other
-/// one a card that the page then shows, and a last card downloads another.
+/// Keep the library's cover transition separate from the page's selection.
+/// The same installation moves between the main cover and its shelf slot.
+struct VersionCoverMatch: ViewModifier {
+    let installation: String?
+    let namespace: Namespace.ID
+
+    func body(content: Content) -> some View {
+        if let installation {
+            content
+                .matchedGeometryEffect(id: installation, in: namespace)
+                .transition(.asymmetric(insertion: .identity, removal: .opacity))
+                .id(installation)
+        } else {
+            content
+        }
+    }
+}
+
+/// A card for each other installation of this game, followed by the Versions sheet.
 struct GameVersionShelf<GameID: Hashable & Sendable, Cover: View>: View {
-    /// The build's installed versions but the one shown.
     let others: [InstallationReceipt<GameID>]
+    let namespace: Namespace.ID
+    let versionName: (InstallationReceipt<GameID>) -> String
     let cover: Cover
     /// A Transfer of the game holds the version shown on the page.
     let isLocked: Bool
     /// Shows an installed version on the page.
-    let choose: (GameVersion) -> Void
+    let choose: (InstallationReceipt<GameID>) -> Void
     /// Opens the Versions sheet.
     let addVersion: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            cards
+            ScrollView(.horizontal) { cards }
+                .scrollIndicators(.hidden)
+        }
+        .frame(height: versionCardHeight, alignment: .bottom)
+    }
+
+    private var cards: some View {
         HStack(alignment: .bottom, spacing: 12) {
             ForEach(others) { receipt in
-                GameVersionCard(receipt: receipt, cover: cover, isLocked: isLocked) {
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.32)) { choose(receipt.version) }
+                GameVersionCard(receipt: receipt, namespace: namespace, versionName: versionName(receipt),
+                                cover: cover, isLocked: isLocked) {
+                    choose(receipt)
                 }
-                .transition(.scale(scale: 0.85).combined(with: .opacity))
+                .transition(.asymmetric(insertion: .identity, removal: .opacity))
             }
             GameVersionAddCard(action: addVersion)
         }
-        .frame(height: versionCardHeight, alignment: .bottom)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.32), value: others.map(\.id))
+    }
+}
+
+private struct VersionCardCaption<GameID: Hashable & Sendable>: View {
+    let receipt: InstallationReceipt<GameID>
+    let versionName: String
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            LinearGradient(colors: [.clear, .black.opacity(0.72), .black.opacity(0.9)],
+                           startPoint: UnitPoint(x: 0.5, y: 0.35), endPoint: .bottom)
+                .allowsHitTesting(false)
+
+            VStack(alignment: .leading, spacing: 2) {
+                if receipt.version.isPinned || receipt.updateAvailable {
+                    Image(systemName: receipt.version.isPinned ? "pin.fill" : "arrow.down.circle.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(receipt.version.isPinned ? .white.opacity(0.8) : ObeliskStyle.accent)
+                }
+                Text(receipt.platform.name)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white)
+                Text(versionName)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                    .multilineTextAlignment(.leading)
+            }
+            .padding(8)
+        }
     }
 }
 
@@ -237,6 +413,8 @@ struct GameVersionShelf<GameID: Hashable & Sendable, Cover: View>: View {
 /// darkened at the bottom under the version's name.
 private struct GameVersionCard<GameID: Hashable & Sendable, Cover: View>: View {
     let receipt: InstallationReceipt<GameID>
+    let namespace: Namespace.ID
+    let versionName: String
     let cover: Cover
     let isLocked: Bool
     let choose: () -> Void
@@ -245,36 +423,19 @@ private struct GameVersionCard<GameID: Hashable & Sendable, Cover: View>: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let label = L10n.string("ui.game.version_show_named", receipt.platform.label(detail: versionName))
         Button(action: choose) {
             Color.clear
                 .aspectRatio(ObeliskStyle.coverAspectRatio, contentMode: .fit)
                 .overlay { cover }
-                .overlay(alignment: .bottom) {
-                    LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
-                        .allowsHitTesting(false)
-                }
-                .overlay(alignment: .bottomLeading) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        if receipt.version.isPinned || receipt.updateAvailable {
-                            Image(systemName: receipt.version.isPinned ? "pin.fill" : "arrow.down.circle.fill")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(receipt.version.isPinned ? .white.opacity(0.8) : ObeliskStyle.accent)
-                        }
-                        Text(receipt.version.title)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.8)
-                            .multilineTextAlignment(.leading)
-                    }
-                    .padding(8)
-                }
+                .overlay { VersionCardCaption(receipt: receipt, versionName: versionName) }
                 .clipShape(shape)
                 .overlay {
                     shape.strokeBorder(.white.opacity(isHovered ? 0.55 : (colorScheme == .dark ? 0.14 : 0.3)),
                                        lineWidth: isHovered ? 1.5 : 1)
                         .allowsHitTesting(false)
                 }
+                .modifier(VersionCoverMatch(installation: receipt.id, namespace: namespace))
                 .frame(height: versionCardHeight)
                 .shadow(color: .black.opacity(0.35), radius: isHovered ? 14 : 8, y: isHovered ? 8 : 5)
                 .scaleEffect(isHovered && !isLocked ? 1.04 : 1, anchor: .bottom)
@@ -284,8 +445,8 @@ private struct GameVersionCard<GameID: Hashable & Sendable, Cover: View>: View {
         .obeliskButtonStyle(.plain)
         .disabled(isLocked)
         .onHover { isHovered = $0 }
-        .help(L10n.string("ui.game.version_show_named", receipt.version.title))
-        .accessibilityLabel(L10n.string("ui.game.version_show_named", receipt.version.title))
+        .help(label)
+        .accessibilityLabel(label)
         .accessibilityIdentifier("game-version-card")
     }
 }
@@ -347,6 +508,6 @@ struct GameVersionBadge: View {
         .background(.black.opacity(0.45), in: .capsule)
         .glassEffect(.regular, in: .capsule)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(L10n.string("ui.game.version_shown", version.title))
+        .accessibilityLabel(version.isCurrent ? version.title : L10n.string("ui.game.version_shown", version.title))
     }
 }

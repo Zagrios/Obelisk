@@ -1,5 +1,175 @@
 import SwiftUI
 
+extension LaunchRecommendation {
+    struct Row: Identifiable, Equatable {
+        let id: String
+        let symbol: String
+        let before: String
+        let after: String
+        var changed: Bool { before != after }
+    }
+
+    @MainActor
+    var rows: [Row] {
+        let before = current.key
+        let after = proposed.key
+        var rows = [
+            Row(id: "ui.launch_settings.engine", symbol: "gearshape",
+                before: LaunchSettingsSheet.name(of: current.engine), after: LaunchSettingsSheet.name(of: proposed.engine)),
+            Row(id: "ui.launch_settings.translator", symbol: "cpu",
+                before: LaunchSettingsSheet.name(of: current.translator), after: LaunchSettingsSheet.name(of: proposed.translator)),
+            Row(id: "ui.launch_settings.backend", symbol: "display",
+                before: LaunchSettingsSheet.name(of: current.renderer),
+                after: LaunchSettingsSheet.name(of: proposed.renderer)),
+        ]
+        // Changing engines can also affect settings the player did not explicitly reset.
+        func toggle(_ key: String, _ symbol: String, _ before: Bool, _ after: Bool) {
+            guard before != after else { return }
+            rows.append(Row(id: key, symbol: symbol,
+                            before: L10n.string(before ? "ui.rating.enabled" : "ui.rating.disabled"),
+                            after: L10n.string(after ? "ui.rating.enabled" : "ui.rating.disabled")))
+        }
+        if before.renderPercent != after.renderPercent {
+            rows.append(Row(id: "ui.launch_settings.render_percent", symbol: "aspectratio",
+                            before: RenderPercent.name(of: before.renderPercent), after: RenderPercent.name(of: after.renderPercent)))
+        }
+        if current.frameCap != proposed.frameCap {
+            rows.append(Row(id: "ui.launch_settings.frame_cap", symbol: "speedometer",
+                            before: FrameCap.name(of: current.frameCap), after: FrameCap.name(of: proposed.frameCap)))
+        }
+        toggle("ui.launch_settings.ray_tracing", "rays", before.rayTracing, after.rayTracing)
+        toggle("ui.launch_settings.metalfx_spatial", "sparkles", before.metalfxSpatial, after.metalfxSpatial)
+        toggle("ui.launch_settings.low_latency", "bolt", before.lowLatency, after.lowLatency)
+        toggle("ui.launch_settings.emulate_modes", "rectangle.on.rectangle", before.emulateModes, after.emulateModes)
+        toggle("ui.launch_settings.game_mode", "gamecontroller", before.gameMode, after.gameMode)
+        return rows
+    }
+}
+
+struct LaunchProfileSheet: View {
+    let prompt: LaunchProfilePrompt
+    let gameName: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var saving = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            SheetHeader(title: L10n.string("ui.launch_settings.recommendation"), subtitle: gameName,
+                        symbol: "slider.horizontal.3", colors: TileColors.violet)
+            if let community = prompt.recommendation.community {
+                HStack(spacing: 6) {
+                    Label(L10n.string("ui.launch_settings.community_profile"), systemImage: "person.2.fill")
+                        .foregroundStyle(ObeliskStyle.accent)
+                    Spacer()
+                    Image(systemName: "star.fill").foregroundStyle(.orange)
+                    Text(verbatim: community.rating.formatted(.number.locale(L10n.locale).precision(.fractionLength(1))) + "/5")
+                    Text(verbatim: "·").foregroundStyle(.secondary)
+                    Text(L10n.string(community.count == 1 ? "ui.launch_settings.one_review" : "ui.launch_settings.reviews",
+                                     community.count))
+                        .foregroundStyle(.secondary)
+                }
+                .font(.callout.weight(.semibold))
+                .accessibilityElement(children: .combine)
+            }
+            ViewThatFits(in: .vertical) {
+                comparison
+                ScrollView { comparison }.frame(height: 300)
+            }
+            .frame(maxHeight: 320)
+            .fixedSize(horizontal: false, vertical: true)
+            if let error {
+                SheetNotice(kind: .failure, text: error)
+            } else {
+                Text(L10n.string("ui.rating.profile_detail"))
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 10) {
+                Spacer()
+                GlassCapsuleButton(title: L10n.string("ui.common.cancel"), size: .large,
+                                   identifier: "launch-profile-cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                AccentCapsuleButton(title: L10n.string("ui.rating.apply_profile"), systemImage: "checkmark",
+                                    size: .large, isBusy: saving, identifier: "launch-apply-recommendation") {
+                    apply()
+                }
+            }
+            .disabled(saving)
+        }
+        .padding(24)
+        .frame(width: 580)
+        .tint(ObeliskStyle.accent)
+        .interactiveDismissDisabled(saving)
+        .accessibilityIdentifier("launch-profile-sheet")
+    }
+
+    private func apply() {
+        guard !saving else { return }
+        saving = true
+        Task {
+            defer { saving = false }
+            do {
+                if try await prompt.apply() {
+                    dismiss()
+                } else {
+                    error = L10n.string("ui.rating.profile_unavailable")
+                }
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private var comparison: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Text(L10n.string("ui.launch_settings.setting"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(L10n.string("ui.launch_settings.current_profile")).frame(width: 134)
+                Color.clear.frame(width: 28, height: 1)
+                Text(L10n.string("ui.launch_settings.proposed_profile")).frame(width: 158)
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(.primary.opacity(0.035))
+            ForEach(prompt.recommendation.rows) { row in
+                Divider()
+                HStack(spacing: 0) {
+                    HStack(spacing: 9) {
+                        Image(systemName: row.symbol).frame(width: 18).foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        Text(L10n.string(row.id)).fontWeight(.medium)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(row.before).foregroundStyle(.secondary).frame(width: 134)
+                    Image(systemName: row.changed ? "arrow.right" : "equal")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(row.changed ? ObeliskStyle.accent : Color.secondary)
+                        .frame(width: 28)
+                    Text(row.after)
+                        .fontWeight(row.changed ? .semibold : .regular)
+                        .foregroundStyle(row.changed ? Color.primary : Color.secondary)
+                        .frame(width: 158)
+                }
+                .font(.system(size: 13))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(L10n.string(row.id))
+                .accessibilityValue(Text(verbatim: L10n.string("ui.launch_settings.current_profile") + " " + row.before
+                    + ", " + L10n.string("ui.launch_settings.proposed_profile") + " " + row.after))
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .background(alignment: .trailing) { ObeliskStyle.accent.opacity(0.09).frame(width: 174) }
+        .background(.primary.opacity(0.035))
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(.primary.opacity(0.1), lineWidth: 0.75) }
+    }
+}
+
 /// The launch settings of one installed Windows game, as its sheet shows
 /// them: read from Rust, and kept there at each change, one change at a time
 /// and each over the ones before it.
@@ -547,18 +717,6 @@ struct LaunchSettingsSheet: View {
         case .backend(let graphics): detail(of: graphics)
         case .compatibility: L10n.string("ui.launch_settings.graphics.compatibility_detail")
         }
-    }
-}
-
-/// What renders a game's Direct3D, as the GPU menu offers it: a graphics
-/// backend, or Wine's own Direct3D through OpenGL, which Rust keeps apart
-/// from the backend.
-enum GraphicsRenderer: Hashable {
-    case backend(LaunchGraphics)
-    case compatibility
-
-    init(_ settings: LaunchSettings) {
-        self = settings.compatibility ? .compatibility : .backend(settings.graphics)
     }
 }
 

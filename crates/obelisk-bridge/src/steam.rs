@@ -300,6 +300,9 @@ pub struct SteamGameDetails {
     pub both_builds: bool,
     pub windows_bytes: u64,
     pub macos_bytes: u64,
+    /// Steam's build number for the public branch, shared by both platforms.
+    #[uniffi(default = None)]
+    pub build_id: Option<u64>,
 }
 #[derive(uniffi::Object)]
 pub struct SteamSession {
@@ -530,6 +533,7 @@ impl SteamSession {
             both_builds: details.both_builds,
             windows_bytes: details.windows_bytes,
             macos_bytes: details.macos_bytes,
+            build_id: details.build_id,
         })
     }
 

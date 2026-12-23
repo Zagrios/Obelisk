@@ -337,11 +337,12 @@ pub fn of(
     locale: Option<&str>,
     display_rate: Option<u32>,
 ) -> View {
-    let profile = profile::of(game, install.folder());
+    let resolved = profile::resolve(game, install.folder());
     View::new(
         library,
         game,
-        &profile,
+        install,
+        &resolved,
         load(library, game, install),
         locale,
         display_rate,
@@ -353,6 +354,9 @@ pub fn of(
 /// launch on, for a player whose locale is `locale`, on a screen that
 /// refreshes at `display_rate`. No choice at all leaves no file. It reads the
 /// installation's folders for Easy Anti-Cheat, so it blocks on a slow disk.
+///
+/// # Errors
+/// Returns the filesystem error if the choices cannot be saved or cleared.
 pub fn choose(
     library: &Path,
     game: profile::Game<'_>,
@@ -361,13 +365,14 @@ pub fn choose(
     display_rate: Option<u32>,
     choices: Choices,
 ) -> std::io::Result<View> {
-    let profile = profile::of(game, install.folder());
-    let choices = pinned(game, install, choices).normalized(&profile);
+    let resolved = profile::resolve(game, install.folder());
+    let choices = pinned(game, install, choices).normalized(&resolved.profile);
     save(library, install, &choices)?;
     Ok(View::new(
         library,
         game,
-        &profile,
+        install,
+        &resolved,
         choices,
         locale,
         display_rate,
@@ -628,10 +633,7 @@ impl Choices {
             profile_arguments: profile.arguments.to_vec(),
             arguments_unless: profile.arguments_unless.to_vec(),
             hide_avx: profile.hide_avx && engine == Engine::Rosetta,
-            processes: profile
-                .processes
-                .filter(|_| engine == Engine::Rosetta)
-                .cloned(),
+            processes: profile.processes.and_then(|rules| rules.for_engine(engine)),
             arguments: crate::wine::command_line(self.arguments.as_deref().unwrap_or_default()),
             variables: profile.variables.clone(),
             dll_overrides: profile.dll_overrides.clone(),
@@ -651,6 +653,38 @@ impl Choices {
             self.metalfx_spatial && settings.takes(GraphicsOption::MetalFxSpatial);
         settings.low_latency = self.low_latency && settings.takes(GraphicsOption::LowLatency);
         settings
+    }
+
+    fn for_display(&self, profile: &Profile, display_rate: Option<u32>) -> Settings {
+        let mut settings = self.apply(profile);
+        settings.frame_cap = self
+            .frame_cap
+            .filter(|_| settings.takes(GraphicsOption::FrameCap))
+            .and_then(|cap| frame_cap(cap, display_rate));
+        settings
+    }
+
+    /// Preview only the reset the player can accept. Never copy their command line.
+    fn preview(
+        &self,
+        profile: &Profile,
+        current: &Settings,
+        display_rate: Option<u32>,
+    ) -> Option<Self> {
+        if current.engine == profile.engine
+            && current.graphics == profile.graphics
+            && !current.compatibility
+        {
+            return None;
+        }
+        let restored = Self {
+            engine: None,
+            graphics: None,
+            compatibility: false,
+            arguments: None,
+            ..*self
+        };
+        Some(restored.for_display(profile, display_rate).rating_options())
     }
 
     /// These choices without those `profile` already gives, or the chosen
@@ -786,6 +820,9 @@ pub fn remove(library: &Path, install: Install<'_>) -> std::io::Result<()> {
 pub struct View {
     pub settings: Settings,
     pub choices: Choices,
+    /// Effective controls after restoring a matching table entry's engine
+    /// and renderer. Generic defaults are not game recommendations.
+    pub recommended: Option<Choices>,
     /// Only a compatible installation can opt in to Mach9. A previous
     /// choice keeps its prefix if a Voile rollback takes the engine away.
     pub arm64_available: bool,
@@ -807,23 +844,25 @@ impl View {
     fn new(
         library: &Path,
         game: profile::Game<'_>,
-        profile: &Profile,
+        install: Install<'_>,
+        resolved: &profile::Resolution,
         choices: Choices,
         locale: Option<&str>,
         display_rate: Option<u32>,
     ) -> Self {
-        let mut settings = choices.apply(profile);
+        let profile = &resolved.profile;
+        let mut settings = choices.for_display(profile, display_rate);
+        let recommended = resolved
+            .recommendation(install.engine())
+            .and_then(|entry| choices.preview(entry, &settings, display_rate));
         settings.locale = locale.map(str::to_owned);
-        settings.frame_cap = choices
-            .frame_cap
-            .filter(|_| settings.takes(GraphicsOption::FrameCap))
-            .and_then(|cap| frame_cap(cap, display_rate));
         let language =
             locale.and_then(|locale| language_argument(game, &settings.arguments, locale));
         settings.profile_arguments.extend(language);
         Self {
             settings,
             choices,
+            recommended,
             arm64_available: !matches!(game, profile::Game::Xbox { .. })
                 && Engine::arm64_available(library),
             default_engine: profile.engine,

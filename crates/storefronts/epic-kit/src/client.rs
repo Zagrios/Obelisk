@@ -66,7 +66,7 @@ pub struct Game {
 }
 
 /// What a game's page adds to its library entry: the build it shows before
-/// any download, and its size.
+/// any download, its size and the versions Epic offers.
 #[derive(Clone, Debug, Default)]
 pub struct GameDetails {
     /// The Mac build, unless a download found that its game does not run
@@ -76,6 +76,10 @@ pub struct GameDetails {
     pub both_builds: bool,
     /// Unknown when Epic serves no manifest of the build.
     pub installation_bytes: Option<u64>,
+    /// Version Epic names for the live Mac build, when supplied.
+    pub macos_version: Option<String>,
+    /// Version Epic names for the live Windows build, when supplied.
+    pub windows_version: Option<String>,
 }
 
 pub struct Client {

@@ -120,6 +120,8 @@ impl From<client::GameDetails> for WebGameDetails {
             platform: details.platform.map(Into::into),
             both_builds: details.both_builds,
             installation_bytes: details.installation_bytes,
+            macos_version: details.macos_version,
+            windows_version: details.windows_version,
         }
     }
 }

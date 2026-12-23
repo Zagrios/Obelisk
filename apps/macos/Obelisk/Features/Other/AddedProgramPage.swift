@@ -10,6 +10,7 @@ struct AddedProgramPage: View {
     let program: AddedProgram
     @State private var appeared = false
     @State private var launchSettings: LaunchSettingsModel?
+    @State private var profilePrompt: LaunchProfilePrompt?
     /// What the file picker picks for, kept once it closes for its answer.
     @State private var importing = Importing.cover
     @State private var isImporting = false
@@ -21,6 +22,11 @@ struct AddedProgramPage: View {
     @Environment(\.storefrontBar) private var bar
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+
+    private var failedSession: String? {
+        guard launchSettings == nil, !isImporting, !renaming, !confirmsRemoval else { return nil }
+        return model.failedSession(for: program)
+    }
 
     /// What the file picker picks for.
     private enum Importing {
@@ -79,6 +85,15 @@ struct AddedProgramPage: View {
         .ignoresSafeArea(.container, edges: .top)
         .onAppear { appeared = true }
         .sheet(item: $launchSettings) { LaunchSettingsSheet(model: $0, gameName: program.title) }
+        .sheet(item: $profilePrompt) { LaunchProfileSheet(prompt: $0, gameName: program.title) }
+        .task(id: failedSession) {
+            guard let session = failedSession else {
+                profilePrompt = nil
+                return
+            }
+            let prompt = await model.recommendation(for: program, session: session)
+            if !Task.isCancelled, session == failedSession { profilePrompt = prompt }
+        }
         .fileImporter(isPresented: $isImporting, allowedContentTypes: importing.types) { result in
             guard case let .success(url) = result else { return }
             let importing = importing

@@ -92,6 +92,22 @@ impl Rule {
 }
 
 impl Processes {
+    /// Resolve the rules once, before the launch settings go to the supervisor.
+    /// Mach9 runs the Epic parent but lacks Wine's per-image overrides and
+    /// Agility SDK loader. A profile requiring that loader stays disabled.
+    pub(crate) fn for_engine(&self, engine: Engine) -> Option<Self> {
+        match engine {
+            Engine::Rosetta => Some(self.clone()),
+            Engine::Arm64 if self.agility_sdk.is_none() => Some(Self {
+                epic_parent: Some(self.epic_parent.clone()?),
+                epic_updater: self.epic_updater.clone(),
+                rules: Vec::new(),
+                agility_sdk: None,
+            }),
+            Engine::Arm64 | Engine::Linux => None,
+        }
+    }
+
     /// An older runtime may ignore simple switches and renderer preferences.
     /// The Epic parent and the Agility SDK loader must both be supported if requested.
     pub(crate) fn requires_support(&self) -> bool {

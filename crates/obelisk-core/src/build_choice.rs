@@ -38,11 +38,34 @@ pub struct Offered<B> {
     pub windows: Option<B>,
 }
 
+/// Publisher labels for the current builds. An unnamed build can still be available.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct VersionNames {
+    /// The Mac build's version, if supplied.
+    pub mac: Option<String>,
+    /// The Windows build's version, if supplied.
+    pub windows: Option<String>,
+}
+
 impl<B> Offered<B> {
     /// Whether the storefront offers both builds: the player then chooses
     /// between them on the game's page.
     pub fn both(&self) -> bool {
         self.mac.is_some() && self.windows.is_some()
+    }
+
+    /// Keeps the nonblank version names before [`BuildChoice::shown`] takes the builds.
+    #[must_use]
+    pub fn version_names(&self, name: impl Fn(&B) -> Option<&str>) -> VersionNames {
+        let label = |build: &B| {
+            let name = name(build)?.trim();
+            (!name.is_empty()).then(|| name.to_owned())
+        };
+        VersionNames {
+            mac: self.mac.as_ref().and_then(label),
+            windows: self.windows.as_ref().and_then(label),
+        }
     }
 }
 

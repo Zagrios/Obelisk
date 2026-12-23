@@ -1,15 +1,39 @@
 import AppKit
 import SwiftUI
 
-struct StorefrontSortOption: Identifiable {
+struct StorefrontMenuOption: Identifiable {
     let id: String
     let title: String
     let isSelected: Bool
     let action: @MainActor () -> Void
 }
 
-struct StorefrontSortPopover: View {
-    let options: [StorefrontSortOption]
+/// A choice anchored to its button, shared by library sorting and game builds.
+struct StorefrontMenuButton<Label: View>: View {
+    let identifier: String
+    let options: [StorefrontMenuOption]
+    var popoverSpacing: CGFloat = 0
+    @ViewBuilder let label: Label
+    @State private var isPresented = false
+
+    var body: some View {
+        Button { isPresented.toggle() } label: { label }
+            .obeliskButtonStyle(.plain)
+            .fixedSize()
+            // Move just the popover anchor clear of a caption below the button.
+            .padding(.bottom, popoverSpacing)
+            .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+                StorefrontMenuPopover(identifier: identifier, options: options) { isPresented = false }
+            }
+            .padding(.bottom, -popoverSpacing)
+            .disabled(options.isEmpty)
+            .accessibilityIdentifier("\(identifier)-menu")
+    }
+}
+
+struct StorefrontMenuPopover: View {
+    let identifier: String
+    let options: [StorefrontMenuOption]
     let dismiss: @MainActor () -> Void
     @FocusState private var focusedOption: String?
 
@@ -41,11 +65,11 @@ struct StorefrontSortPopover: View {
                 .onHover { if $0 { focusedOption = option.id } }
                 .accessibilityLabel(option.title)
                 .accessibilityAddTraits(option.isSelected ? .isSelected : [])
-                .accessibilityIdentifier("storefront-sort-option-\(option.id)")
+                .accessibilityIdentifier("\(identifier)-option-\(option.id)")
             }
         }
         .padding(6)
-        .frame(minWidth: 230)
+        .frame(minWidth: 230, maxWidth: 400)
         .fixedSize(horizontal: true, vertical: true)
         .onAppear { focusedOption = options.first(where: \.isSelected)?.id ?? options.first?.id }
         .onMoveCommand { direction in
@@ -60,7 +84,7 @@ struct StorefrontSortPopover: View {
         .onExitCommand(perform: dismiss)
     }
 
-    private func select(_ option: StorefrontSortOption) {
+    private func select(_ option: StorefrontMenuOption) {
         option.action()
         dismiss()
     }

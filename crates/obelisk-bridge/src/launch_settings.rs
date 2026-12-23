@@ -49,6 +49,9 @@ pub struct LaunchSettings {
     /// Every engine, with what it offers and how the game runs there
     /// without choices.
     pub engines: Vec<LaunchEngineOffer>,
+    /// Effective controls after restoring the game's matched profile, when different.
+    #[uniffi(default = None)]
+    pub recommended: Option<LaunchChoices>,
 }
 
 /// What the player changed; a missing choice follows Obelisk's defaults.
@@ -161,6 +164,7 @@ impl From<View> for LaunchSettings {
             game_mode: view.settings.game_mode,
             frame_cap: view.settings.frame_cap,
             choices: view.choices.into(),
+            recommended: view.recommended.map(Into::into),
             default_engine: view.default_engine.into(),
             engines: ENGINES
                 .iter()

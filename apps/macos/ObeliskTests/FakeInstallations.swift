@@ -98,9 +98,10 @@ final class FakeInstallations<Store: InstallationStorefront>: InstallationsBacke
         indicatorRequests += 1
         return indicators
     }
+    var settings: LaunchSettings?
     func launchSettings(_ receipt: InstallationReceipt<Store.GameID>) async throws -> LaunchSettings? {
         record(.launchSettings(receipt))
-        return nil
+        return settings
     }
     func setLaunchSettings(_ receipt: InstallationReceipt<Store.GameID>, choices: LaunchChoices) async throws
         -> LaunchSettings? {

@@ -149,6 +149,7 @@
 		D2893B03213F1CFAF6392429 /* SteamFriendsIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3FA71F3FFECA784DA34545D /* SteamFriendsIntegrationTests.swift */; };
 		D2B777736CACE64774C38376 /* AppModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B54E7E0E34135C2C899C048C /* AppModelTests.swift */; };
 		D3CAF4E1FB26BB124C96E756 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0CA12D60747EAF533BE9243 /* HomeView.swift */; };
+		D3D3A08655B7D980813230F8 /* LaunchProfiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABAA973C7600FF63A3488188 /* LaunchProfiles.swift */; };
 		D480D1588D7A4583845E7D27 /* StorefrontLibraryPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A9AB12C3E9C6FB88D650ED /* StorefrontLibraryPage.swift */; };
 		D5BF97F85976EEE31C65AB71 /* MarkdownTextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2678704B6E887A4E1BD40552 /* MarkdownTextTests.swift */; };
 		D79952394F300AACEEB217CD /* StorefrontSignInPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7ADEAD7043D166CF386F56F /* StorefrontSignInPage.swift */; };
@@ -320,6 +321,7 @@
 		A8B31EA27EBFCBF55111A574 /* EpicAuthorizationCallbackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpicAuthorizationCallbackTests.swift; sourceTree = "<group>"; };
 		A930A24645EC4CBF46A76D86 /* EpicFriendsPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpicFriendsPresentation.swift; sourceTree = "<group>"; };
 		AA69507A544E570B4E8A3620 /* AccountSlot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSlot.swift; sourceTree = "<group>"; };
+		ABAA973C7600FF63A3488188 /* LaunchProfiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchProfiles.swift; sourceTree = "<group>"; };
 		AC8F8335F19E94B8A9966344 /* SteamChatModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteamChatModel.swift; sourceTree = "<group>"; };
 		AEEB63EF32B787422D72070A /* AppUpdates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdates.swift; sourceTree = "<group>"; };
 		AF05267D89848A7C52EAEA8E /* WebAccountModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebAccountModelTests.swift; sourceTree = "<group>"; };
@@ -563,6 +565,7 @@
 				56059ED058F50CD3A3DF6AEF /* GitHubIssues.swift */,
 				F342192BE655D715D208BD7D /* GogModel.swift */,
 				EE0F686CB722D6757F5466EC /* LaunchHistory.swift */,
+				ABAA973C7600FF63A3488188 /* LaunchProfiles.swift */,
 				5D959CDD795E6B0BF162B9CF /* LibrarySection.swift */,
 				5FAD58E9A69D81F27F4AACB7 /* MacHardware.swift */,
 				4329F982BE8407C4E28417B8 /* OnlineStatusChoice.swift */,
@@ -1080,6 +1083,7 @@
 				88D9A2E026D696E0CA1AC075 /* KeychainStore.swift in Sources */,
 				A798CF83144BC714FCDD4B5E /* L10n.swift in Sources */,
 				8A561DE50DEE40B5C09DD513 /* LaunchHistory.swift in Sources */,
+				D3D3A08655B7D980813230F8 /* LaunchProfiles.swift in Sources */,
 				DBA1DB679CDE9D55614772DD /* LaunchSettingsSheet.swift in Sources */,
 				BC48D07DC3A0D7D5A473285C /* LibraryCoverCard.swift in Sources */,
 				C5753F5E5BF709B68E3C1EC9 /* LibraryGlassControls.swift in Sources */,

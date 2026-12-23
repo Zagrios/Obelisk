@@ -95,7 +95,7 @@ impl GameInfo {
 }
 
 /// What a game's page adds to its library entry: the build it shows before
-/// any download, and its size.
+/// any download, its size and the versions GOG offers.
 #[derive(Clone, Debug, Default)]
 pub struct GameDetails {
     /// The Mac build, unless a download found that its game does not run
@@ -105,6 +105,10 @@ pub struct GameDetails {
     pub both_builds: bool,
     /// Unknown when GOG serves no build Obelisk installs.
     pub installation_bytes: Option<u64>,
+    /// Publisher's version of the current Mac build, when supplied.
+    pub macos_version: Option<String>,
+    /// Publisher's version of the current Windows build, when supplied.
+    pub windows_version: Option<String>,
 }
 
 #[derive(Deserialize)]

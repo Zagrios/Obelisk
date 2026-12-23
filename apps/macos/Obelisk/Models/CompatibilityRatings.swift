@@ -186,6 +186,8 @@ struct RatedRun: Codable, Equatable {
 
     /// Keep the last vote if the player skips rating a new configuration.
     var ratingBeforeChange: Int?
+    /// Local only. The review sent to the server never contains a store account.
+    var player: String?
     var lastSubmittedRating: Int? { rating == 0 ? ratingBeforeChange : rating }
 
     var configuration: RatingConfiguration {
@@ -307,24 +309,7 @@ final class RatingProfile: Identifiable {
     private static func compare(_ configuration: RatingConfiguration, with current: LaunchSettings) -> Comparison? {
         guard let options = configuration.launchOptions,
               let engine = options.launchEngine, let graphics = options.launchGraphics,
-              let offer = current.engines.first(where: { $0.engine == engine }),
-              let backend = offer.graphics.first(where: { $0.graphics == graphics }),
-              !options.compatibility || offer.compatibility,
-              (1...100).contains(options.renderPercent), (25...400).contains(options.scrollPercent),
-              options.frameCap.map({ (1...1000).contains($0) }) ?? true else {
-            return nil
-        }
-
-        let supported = options.compatibility ? [] : backend.options
-        guard !options.metalfxSpatial || supported.contains(.metalFxSpatial),
-              !options.lowLatency || supported.contains(.lowLatency),
-              !options.emulateModes || offer.emulateModes,
-              options.frameCap == nil || supported.contains(.frameCap),
-              options.renderPercent == 100 || options.renderPercent >= (offer.lowestRenderPercent ?? 100),
-              options.gameMode || offer.gameMode else {
-            return nil
-        }
-
+              let supported = options.supportedOptions(on: current) else { return nil }
         // Preserve the display-rate choice if it already gives the requested cap.
         let cap = options.frameCap != nil && options.frameCap == current.frameCap
             ? current.choices.frameCap : options.frameCap
@@ -539,21 +524,34 @@ final class CompatibilityRatings {
         defaults.set(try? JSONEncoder().encode(run), forKey: run.game.key)
     }
 
+    func launchProfiles(for game: RatedGame, player: String) -> LaunchProfiles {
+        LaunchProfiles(defaults: defaults, game: game, player: player,
+                       community: CommunityReviews(chip: mac.chip, load: loadReviews))
+    }
+
     /// Save the session before prompting so dismissing the sheet counts as having been asked.
-    func finished(_ played: GamePlayed, id: String, title: String?, store: SessionStorefront) {
-        guard store != .added, let title, !title.isEmpty else { return }
+    func finished(_ played: GamePlayed, id: String, title: String?, store: SessionStorefront, player: String? = nil) {
+        guard store != .added else { return }
+        if let player, played.launchOptions.engine != nil, played.failure != nil {
+            let game = RatedGame(store: store, id: id, platform: .windows)
+            launchProfiles(for: game, player: player).record(played.launchOptions)
+        }
+        guard let title, !title.isEmpty else { return }
         let options = RatingOptions(played.launchOptions, profileArguments: played.profileArguments,
                                     customArguments: played.customArguments)
         guard options != nil || played.launchOptions.engine == nil else { return }
         let game = RatedGame(store: store, id: id, platform: options == nil ? .mac : .windows)
         let previous = lastRun(game)
         let recheckOneStar = previous?.lastSubmittedRating == 1 && previous?.obeliskVersion != obeliskVersion
-        let changed = previous == nil || previous?.options != options || previous?.voile != played.voile || recheckOneStar
+        let switchedPlayer = previous?.player != nil && previous?.player != player
+        let changed = previous == nil || previous?.options != options || previous?.voile != played.voile
+            || recheckOneStar || switchedPlayer
         let run = RatedRun(game: game, name: title, reviewId: previous?.reviewId ?? UUID(), options: options,
                            voile: played.voile, chip: mac.chip, macosVersion: mac.macOSVersion,
                            obeliskVersion: obeliskVersion, rating: changed ? 0 : previous?.rating ?? 0,
                            comment: changed ? nil : previous?.comment,
-                           ratingBeforeChange: changed ? previous?.lastSubmittedRating : previous?.ratingBeforeChange)
+                           ratingBeforeChange: changed ? previous?.lastSubmittedRating : previous?.ratingBeforeChange,
+                           player: player)
         if previous != run { remember(run) }
         guard changed, promptsEnabled else { return }
         if draft == nil && browsing == nil { draft = RatingDraft(run) }
@@ -611,6 +609,9 @@ final class CompatibilityRatings {
         do {
             let score = try await submit(review)
             guard score.isValid, score.game == run.game else { throw CompatibilityAPI.Failure.refused }
+            if run.rating == 1, let player = run.player, let controls = run.options?.profileControls {
+                launchProfiles(for: run.game, player: player).record(controls)
+            }
             scores[run.game] = score
             if recentList?.game == run.game { recentList = nil }
             confirmedAt[run.game] = .now

@@ -68,8 +68,8 @@ struct GameAction {
     let isCancellable: Bool
     /// Where the button shows, which changes how it shows a wait.
     let place: GameActionPlace
-    /// The build it acts on, of a game with both installed: a library card
-    /// has no switch, and names the build its button launches.
+    /// The platform to name on the button. A library card only names it
+    /// when both builds are installed.
     let build: GamePlatform?
     /// The game's Transfer, read only in the body of the view showing its
     /// progress, so a progress tick redraws that view alone.
@@ -121,9 +121,8 @@ struct GameActions<Store: InstallationStorefront> {
     private let queuedBuilds: [Store.GameID: GamePlatform]
     /// The version each of those Transfers installs.
     private let queuedVersions: [Store.GameID: GameVersion]
-    /// The game whose Transfer stopped in this run of Obelisk, its build
-    /// when it is known, and its version.
-    private let stopped: (game: Store.GameID, build: GamePlatform?, version: GameVersion?)?
+    /// The download under way or last interrupted, with its build once known.
+    private let lastDownload: (game: Store.GameID, build: GamePlatform?, version: GameVersion?)?
     /// The installations of each game whose download stopped before its receipt.
     private let incomplete: [Store.GameID: [Receipt]]
     private let isConnected: Bool
@@ -147,7 +146,7 @@ struct GameActions<Store: InstallationStorefront> {
         queuedBuilds = installations.queuedBuilds
         queuedVersions = installations.queuedVersions
         incomplete = Dictionary(grouping: installations.incompleteReceipts, by: \.gameID)
-        stopped = installations.resumableGame.map {
+        lastDownload = installations.resumableGame.map {
             ($0, installations.resumableBuild, installations.resumableVersion)
         }
         isConnected = installations.isConnected
@@ -170,8 +169,9 @@ struct GameActions<Store: InstallationStorefront> {
         let update = place == .page && receipt?.updateAvailable == true
         let ownSession = session?.game == game ? session : nil
         let isQueued = isQueued(selection)
+        let resumed = resumedBuild(for: selection)
         let kind = self.kind(of: game, session: ownSession, receipt: receipt, update: update,
-                             resumes: resumes(selection), isQueued: isQueued)
+                             resumes: resumed != nil, isQueued: isQueued)
         let installations = installations
         return GameAction(
             kind: kind,
@@ -181,7 +181,7 @@ struct GameActions<Store: InstallationStorefront> {
             isCancellable: cancellableSync == game || transferring == game || launching == game
                 || isQueued,
             place: place,
-            build: Set((receipts[game] ?? []).map(\.platform)).count > 1 ? receipt?.platform : nil,
+            build: build(for: kind, selection: selection, receipt: receipt, resumed: resumed),
             transfer: { installations.transfer(for: game) },
             stepFraction: {
                 guard installations.accountSession?.game == game else { return nil }
@@ -198,22 +198,53 @@ struct GameActions<Store: InstallationStorefront> {
         )
     }
 
-    /// Whether installing `selection` resumes a Transfer that stopped. On a
+    /// The page names the build it will launch or download. Launches and
+    /// updates follow the installation even before the storefront answers.
+    private func build(for kind: GameAction.Kind, selection: InstallationSelection<Store>,
+                       receipt: Receipt?, resumed: GamePlatform?) -> GamePlatform? {
+        let game = selection.game
+        if place == .library {
+            return Set((receipts[game] ?? []).map(\.platform)).count > 1 ? receipt?.platform : nil
+        }
+        switch kind {
+        case .download(.install):
+            return selection.offer != nil || selection.choosesBuild ? selection.platform : nil
+        case .launch, .download(.update):
+            return receipt?.platform
+        case .download(.resume):
+            return resumed
+        case .transferring(.files):
+            // Keep the page's choice while the store checks the Mac build,
+            // then follow the actual download if it switches to Windows.
+            guard let lastDownload, lastDownload.game == game else { return nil }
+            return lastDownload.build ?? selection.platform
+        case .queued:
+            // An automatic download in the queue has no platform yet.
+            return queuedBuilds[game]
+        default:
+            return nil
+        }
+    }
+
+    /// Which build installing `selection` would resume, if any. On a
     /// game's page, only one of the version shown does; of a game whose
     /// player chooses its build, only one of that build does, or one that
     /// stopped before its build was known.
-    private func resumes(_ selection: InstallationSelection<Store>) -> Bool {
+    private func resumedBuild(for selection: InstallationSelection<Store>) -> GamePlatform? {
         let game = selection.game
         let version = selection.version
         // A stopped Transfer whose version is not told is of the current one.
-        let stopped = stopped.flatMap { stopped in
+        let stopped = lastDownload.flatMap { stopped in
             stopped.game == game && (version == nil || (stopped.version ?? GameVersion()) == version) ? stopped : nil
         }
         let begun = (incomplete[game] ?? []).filter { version == nil || $0.version == version }
-        guard selection.choosesBuild else { return stopped != nil || !begun.isEmpty }
-        if begun.contains(where: { $0.platform == selection.platform }) { return true }
-        guard let stopped else { return false }
-        return stopped.build.map { $0 == selection.platform } ?? begun.isEmpty
+        guard selection.choosesBuild else {
+            return begun.first?.platform ?? stopped.map { $0.build ?? selection.platform }
+        }
+        if begun.contains(where: { $0.platform == selection.platform }) { return selection.platform }
+        guard let stopped else { return nil }
+        if let build = stopped.build { return build == selection.platform ? build : nil }
+        return begun.isEmpty ? selection.platform : nil
     }
 
     /// Whether a Transfer of `selection` waits in the queue. On a game's
