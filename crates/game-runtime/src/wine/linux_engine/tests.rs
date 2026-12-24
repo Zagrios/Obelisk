@@ -465,9 +465,9 @@ fn the_guest_home_leads_lsteamclient_to_the_runtime_s_linux_steamclient() {
     assert!(link.is_dir());
 }
 
-/// A runtime whose window server and render servers only listen, and whose
-/// engine records what it was asked to run into `engine.txt`. The window
-/// server records its arguments into `wsd.txt` before it listens.
+/// The servers record their arguments in `wsd.txt` and `server.txt` before
+/// listening. The engine checks the render socket in the guest's bind and
+/// records what it was asked to run in `engine.txt`.
 fn recording_runtime(root: &Path) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let runtime = root.join("runtime");
@@ -482,8 +482,14 @@ fn recording_runtime(root: &Path) -> PathBuf {
         r#"printf '%s\n' "$@" > "$OBELISK_TEST_ROOT/wsd.txt"
 exec /usr/bin/nc -lU "$2/wsd.sock""#,
     );
-    let server = r#"printf '%s\n' "$NPT_BACKEND $NPT_D3D12_LIBRARY_PATH" "$RENDER_SERVER_EXEC_PATH" "residency set ${DMN_RESIDENCY_SET-default}" "${DXMT_APP_NAME-unset}" "${DXMT_SHADER_CACHE_PATH-unset}" > "$OBELISK_TEST_ROOT/server.txt"
-exec /usr/bin/nc -lU "$4""#;
+    let server = r#"printf '%s\n' "$NPT_BACKEND $NPT_D3D12_LIBRARY_PATH" "$RENDER_SERVER_EXEC_PATH" \
+    "residency set ${DMN_RESIDENCY_SET-default}" "${DXMT_APP_NAME-unset}" "${DXMT_SHADER_CACHE_PATH-unset}" \
+    "$@" > "$OBELISK_TEST_ROOT/server.txt"
+while [ "$#" -gt 1 ]; do
+    [ "$1" = --socket-path ] && exec /usr/bin/nc -lU "$2"
+    shift
+done
+exit 2"#;
     script("graphics/bin/virgl_test_server", server);
     script("graphics/x86_64/bin/virgl_test_server", server);
     script(
@@ -496,7 +502,9 @@ exec /usr/bin/nc -lU "$4""#;
     );
     script(
         "engine/fexdarwin-run",
-        r#"{ printf '%s\n' "$FEXDARWIN_BIND" "files $(ulimit -S -n)"; printf '%s\n' "$@"; } > "$OBELISK_TEST_ROOT/engine.txt""#,
+        r#"sockets=${FEXDARWIN_BIND#*;/run/obelisk=}
+[ -S "${sockets%%;*}/vtest.sock" ] || exit 1
+{ printf '%s\n' "$FEXDARWIN_BIND" "files $(ulimit -S -n)"; printf '%s\n' "$@"; } > "$OBELISK_TEST_ROOT/engine.txt""#,
     );
     runtime
 }
@@ -754,6 +762,19 @@ fn the_guest_speaks_the_locale_its_launch_settings_carry_and_no_other() {
             .iter()
             .any(|name| name == "LC_ALL")
     );
+}
+
+#[test]
+fn the_launcher_enables_multiple_render_clients_on_both_backends() {
+    for backend in ["dxmt", "d3dmetal"] {
+        let (_directory, root) = installation();
+        let (_, server) = run_launcher(&root, &["--graphics", backend], &[]);
+
+        assert!(
+            server.lines().any(|arg| arg == "--multi-clients"),
+            "{backend}: {server}"
+        );
+    }
 }
 
 #[test]
