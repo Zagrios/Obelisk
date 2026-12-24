@@ -28,6 +28,17 @@
       "graphics": "D3DMetal"
     },
     {
+      "name": "ELDEN RING NIGHTREIGN",
+      "note": "Easy Anti-Cheat and Direct3D 12, as ELDEN RING's. It reads gamepads only through Steam Input, which Obelisk's Steam host has no controller service for: OBELISK_STEAM_INPUT=1 makes lsteamclient serve the gamepads Wine sees through XInput instead, which needs Voile v26.3.0-28.",
+      "steam": 2622380,
+      "engine": "Linux",
+      "graphics": "D3DMetal",
+      "variables": {
+        "OBELISK_STEAM_INPUT": "1"
+      },
+      "minimum_voile": "v26.3.0-28"
+    },
+    {
       "name": "Fall Guys",
       "note": "Easy Anti-Cheat, as Rocket League's, with its Linux support turned on. Unity renders it with Direct3D 11, through DXMT as Rocket League. Its publisher executable, RunFallGuys.exe, is a 32-bit .NET program that checks the Visual C++ runtimes and starts FallGuys_client.exe, a 32-bit EOS bootstrapper, and the engine's Wine only runs 64-bit programs: the game starts with the Easy Anti-Cheat bootstrapper those two would start, with the same arguments. Its sockets need Voile v26.3.0-16, whose Linux engine keeps their path MTU options, and its locked mouse the empty clip rectangle that release reads.",
       "epic": {

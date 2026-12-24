@@ -72,6 +72,18 @@ fn elden_ring_renders_through_d3dmetal_rocket_league_through_dxmt_and_others_thr
 }
 
 #[test]
+fn nightreign_runs_as_elden_ring_with_its_gamepads_served_through_steam_input() {
+    let profile = by_id(Game::Steam { app_id: 2622380 });
+    assert_eq!(profile.engine, Engine::Linux);
+    assert_eq!(profile.graphics, Graphics::D3DMetal);
+    assert_eq!(
+        profile.variables.get("OBELISK_STEAM_INPUT").map(String::as_str),
+        Some("1")
+    );
+    assert_eq!(profile.minimum_voile, Some("v26.3.0-28"));
+}
+
+#[test]
 fn gta_v_legacy_uses_dxmt_on_both_stores_and_the_direct3d_12_games_keep_d3dmetal() {
     for legacy in [
         Game::Steam { app_id: 271590 },
@@ -591,7 +603,7 @@ fn steam_defaults_do_not_match_another_store_or_a_similarly_named_program() {
             }
         );
     }
-    for app_id in [2694490, 238960, 244210, 374320, 2622380, 1888160, 976730] {
+    for app_id in [2694490, 238960, 244210, 374320, 1888160, 976730] {
         assert_eq!(
             by_id(Game::Steam { app_id }),
             Profile::default(),
