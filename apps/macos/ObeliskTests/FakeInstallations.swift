@@ -9,11 +9,16 @@ final class FakeInstallations<Store: InstallationStorefront>: InstallationsBacke
     enum Call: Equatable {
         case diagnostic(Bool)
         case install(GameOffer)
+        case installBuild(GameOffer, GamePlatform)
+        case installVersion(GameOffer, GamePlatform?, GameVersion)
         case update(InstallationReceipt<Store.GameID>)
         case cancel(Store.GameID)
         case checkUpdates
         case automaticUpdates(Bool)
+        case lists([Store.GameID])
         case launch(InstallationReceipt<Store.GameID>)
+        case launchSettings(InstallationReceipt<Store.GameID>)
+        case setLaunchSettings(InstallationReceipt<Store.GameID>, LaunchChoices)
         case join(InstallationReceipt<Store.GameID>, SteamGameInvite)
         case uninstall(InstallationReceipt<Store.GameID>)
         case discard(InstallationReceipt<Store.GameID>)
@@ -66,11 +71,15 @@ final class FakeInstallations<Store: InstallationStorefront>: InstallationsBacke
     }
 
     func setDiagnostic(_ running: Bool) { record(.diagnostic(running)) }
-    func install(_ offer: GameOffer) { record(.install(offer)) }
+    func install(_ offer: GameOffer, build: GamePlatform?, version: GameVersion) {
+        if !version.isCurrent { return record(.installVersion(offer, build, version)) }
+        record(build.map { .installBuild(offer, $0) } ?? .install(offer))
+    }
     func update(_ receipt: InstallationReceipt<Store.GameID>) { record(.update(receipt)) }
     func cancel(_ game: Store.GameID) { record(.cancel(game)) }
     func checkUpdates() { record(.checkUpdates) }
     func setAutomaticUpdates(_ enabled: Bool) { record(.automaticUpdates(enabled)) }
+    func lists(_ games: [Store.GameID]) { record(.lists(games)) }
     func launch(_ receipt: InstallationReceipt<Store.GameID>) { record(.launch(receipt)) }
     func join(_ receipt: InstallationReceipt<Store.GameID>, invite: SteamGameInvite) {
         record(.join(receipt, invite))
@@ -89,16 +98,23 @@ final class FakeInstallations<Store: InstallationStorefront>: InstallationsBacke
         indicatorRequests += 1
         return indicators
     }
-    func launchSettings(_ receipt: InstallationReceipt<Store.GameID>) async throws -> LaunchSettings? { nil }
+    var settings: LaunchSettings?
+    func launchSettings(_ receipt: InstallationReceipt<Store.GameID>) async throws -> LaunchSettings? {
+        record(.launchSettings(receipt))
+        return settings
+    }
     func setLaunchSettings(_ receipt: InstallationReceipt<Store.GameID>, choices: LaunchChoices) async throws
-        -> LaunchSettings? { nil }
+        -> LaunchSettings? {
+        record(.setLaunchSettings(receipt, choices))
+        return nil
+    }
 
     /// The actions Swift forwarded, without diagnostics or update settings
     /// and checks.
     var actions: [Call] {
         calls.filter {
             switch $0 {
-            case .diagnostic, .checkUpdates, .automaticUpdates: false
+            case .diagnostic, .checkUpdates, .automaticUpdates, .lists: false
             default: true
             }
         }
@@ -205,6 +221,7 @@ extension WebAccountModel {
 
 extension CloudIndicator {
     static let neverSynced = CloudIndicator(state: .neverSynced, gameSession: false, syncedAt: nil,
+                                            uploadedAt: nil, failureKey: nil,
                                             pendingUpload: false, installationRemoved: false)
 }
 
@@ -216,15 +233,26 @@ final class InstallationsFixture {
     let installations: SteamInstallations
     private(set) var backend = FakeInstallations<SteamGames>()
     private(set) var reported: [String] = []
+    /// The games whose Transfer the installations told failed.
+    private(set) var failedTransfers: [UInt32] = []
     private let installed: Bool
+    /// The preferences of this fixture alone.
+    private let suite = "ObeliskTests.Installations.\(UUID().uuidString)"
+    private let defaults: UserDefaults
 
     init(installed: Bool = true, quitting: FakeQuitting = FakeQuitting()) {
         self.installed = installed
         sessions = SteamGameSessions(quitting: quitting.quitting)
         receipt = .steam(appId: 620, name: "Portal 2", directory: "/fixture/Games/Steam/steam-620-macos",
                          platform: .mac, totalBytes: 100)
-        installations = SteamInstallations(sessions: sessions, cloud: SteamCloudModel(sessions: sessions))
+        defaults = UserDefaults(suiteName: suite)!
+        installations = SteamInstallations(sessions: sessions, cloud: SteamCloudModel(sessions: sessions),
+                                           defaults: defaults)
     }
+
+    /// Ends the preferences a test wrote: only a launch of one of two
+    /// installed builds writes any.
+    func finish() { defaults.removePersistentDomain(forName: suite) }
 
     /// What Steam offers to install of Portal 2; Steam picks its build as
     /// the Transfer starts.
@@ -245,7 +273,8 @@ final class InstallationsFixture {
         backend = FakeInstallations(receipts: installed ? [receipt] : [])
         installations.connect(account: 42, backend: backend, port: InstallationPort(
             report: { [unowned self] error in if let error { reported.append(SteamModel.message(error)) } },
-            warn: { _ in }
+            warn: { _ in },
+            transferFailed: { [unowned self] in failedTransfers.append($0) }
         ))
         return installations
     }

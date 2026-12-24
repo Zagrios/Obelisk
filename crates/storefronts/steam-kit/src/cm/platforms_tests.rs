@@ -322,7 +322,7 @@ fn withheld(id: u32) -> proto::ProductInfo {
 }
 
 #[tokio::test]
-async fn library_adds_the_free_games_owned_games_leave_out() {
+async fn library_adds_the_free_and_family_lent_games_owned_games_leave_out() {
     const ACCOUNT: u32 = 76_561_198_000_000_000_u64 as u32;
     const BORROWED: u32 = 0x4000;
     let (client, mut server, _) = fixture().await;
@@ -335,7 +335,7 @@ async fn library_adds_the_free_games_owned_games_leave_out() {
                 time_created: 1_700_000_000,
                 ..Default::default()
             },
-            // A family member lends app 400.
+            // A family member lends apps 400 and 401.
             proto::License {
                 package_id: 2,
                 owner_id: ACCOUNT + 1,
@@ -359,7 +359,10 @@ async fn library_adds_the_free_games_owned_games_leave_out() {
         server.reply(&owned, SERVICE_RESPONSE, &response).await;
         let packages = server.request(PRODUCT_REQUEST).await;
         let response = proto::ProductResponse {
-            packages: vec![package(1, &[620, 730, 731, 732, 733]), package(2, &[400])],
+            packages: vec![
+                package(1, &[620, 730, 731, 732, 733]),
+                package(2, &[400, 401]),
+            ],
             ..Default::default()
         };
         server.reply(&packages, PRODUCT_RESPONSE, &response).await;
@@ -376,15 +379,18 @@ async fn library_adds_the_free_games_owned_games_leave_out() {
                 ),
                 // Steam withholds this one's metadata from the account.
                 withheld(733),
+                app(400, r#""name" "Stardew Valley" "type" "Game""#),
+                // Its publisher keeps it from the family's libraries.
+                app(401, r#""name" "Kept Home" "type" "Game" "exfgls" "1""#),
             ],
             ..Default::default()
         };
-        respond_batch(&mut server, &[730, 731, 732, 733], apps).await;
+        respond_batch(&mut server, &[400, 401, 730, 731, 732, 733], apps).await;
     };
     let (games, ()) = tokio::join!(client.games(), answer);
     let games = games.unwrap();
     let names: Vec<_> = games.iter().map(|game| game.name.as_str()).collect();
-    assert_eq!(names, ["Portal 2", "Counter-Strike 2"]);
+    assert_eq!(names, ["Portal 2", "Counter-Strike 2", "Stardew Valley"]);
     assert_eq!(games[1].icon_hash, "cs2");
     // The licenses this load read date the games without asking Steam again.
     assert_eq!(
@@ -575,4 +581,58 @@ async fn library_asks_steam_for_every_owned_game_field() {
         game.record["content_descriptorids"],
         serde_json::json!([2, 5])
     );
+}
+
+#[tokio::test]
+async fn a_silent_owned_games_request_can_be_answered_by_either_read_without_reconnecting() {
+    for late_first in [false, true] {
+        let (connection, mut server) = test_server::connection(76_561_198_000_000_000, true).await;
+        let steam = async {
+            let first = server.request(SERVICE_REQUEST).await;
+            tokio::time::pause();
+            tokio::time::advance(IO_TIMEOUT + Duration::from_millis(10)).await;
+            tokio::time::resume();
+            let second = server.request(SERVICE_REQUEST).await;
+            assert_eq!(
+                first.header.target_name.as_deref(),
+                Some("Player.GetOwnedGames#1")
+            );
+            assert_eq!(first.header.target_name, second.header.target_name);
+            assert_eq!(first.body, second.body);
+            assert_ne!(first.header.job_source, second.header.job_source);
+            let accepted = if late_first { &first } else { &second };
+            server
+                .reply(
+                    accepted,
+                    SERVICE_RESPONSE,
+                    &proto::OwnedGamesResponse::default(),
+                )
+                .await;
+        };
+        let (games, ()) = tokio::join!(connection.owned_games(), steam);
+        assert!(games.unwrap().is_empty());
+        assert!(server.quiet().await);
+    }
+}
+
+#[tokio::test]
+async fn a_rejected_library_request_is_never_replayed() {
+    let (connection, mut server) = test_server::connection(76_561_198_000_000_000, true).await;
+    let steam = async {
+        let first = server.request(SERVICE_REQUEST).await;
+        server
+            .send(
+                SERVICE_RESPONSE,
+                proto::Header {
+                    job_target: first.header.job_source,
+                    result: Some(15),
+                    ..Default::default()
+                },
+                &[],
+            )
+            .await;
+    };
+    let (games, ()) = tokio::join!(connection.owned_games(), steam);
+    assert!(matches!(games, Err(CmError::Rejected { result: 15, .. })));
+    assert!(server.quiet().await);
 }

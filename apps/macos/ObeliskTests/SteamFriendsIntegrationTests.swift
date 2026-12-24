@@ -5,6 +5,101 @@ import XCTest
 @testable import Obelisk
 
 final class SteamFriendsIntegrationTests: XCTestCase {
+    func testOnlyReturningFromAnObservedOutageTriggersRecovery() {
+        var path = NetworkPath.Availability()
+        XCTAssertFalse(path.returned(online: true))
+        XCTAssertFalse(path.returned(online: true))
+        XCTAssertFalse(path.returned(online: false))
+        XCTAssertFalse(path.returned(online: false))
+        XCTAssertTrue(path.returned(online: true))
+        XCTAssertFalse(path.returned(online: true))
+    }
+
+    @MainActor
+    func testNetworkReturnRestartsOnlyAnExhaustedSessionOnce() async throws {
+        let session = FriendsBridgeTestSession(hydrated: true)
+        let model = friendsTestModel(session: session)
+        await model.start()
+        defer { model.signOut() }
+        await session.settle()
+        NotificationCenter.default.post(name: NetworkPath.restored, object: nil)
+        await Task.yield()
+        XCTAssertEqual(session.reconnectRequests, 0)
+        session.fixture.disconnect(authenticationRequired: false)
+        await session.settle()
+        session.fixture.unreachable()
+        await session.settle()
+        NotificationCenter.default.post(name: NetworkPath.restored, object: nil)
+        NotificationCenter.default.post(name: NetworkPath.restored, object: nil)
+        try await eventually { session.reconnectRequests >= 1 }
+        await session.settle()
+        XCTAssertEqual(session.reconnectRequests, 1)
+        session.fixture.disconnect(authenticationRequired: true)
+        await session.settle()
+        NotificationCenter.default.post(name: NetworkPath.restored, object: nil)
+        await Task.yield()
+        XCTAssertEqual(session.reconnectRequests, 1)
+        XCTAssertEqual(model.friends?.connection, .authenticationRequired)
+    }
+
+    @MainActor
+    func testAnOfflineSavedSessionRestoresWhenTheNetworkReturns() async throws {
+        let connections = FriendsTestConnections()
+        let model = friendsTestModel(connect: { try await connections.connect($0) })
+        let start = Task { await model.start(signIn: false) }
+        await connections.waitForRequest(1)
+        await connections.fail(1, error: SteamError.Failure(reason: "backend.steam.cm.timeout"))
+        await start.value
+        XCTAssertFalse(model.isConnected)
+        NotificationCenter.default.post(name: NetworkPath.restored, object: nil)
+        try await eventually { model.isConnecting }
+        await connections.waitForRequest(2)
+        await connections.release(2, session: FriendsBridgeTestSession(hydrated: true))
+        try await eventually { model.isConnected }
+        XCTAssertNil(model.errorMessage)
+        model.signOut()
+        NotificationCenter.default.post(name: NetworkPath.restored, object: nil)
+        await Task.yield()
+        XCTAssertFalse(model.isConnecting)
+    }
+
+    @MainActor
+    func testNetworkReturnsBeforeTheOldConnectionTimesOut() async throws {
+        let connections = FriendsTestConnections()
+        let model = friendsTestModel(connect: { try await connections.connect($0) })
+        let start = Task { await model.start(signIn: false) }
+        defer { model.signOut() }
+        await connections.waitForRequest(1)
+        NotificationCenter.default.post(name: NetworkPath.restored, object: nil)
+        await Task.yield()
+        await connections.fail(1, error: SteamError.Failure(reason: "backend.steam.cm.timeout"))
+        try await eventually { await connections.attempts == 2 }
+        await connections.release(2, session: FriendsBridgeTestSession(hydrated: true))
+        await start.value
+        try await eventually { model.isConnected }
+        XCTAssertNil(model.errorMessage)
+    }
+
+    @MainActor
+    func testReturningNetworkRetriesAnInterruptedLibraryReadAndClearsItsError() async throws {
+        let first = FriendsTestLibraryRequest()
+        let session = FriendsBridgeTestSession(hydrated: true, games: { try await first.request() })
+        let model = friendsTestModel(session: session)
+        defer { model.signOut() }
+        let start = Task { await model.start() }
+        await first.waitUntilRequested()
+        let game = SteamGame(appId: 620, name: "Portal 2", iconHash: "", lastPlayed: 0, playtimeMinutes: 0)
+        session.loadGames = { [game] }
+        NotificationCenter.default.post(name: NetworkPath.restored, object: nil)
+        await Task.yield()
+        await first.reject(SteamError.Failure(reason: "backend.steam.cm.timeout"))
+        await start.value
+        try await eventually { model.library.games.first?.appId == 620 }
+        XCTAssertNil(model.errorMessage)
+        XCTAssertFalse(model.isLoadingGames)
+        XCTAssertEqual(session.reconnectRequests, 0)
+    }
+
     @MainActor
     func testWireEventsCrossRustBridgeAndUpdateClosedPanelWithoutPolling() async throws {
         let session = FriendsBridgeTestSession()
@@ -291,7 +386,7 @@ final class SteamFriendsIntegrationTests: XCTestCase {
         let attempt = SteamConnectionAttempt()
         attempt.cancel()
         do {
-            _ = try await attempt.connect(credentials: SteamCredentials(accountName: "fixture", steamId: 1, refreshToken: "unused"), library: nil)
+            _ = try await attempt.connect(credentials: SteamCredentials(accountName: "fixture", steamId: 1, refreshToken: "unused"), library: nil, status: .online)
             XCTFail("Cancelled connection unexpectedly succeeded")
         } catch {
             guard case SteamError.Cancelled = error else { return XCTFail("Unexpected error: \(error)") }
@@ -307,7 +402,8 @@ func friendsTestModel(
     installations: SteamModel.MakeInstallations? = nil,
     gameSessions: SteamGameSessions = .shared,
     chat: SteamChatModel? = nil,
-    webCookies: @escaping @Sendable (any SteamSessionProtocol) async throws -> [SteamWebCookie] = { _ in [] }
+    webCookies: @escaping @Sendable (any SteamSessionProtocol) async throws -> [SteamWebCookie] = { _ in [] },
+    onlineStatus: OnlineStatusChoice? = nil
 ) -> SteamModel {
     SteamModel(
         directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString),
@@ -318,7 +414,8 @@ func friendsTestModel(
         beginLogin: offlineLogin,
         gameSessions: gameSessions,
         installations: installations,
-        chat: chat ?? SteamChatModel(isApplicationActive: false)
+        chat: chat ?? SteamChatModel(isApplicationActive: false),
+        onlineStatus: onlineStatus ?? OnlineStatusChoice(storeID: "steam", defaults: isolatedDefaults())
     )
 }
 
@@ -432,6 +529,7 @@ private actor FriendsTestConnections {
     private var pending: [Int: CheckedContinuation<any SteamSessionProtocol, any Error>] = [:]
     private let requests = FriendsTestSignals<Int>()
     private var count = 0
+    var attempts: Int { count }
     func connect(_ credentials: SteamCredentials) async throws -> any SteamSessionProtocol {
         count += 1
         let number = count
@@ -443,6 +541,9 @@ private actor FriendsTestConnections {
     func waitForRequest(_ number: Int) async { await requests.wait(number) }
     func release(_ number: Int, session: any SteamSessionProtocol) {
         pending.removeValue(forKey: number)?.resume(returning: session)
+    }
+    func fail(_ number: Int, error: SteamError) {
+        pending.removeValue(forKey: number)?.resume(throwing: error)
     }
 }
 
@@ -459,8 +560,8 @@ private actor FriendsTestLibraryRequest {
 
     func waitUntilRequested() async { await requested.wait("requested") }
 
-    func reject() {
-        continuation?.resume(throwing: FriendsTestFailure.unexpected)
+    func reject(_ error: any Error = FriendsTestFailure.unexpected) {
+        continuation?.resume(throwing: error)
         continuation = nil
     }
 }

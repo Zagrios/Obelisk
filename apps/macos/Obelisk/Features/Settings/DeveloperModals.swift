@@ -36,15 +36,15 @@ struct DeveloperModal: Identifiable {
                 symbol: "arrow.triangle.branch",
                 variants: [
                     Variant("Steam") {
-                        $0.cloudConflict(storefront: "steam", title: SteamGames.cloudTitle,
+                        $0.cloudConflict(.steam, title: SteamGames.cloudTitle,
                                          message: "backend.steam.cloud.conflict")
                     },
                     Variant("Epic Games") {
-                        $0.cloudConflict(storefront: "epic", title: EpicGames.cloudTitle,
+                        $0.cloudConflict(.epic, title: EpicGames.cloudTitle,
                                          message: "backend.epic.cloud_conflict")
                     },
                     Variant("Working") {
-                        $0.cloudConflict(storefront: "steam", title: SteamGames.cloudTitle,
+                        $0.cloudConflict(.steam, title: SteamGames.cloudTitle,
                                          message: "backend.steam.cloud.conflict", busy: true)
                     },
                 ]),
@@ -54,19 +54,19 @@ struct DeveloperModal: Identifiable {
                 symbol: "icloud.slash",
                 variants: [
                     Variant("Steam") {
-                        $0.cloudFailure(storefront: "steam", title: SteamGames.cloudTitle,
+                        $0.cloudFailure(.steam, title: SteamGames.cloudTitle,
                                         message: "backend.steam.cloud.unsupported")
                     },
                     Variant("Epic Games") {
-                        $0.cloudFailure(storefront: "epic", title: EpicGames.cloudTitle,
+                        $0.cloudFailure(.epic, title: EpicGames.cloudTitle,
                                         message: "backend.epic.cloud.failed")
                     },
                     Variant("No Launch anyway") {
-                        $0.cloudFailure(storefront: "steam", title: SteamGames.cloudTitle,
+                        $0.cloudFailure(.steam, title: SteamGames.cloudTitle,
                                         message: "backend.steam.cloud.network", canLaunchAnyway: false)
                     },
                     Variant("Working") {
-                        $0.cloudFailure(storefront: "steam", title: SteamGames.cloudTitle,
+                        $0.cloudFailure(.steam, title: SteamGames.cloudTitle,
                                         message: "backend.steam.cloud.network", busy: true)
                     },
                 ]),
@@ -98,11 +98,52 @@ struct DeveloperModal: Identifiable {
                     Variant("Too many reports") { $0.bugReport(.app, answer: 429) },
                 ]),
             DeveloperModal(
+                id: "compatibility", title: "Compatibility rating",
+                detail: "After a game or from its page. Send simulates a response without contacting the site.",
+                symbol: "star.fill",
+                variants: [
+                    Variant("Ratings list") { $0.ratingList() },
+                    Variant("Windows") { $0.compatibility() },
+                    Variant("Mac") { $0.compatibility(native: true) },
+                    Variant("Send fails") { $0.compatibility(fails: true) },
+                ]),
+            DeveloperModal(
+                id: "support", title: "Support Obelisk",
+                detail: "Over the whole window, by itself the third time Obelisk starts, and from the top of "
+                    + "Settings. Opens the real pages and copies the real link; the counts are made up.",
+                symbol: "heart.fill",
+                variants: [
+                    Variant("Counts") { $0.support(stars: 1284, members: 2410) },
+                    Variant("No count") { $0.support(stars: nil, members: nil) },
+                ]),
+            DeveloperModal(
                 id: "launch-settings", title: "Launch Settings",
                 detail: "From a Windows game's management menu.",
                 symbol: "slider.horizontal.3",
                 variants: [
                     Variant("Loaded") { $0.launchSettings { DeveloperModals.launchSettings() } },
+                    Variant("MetalFX upscaling") {
+                        $0.launchSettings {
+                            DeveloperModals.launchSettings(LaunchChoices(graphics: .dxmt, metalfxSpatial: true))
+                        }
+                    },
+                    Variant("Low input delay") {
+                        $0.launchSettings {
+                            DeveloperModals.launchSettings(LaunchChoices(engine: .linux, lowLatency: true))
+                        }
+                    },
+                    Variant("Emulated display modes") {
+                        $0.launchSettings { DeveloperModals.launchSettings(LaunchChoices(emulateModes: true)) }
+                    },
+                    Variant("Scroll speed") {
+                        $0.launchSettings { DeveloperModals.launchSettings(LaunchChoices(scrollPercent: 200)) }
+                    },
+                    Variant("Frame cap") {
+                        $0.launchSettings { DeveloperModals.launchSettings(LaunchChoices(frameCap: 60)) }
+                    },
+                    Variant("Compatibility mode") {
+                        $0.launchSettings { DeveloperModals.launchSettings(LaunchChoices(compatibility: true)) }
+                    },
                     Variant("Loading") {
                         $0.launchSettings {
                             try await Task.sleep(for: .seconds(3600))
@@ -111,6 +152,27 @@ struct DeveloperModal: Identifiable {
                     },
                     Variant("Not loaded") {
                         $0.launchSettings { throw DeveloperModalFailure("The game's launch settings could not be read.") }
+                    },
+                ]),
+            DeveloperModal(
+                id: "game-versions", title: "Versions",
+                detail: "From the gear beside a game's Download button, or the + card over its artwork.",
+                symbol: "square.stack.3d.up",
+                variants: [
+                    Variant("Steam branches") {
+                        $0.versions(DeveloperModals.steamVersions, installed: [GameVersion()])
+                    },
+                    Variant("GOG builds") {
+                        $0.versions(DeveloperModals.gogVersions, installed: [GameVersion(branch: "Next-gen")])
+                    },
+                    Variant("Current only") {
+                        $0.versions(Array(DeveloperModals.steamVersions.prefix(1)), installed: [])
+                    },
+                    Variant("Loading") {
+                        $0.versions { try await Task.sleep(for: .seconds(3600)); return [] }
+                    },
+                    Variant("Not loaded") {
+                        $0.versions { throw DeveloperModalFailure("Steam did not answer.") }
                     },
                 ]),
             DeveloperModal(
@@ -145,12 +207,40 @@ struct DeveloperModal: Identifiable {
                 symbol: "bag.fill",
                 variants: [
                     Variant("Steam") {
-                        $0.store("steam", title: L10n.string("ui.store.steam"), url: "https://store.steampowered.com/")
+                        $0.store(.steam, url: "https://store.steampowered.com/")
                     },
                     Variant("Epic Games") {
-                        $0.store("epic", title: L10n.string("ui.store.epic"), url: EpicGames.storeURL.absoluteString)
+                        $0.store(.epic, url: EpicGames.storeURL.absoluteString)
                     },
-                    Variant("GOG") { $0.store("gog", title: L10n.string("ui.store.gog"), url: "https://www.gog.com/") },
+                    Variant("GOG") { $0.store(.gog, url: "https://www.gog.com/") },
+                    Variant("Xbox") { $0.store(.xbox, url: XboxGames.storeURL.absoluteString) },
+                ]),
+            DeveloperModal(
+                id: "add-program", title: "Add a program",
+                detail: "From the Other section's + button, once the player picked a file. Adds nothing here.",
+                symbol: "plus.app",
+                variants: [
+                    Variant("Windows program") {
+                        $0.addProgram("osu!.exe", AddedPick(title: "osu!", form: .program(installer: false)))
+                    },
+                    Variant("Installer") {
+                        $0.addProgram("setup.exe", AddedPick(title: "setup", form: .program(installer: true)))
+                    },
+                    Variant("Windows Installer package") {
+                        $0.addProgram("7z2409-x64.msi", AddedPick(title: "7-Zip 24.09 (x64 edition)", form: .package))
+                    },
+                    Variant("Mac application") {
+                        $0.addProgram("Balatro.app", AddedPick(title: "Balatro", form: .application))
+                    },
+                    Variant("ARM program") {
+                        $0.addProgram("game-arm64.exe") { throw DeveloperModals.failure("backend.added.arm") }
+                    },
+                    Variant("Reading") {
+                        $0.addProgram("game.exe") {
+                            try await Task.sleep(for: .seconds(3600))
+                            throw CancellationError()
+                        }
+                    },
                 ]),
             DeveloperModal(
                 id: "games-folder", title: "Games folder",
@@ -219,20 +309,20 @@ final class DeveloperModals {
         sheet = Sheet { AnyView(content($0)) }
     }
 
-    func cloudConflict(storefront: String, title: String, message: String, busy: Bool = false) {
+    func cloudConflict(_ section: LibrarySection, title: String, message: String, busy: Bool = false) {
         present { close in
             SteamCloudPromptView(title: "\(title) · \(Self.gameName)", message: message, busy: busy,
-                                 onCancel: close, onChooseLocal: close, onChooseCloud: close, storefront: storefront)
+                                 onCancel: close, onChooseLocal: close, onChooseCloud: close, storefront: section.rawValue)
                 .interactiveDismissDisabled()
         }
     }
 
-    func cloudFailure(storefront: String, title: String, message: String, busy: Bool = false,
+    func cloudFailure(_ section: LibrarySection, title: String, message: String, busy: Bool = false,
                       canLaunchAnyway: Bool = true) {
         present { close in
             SteamCloudFailureView(title: "\(title) · \(Self.gameName)", message: message, busy: busy,
                                   canLaunchAnyway: canLaunchAnyway, onRetry: close, onCancel: close,
-                                  onLaunchAnyway: close, storefront: storefront)
+                                  onLaunchAnyway: close, storefront: section.rawValue)
         }
     }
 
@@ -292,13 +382,17 @@ final class DeveloperModals {
     /// `answer` is the HTTP status getobelisk.app answers with: 201 gives the
     /// report a code, 429 turns away more reports, anything else fails.
     func bugReport(_ subject: BugReportSubject, answer: Int) {
-        let model = BugReportModel(subject: subject, sources: Self.bugReportSources()) { request in
+        let model = Self.makeReport(subject, answer: answer)
+        present { close in BugReportSheet(model: model, close: close) }
+    }
+
+    static func makeReport(_ subject: BugReportSubject, answer: Int) -> BugReportModel {
+        BugReportModel(subject: subject, sources: bugReportSources()) { request in
             try await Task.sleep(for: .seconds(1.5))
             let response = HTTPURLResponse(url: request.url ?? BugReportPayload.endpoint, statusCode: answer,
                                            httpVersion: nil, headerFields: nil)
             return (Data(#"{"code":"K7F3-9QX2"}"#.utf8), response ?? URLResponse())
         }
-        present { close in BugReportSheet(model: model, close: close) }
     }
 
     /// A few made-up diagnostics, which the report lists: a game's logs and
@@ -321,6 +415,73 @@ final class DeveloperModals {
                                 voile: { nil })
     }
 
+    func ratingList() {
+        let game = RatedGame(store: .steam, id: Self.gameID, platform: .windows)
+        let choices = LaunchChoices(engine: .linux, graphics: .dxmt, rayTracing: false, renderPercent: 75,
+                                    lowLatency: true, scrollPercent: 100, gameMode: true, frameCap: 60)
+        let options = RatingOptions(choices, customArguments: ["-dx11", "-novid"])
+        let alternative = RatingOptions(LaunchChoices(engine: .rosetta, graphics: .d3dMetal, rayTracing: false,
+                                                      renderPercent: 100, scrollPercent: 100, gameMode: true),
+                                        customArguments: ["-windowed"])
+        guard let defaults = UserDefaults(suiteName: "obelisk.developer.ratingList") else { return }
+        let ratings = CompatibilityRatings(defaults: defaults, load: {
+            [CompatibilityScore(game: game, slug: "elden-ring", rating: 4, count: 3)]
+        }, loadReviews: { _, _ in
+            let reviews = [("Apple M4 Pro", "Smooth even in busy areas."), ("Apple M3", nil),
+                           ("Apple M1", "Some stutter when entering a new area.")]
+            return RatingPage(reviews: reviews.enumerated().map { index, item in
+                let config = RatingConfiguration(chip: item.0, launchOptions: index == 0 ? options : alternative,
+                                                 macosVersion: "27.0", obeliskVersion: "0.6.5", voileVersion: "v26.3.0-13")
+                return PlayerRating(rating: 5 - index, comment: item.1,
+                                    receivedAt: Date.now.timeIntervalSince1970 - Double(index * 86400),
+                                    configuration: config)
+            }, next: nil)
+        })
+        ratings.refresh()
+        var local = choices
+        local.arguments = "-dx11 -novid"
+        let installation = RatingInstallation(load: { Self.launchSettings(local) }, save: {
+            local = $0
+            return Self.launchSettings(local)
+        })
+        ratings.showReviews(game, name: Self.gameName, installation: installation)
+        guard let list = ratings.browsing else { return }
+        present { close in
+            RatingListSheet(ratings: ratings, list: list)
+                .onChange(of: ratings.browsing == nil) { _, dismissed in if dismissed { close() } }
+        }
+    }
+
+    func compatibility(native: Bool = false, fails: Bool = false) {
+        let suite = "obelisk.developer.ratings"
+        guard let defaults = UserDefaults(suiteName: suite) else { return }
+        defaults.removePersistentDomain(forName: suite)
+        let ratings = CompatibilityRatings(defaults: defaults, load: { [] }, submit: { review in
+            try await Task.sleep(for: .seconds(1))
+            if fails { throw CompatibilityAPI.Failure.refused }
+            return CompatibilityScore(game: review.game, slug: "elden-ring", rating: Double(review.rating), count: 1)
+        })
+        let options = LaunchChoices(engine: .linux, graphics: .dxmt, rayTracing: false, renderPercent: 75,
+                                    lowLatency: true, scrollPercent: 100, gameMode: true, frameCap: 60)
+        let played = GamePlayed(launchOptions: native ? LaunchChoices() : options, voile: native ? nil : "v26.3.0-13",
+                                customArguments: native ? [] : ["-windowed", "-ResX=1920", "-ResY=1080"])
+        ratings.finished(played, id: Self.gameID, title: Self.gameName, store: .steam)
+        guard let draft = ratings.draft else { return }
+        present { close in
+            CompatibilitySheet(ratings: ratings, draft: draft, makeReport: { Self.makeReport($0, answer: 201) })
+                .onChange(of: ratings.draft == nil) { _, dismissed in if dismissed { close() } }
+                .onDisappear { defaults.removePersistentDomain(forName: suite) }
+        }
+    }
+
+    /// The ways to support Obelisk, beside the `stars` GitHub and the
+    /// `members` Discord would tell, or none as when they do not answer.
+    func support(stars: Int?, members: Int?) {
+        let model = SupportModel(stars: { stars }, members: { members })
+        model.present()
+        present { close in SupportSheet(model: model, close: close) }
+    }
+
     /// A folder the player picked: by default 23 games, 271 GB of them to
     /// copy to an APFS disk with room for them.
     func gamesFolder(chosen: URL? = URL(filePath: "/Volumes/Games SSD/Jeux"), games: Int = 23,
@@ -334,6 +495,56 @@ final class DeveloperModals {
         present { close in GamesFolderSheet(proposal: proposal, cancel: close, confirm: close) }
     }
 
+    func versions(_ offered: [OfferedVersion], installed: [GameVersion]) {
+        versions(installed: installed) { offered }
+    }
+
+    func versions(installed: [GameVersion] = [], _ load: @escaping () async throws -> [OfferedVersion]) {
+        let model = GameVersionsModel(
+            platform: .windows,
+            choices: { platform in
+                GameVersionChoices(offersBoth: !installed.isEmpty, local: platform == .windows ? installed : [],
+                                   show: { _ in }, install: { _ in })
+            },
+            describe: { $0.localizedDescription },
+            load: { _ in try await load() }
+        )
+        present { _ in GameVersionsSheet(model: model, gameName: Self.gameName) }
+    }
+
+    /// Steam's branches of a game, as its page lists them.
+    nonisolated static let steamVersions = [
+        OfferedVersion(version: GameVersion(), buildName: "", description: nil, buildId: "26979178",
+                       updatedAt: 1_796_223_690, sizeBytes: 1_515_794_407),
+        OfferedVersion(version: GameVersion(branch: "public-beta"), buildName: "", description: "Public Beta",
+                       buildId: "27117786", updatedAt: 1_796_306_977, sizeBytes: 1_520_017_981),
+        OfferedVersion(version: GameVersion(branch: "previousversionrollback"), buildName: "",
+                       description: "Roll back to the previous version.", buildId: "26731534",
+                       updatedAt: 1_794_922_265, sizeBytes: 1_515_675_932),
+    ]
+
+    /// GOG's builds of a game, as its page lists them.
+    nonisolated static let gogVersions = [
+        OfferedVersion(version: GameVersion(), buildName: "2.5", description: nil, buildId: nil,
+                       updatedAt: 1_792_682_922, sizeBytes: nil),
+        OfferedVersion(version: GameVersion(build: GamePastBuild(id: "60148683633405433", name: "2.4")),
+                       buildName: "2.4", description: nil, buildId: nil, updatedAt: 1_792_572_848, sizeBytes: nil),
+        OfferedVersion(version: GameVersion(build: GamePastBuild(id: "58989493373906337", name: "2.31a")),
+                       buildName: "2.31a", description: nil, buildId: nil, updatedAt: 1_758_028_079, sizeBytes: nil),
+        OfferedVersion(version: GameVersion(branch: "Next-gen"), buildName: "4.04b", description: nil, buildId: nil,
+                       updatedAt: 1_716_795_867, sizeBytes: nil),
+    ]
+
+    func addProgram(_ fileName: String, _ pick: AddedPick) {
+        addProgram(fileName) { pick }
+    }
+
+    func addProgram(_ fileName: String, _ read: @escaping () async throws -> AddedPick) {
+        present { close in AddProgramSheet(fileName: fileName, read: read, add: { _, _ in }, close: close) }
+    }
+
+    nonisolated static func failure(_ key: String) -> Error { GameSessionError.Failure(reason: key) }
+
     func launchSettings(_ load: @escaping () async throws -> LaunchSettings?) {
         let model = LaunchSettingsModel(load: load) { Self.launchSettings($0) }
         present { _ in LaunchSettingsSheet(model: model, gameName: Self.gameName) }
@@ -343,23 +554,38 @@ final class DeveloperModals {
     nonisolated static func launchSettings(_ choices: LaunchChoices = LaunchChoices()) -> LaunchSettings {
         let engines = [
             LaunchEngineOffer(engine: .rosetta, translator: .rosetta, defaultGraphics: .d3dMetal, graphics: [
-                LaunchGraphicsOffer(graphics: .d3dMetal, options: [.rayTracing]),
-                LaunchGraphicsOffer(graphics: .dxmt, options: []),
-            ]),
+                LaunchGraphicsOffer(graphics: .d3dMetal, options: [.rayTracing, .frameCap]),
+                LaunchGraphicsOffer(graphics: .dxmt, options: [.metalFxSpatial, .lowLatency, .frameCap]),
+            ], lowestRenderPercent: nil, gameMode: true, compatibility: true, emulateModes: true),
             LaunchEngineOffer(engine: .linux, translator: .fex, defaultGraphics: .dxmt,
-                              graphics: [LaunchGraphicsOffer(graphics: .dxmt, options: [])]),
+                              graphics: [LaunchGraphicsOffer(graphics: .dxmt, options: [.lowLatency, .frameCap])],
+                              lowestRenderPercent: 1, gameMode: true),
         ]
         let engine = choices.engine ?? .rosetta
         let offer = engines.first { $0.engine == engine } ?? engines[0]
         let graphics = choices.graphics.flatMap { chosen in offer.graphics.contains { $0.graphics == chosen } ? chosen : nil }
             ?? offer.defaultGraphics
+        let compatibility = offer.compatibility && choices.compatibility
+        // Wine's own Direct3D takes none of the backend's options.
+        let options = compatibility ? [] : offer.graphics.first { $0.graphics == graphics }?.options ?? []
+        let renderPercent = offer.lowestRenderPercent == nil
+            ? RenderPercent.native : (choices.renderPercent ?? RenderPercent.native)
         return LaunchSettings(engine: engine, graphics: graphics, rayTracing: choices.rayTracing ?? false,
-                              performanceHud: choices.performanceHud, choices: choices, defaultEngine: .rosetta,
-                              engines: engines)
+                              compatibility: compatibility,
+                              renderPercent: renderPercent,
+                              metalfxSpatial: options.contains(.metalFxSpatial) && choices.metalfxSpatial,
+                              lowLatency: options.contains(.lowLatency) && choices.lowLatency,
+                              emulateModes: offer.emulateModes && choices.emulateModes,
+                              scrollPercent: choices.scrollPercent ?? ScrollPercent.normal,
+                              performanceHud: choices.performanceHud,
+                              gameMode: !offer.gameMode || choices.gameMode ?? true,
+                              frameCap: options.contains(.frameCap)
+                                  ? choices.frameCap.map { $0 == FrameCap.display ? 120 : $0 } : nil,
+                              choices: choices, defaultEngine: .rosetta, engines: engines)
     }
 
     func achievements(_ fetch: @escaping @MainActor @Sendable () async throws -> [GameAchievement]) {
-        let model = GameAchievementsModel(storeID: "steam") { _ in
+        let model = GameAchievementsModel(storeID: LibrarySection.steam.rawValue) { _ in
             L10n.message("backend.steam.achievements.invalidResponse")
         }
         model.load(fetch)
@@ -384,9 +610,9 @@ final class DeveloperModals {
     }
 
     func friends(_ connection: FriendsConnectionState, friends: [FriendPresentation]? = nil) {
-        let account = FriendsAccountIdentity(storeID: "steam", accountID: "0")
+        let account = FriendsAccountIdentity(storeID: LibrarySection.steam.rawValue, accountID: "0")
         let state = FriendsPresentationState(
-            store: FriendsStoreIdentity(id: "steam", name: L10n.string("ui.store.steam"), logoAssetName: "SteamLogo"),
+            store: FriendsStoreIdentity(.steam),
             account: account, friends: friends ?? Self.friends(of: account), connection: connection,
             lastKnownOnlineCount: connection == .interrupted ? 4 : nil)
         let avatars = FriendsAvatarCache()
@@ -415,9 +641,11 @@ final class DeveloperModals {
         }
     }
 
-    func store(_ id: String, title: String, url: String) {
+    func store(_ section: LibrarySection, url: String) {
         guard let url = URL(string: url) else { return }
-        let store = StorePresentation(storeID: id, storeTitle: title) { WebPageStart(url: url) }
+        let store = StorePresentation(section: section) {
+            WebPageStart(url: url)
+        }
         present { close in
             StorefrontStoreModal(store: store, close: close)
                 .frame(width: 1000, height: 680)

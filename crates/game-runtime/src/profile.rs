@@ -2,38 +2,33 @@
 //! storefront: the engine that runs one, the graphics backend its Direct3D
 //! goes through there, the program started instead of its publisher's, what
 //! that program needs besides (arguments, environment variables and DLL
-//! overrides), and the oldest Voile release it runs in. The table is
+//! overrides), the oldest Voile release it runs in, and whether macOS's
+//! Game Mode stays off for it. The table is
 //! `profiles.json`. Obelisk is built with it, and a release build reads it
-//! again from Obelisk's `main` as a Windows game launches, keeping the last
-//! one beside its library; a development build keeps the one it was built
-//! with. Each entry is checked as it is read, and one that sets what a
-//! profile may not is left out. It names a game by its storefronts' ids, or
-//! by a file of its installation, which finds the game whatever the
-//! storefront. A game it does not name whose installation holds Easy
-//! Anti-Cheat, which refuses Rosetta's Wine, runs on the Linux engine; every
-//! other one runs with the defaults, in Rosetta's Wine with D3DMetal. The
-//! player's launch settings apply over it.
+//! again from Obelisk's `main` as Obelisk starts and as a Windows game
+//! launches, keeping the last one beside its library; a development build
+//! keeps the one it was built with. Each entry is checked as it is read, and
+//! one that sets what a profile may not is left out. It names a game by its
+//! storefronts' ids, or by a file of its installation, which finds the game
+//! whatever the storefront. A game it does not name whose installation holds
+//! Easy Anti-Cheat, which refuses Rosetta's Wine, runs on the Linux engine;
+//! every other one runs with the defaults, in Rosetta's Wine with D3DMetal.
+//! The player's launch settings apply over it.
 use crate::{
     easy_anti_cheat::{self, EasyAntiCheat},
     pe::Program,
+    remote::Table,
     wine::{Engine, Graphics, GraphicsOptions},
 };
 use serde::Deserialize;
-use std::{
-    collections::BTreeMap,
-    fs,
-    path::Path,
-    sync::{LazyLock, Mutex},
-};
+use std::{collections::BTreeMap, path::Path, sync::LazyLock};
+
+mod process;
+pub(crate) use process::{Processes, Rendering};
 
 const TABLE: &str = include_str!("../profiles.json");
-/// Where the table is on Obelisk's `main`.
-const URL: &str =
-    "https://raw.githubusercontent.com/Zagrios/Obelisk/main/crates/game-runtime/profiles.json";
-/// The table's format this Obelisk reads. Another one is a table it ignores.
-const FORMAT: u32 = 1;
-/// The last table read, in Obelisk's library.
-const KEPT: &str = "profiles.json";
+/// The table's file, on Obelisk's `main` and kept in the library.
+pub(crate) const NAME: &str = "profiles.json";
 /// How `WINEDLLOVERRIDES` loads a DLL: nothing for never.
 const MODES: [&str; 6] = ["", "n", "b", "n,b", "b,n", "d"];
 /// Variables that load code into the programs Wine starts, on macOS or in
@@ -53,23 +48,40 @@ pub enum Game<'a> {
     Gog {
         product_id: &'a str,
     },
+    Xbox {
+        product_id: &'a str,
+    },
+    /// An Added program, by its id: no table entry names one by a storefront's
+    /// id, only by a file of its installation.
+    Added {
+        id: &'a str,
+    },
+}
+
+/// The ids a table entry names its game by, one for each storefront that
+/// has the game.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Names<'a> {
+    pub steam: Option<u32>,
+    pub epic: Option<&'a EpicGame>,
+    pub gog: Option<&'a str>,
+    pub xbox: Option<&'a str>,
 }
 
 impl Game<'_> {
     /// Whether a table entry with these storefronts' ids names this game.
-    pub(crate) fn named_by(
-        self,
-        steam: Option<u32>,
-        epic: Option<&EpicGame>,
-        gog: Option<&str>,
-    ) -> bool {
+    pub(crate) fn named_by(self, names: Names<'_>) -> bool {
         match self {
-            Game::Steam { app_id } => steam == Some(app_id),
+            Game::Steam { app_id } => names.steam == Some(app_id),
             Game::Epic {
                 namespace,
                 app_name,
-            } => epic.is_some_and(|epic| epic.namespace == namespace && epic.app_name == app_name),
-            Game::Gog { product_id } => gog == Some(product_id),
+            } => names
+                .epic
+                .is_some_and(|epic| epic.namespace == namespace && epic.app_name == app_name),
+            Game::Gog { product_id } => names.gog == Some(product_id),
+            Game::Xbox { product_id } => names.xbox == Some(product_id),
+            Game::Added { .. } => false,
         }
     }
 }
@@ -85,12 +97,20 @@ pub(crate) struct Profile {
     /// The program the game starts with instead of its publisher's, relative
     /// to the installation, when that one cannot run there.
     pub executable: Option<&'static str>,
+    /// Only substitute for this specific storefront target, if present.
+    pub replace_only: Option<&'static str>,
     /// Its installation's Easy Anti-Cheat bootstrapper, relative to it, which
     /// starts instead of a publisher's program the engine cannot run: that
     /// program would start it, and it starts the game.
     pub bootstrapper: Option<String>,
+    /// Rosetta process rules and the Epic parent shared by both Mac engines.
+    pub processes: Option<&'static Processes>,
     /// What it adds to the storefront's arguments, before the player's.
     pub arguments: &'static [String],
+    /// An explicit switch from the player or store takes precedence.
+    pub arguments_unless: &'static [String],
+    /// Leave Rosetta's AVX advertisement off for this game.
+    pub hide_avx: bool,
     /// The environment variables every Wine command of its prefix runs
     /// with, over Obelisk's own.
     pub variables: &'static BTreeMap<String, String>,
@@ -101,6 +121,10 @@ pub(crate) struct Profile {
     /// waits for the newest when an older one is in place, and runs in the
     /// newest installed otherwise, as every game does.
     pub minimum_voile: Option<&'static str>,
+    /// Whether macOS may turn its Game Mode on for it, as for every game
+    /// unless its entry says no: some run slower with it. It only stays off
+    /// on an engine that can keep it off, and its player may turn it back on.
+    pub game_mode: bool,
 }
 
 static NONE: BTreeMap<String, String> = BTreeMap::new();
@@ -112,21 +136,18 @@ impl Default for Profile {
             graphics: Graphics::default_on(Engine::Rosetta),
             options: GraphicsOptions::default(),
             executable: None,
+            replace_only: None,
             bootstrapper: None,
+            processes: None,
             arguments: &[],
+            arguments_unless: &[],
+            hide_avx: false,
             variables: &NONE,
             dll_overrides: &NONE,
             minimum_voile: None,
+            game_mode: true,
         }
     }
-}
-
-/// The table, as `profiles.json` holds it: each game as written there, which
-/// `checked` reads.
-#[derive(Debug, Deserialize)]
-struct Table {
-    format: u32,
-    games: Vec<serde_json::Value>,
 }
 
 /// One game of the table: its name and why it runs so, for the table's
@@ -140,18 +161,28 @@ struct Known {
     steam: Option<u32>,
     epic: Option<EpicGame>,
     gog: Option<String>,
+    xbox: Option<String>,
     /// Relative to the installation.
     path: Option<String>,
     engine: Option<Engine>,
     graphics: Option<Graphics>,
     executable: Option<String>,
+    replace_only: Option<String>,
     #[serde(default)]
     arguments: Vec<String>,
+    #[serde(default)]
+    arguments_unless: Vec<String>,
+    #[serde(default)]
+    hide_avx: bool,
+    processes: Option<Processes>,
     #[serde(default)]
     variables: BTreeMap<String, String>,
     #[serde(default)]
     dll_overrides: BTreeMap<String, String>,
     minimum_voile: Option<String>,
+    /// Only an entry that sets it holds it: an Obelisk that predates it
+    /// leaves out an entry with a field it does not know.
+    game_mode: Option<bool>,
 }
 
 /// An Epic game as a table names it: its namespace and app name.
@@ -162,32 +193,8 @@ pub(crate) struct EpicGame {
     app_name: String,
 }
 
-/// The table launches read now.
-struct Current {
-    games: &'static [Known],
-    /// The table read last, as it came: none until one is read, which
-    /// leaves the one Obelisk was built with. A read that brings the same
-    /// leaves `games` in place.
-    read: Option<Vec<u8>>,
-}
-
-static CURRENT: LazyLock<Mutex<Current>> = LazyLock::new(|| {
-    Mutex::new(Current {
-        games: Vec::leak(parsed(TABLE.as_bytes()).expect("checked-in profiles")),
-        read: None,
-    })
-});
-
-fn table() -> &'static [Known] {
-    CURRENT.lock().unwrap().games
-}
-
-/// The entries of `table` that `checked` keeps, when it is a table of the
-/// format Obelisk reads.
-fn parsed(table: &[u8]) -> Option<Vec<Known>> {
-    let table: Table = serde_json::from_slice(table).ok()?;
-    (table.format == FORMAT).then(|| table.games.into_iter().filter_map(checked).collect())
-}
+/// The profiles Obelisk reads now.
+static PROFILES: LazyLock<Table<Known>> = LazyLock::new(|| Table::new(NAME, TABLE, checked));
 
 /// `entry` as Obelisk reads it, when it holds only what Obelisk reads and
 /// sets nothing a profile may not: a name and a note, a storefront's id or a
@@ -234,18 +241,36 @@ fn inside(path: &str) -> bool {
 
 impl Known {
     fn allowed(&self) -> bool {
-        !self.name.is_empty()
+        // The ARM engine is experimental and always a player choice.
+        self.engine != Some(Engine::Arm64)
+            && !self.name.is_empty()
             && !self.note.is_empty()
             && (self.steam.is_some()
                 || self.epic.is_some()
                 || self.gog.is_some()
+                || self.xbox.is_some()
                 || self.path.is_some())
+            && self
+                .processes
+                .as_ref()
+                .is_none_or(|rules| rules.allowed_for(self))
             && self.variables.keys().all(|name| variable_allowed(name))
             && self
                 .dll_overrides
                 .iter()
                 .all(|(dll, mode)| dll_allowed(dll, mode))
             && self.executable.as_deref().is_none_or(inside)
+            && self
+                .replace_only
+                .as_deref()
+                .is_none_or(|path| self.executable.is_some() && self.path.is_none() && inside(path))
+            && self.arguments_unless.iter().all(|flag| {
+                !self.arguments.is_empty()
+                    && flag.starts_with(['-', '/'])
+                    && flag.len() > 1
+                    && !flag.contains([' ', '\t', '\r', '\n', '='])
+            })
+            && (!self.hide_avx || self.engine.unwrap_or_default() == Engine::Rosetta)
             && self.path.as_deref().is_none_or(inside)
             && self
                 .minimum_voile
@@ -255,7 +280,12 @@ impl Known {
 
     /// Whether this entry names `game` by its storefront's id.
     fn names(&self, game: Game<'_>) -> bool {
-        game.named_by(self.steam, self.epic.as_ref(), self.gog.as_deref())
+        game.named_by(Names {
+            steam: self.steam,
+            epic: self.epic.as_ref(),
+            gog: self.gog.as_deref(),
+            xbox: self.xbox.as_deref(),
+        })
     }
 
     fn profile(&'static self) -> Profile {
@@ -265,11 +295,16 @@ impl Known {
             graphics: self.graphics.unwrap_or(Graphics::default_on(engine)),
             options: GraphicsOptions::default(),
             executable: self.executable.as_deref(),
+            replace_only: self.replace_only.as_deref(),
             bootstrapper: None,
+            processes: self.processes.as_ref(),
             arguments: &self.arguments,
+            arguments_unless: &self.arguments_unless,
+            hide_avx: self.hide_avx,
             variables: &self.variables,
             dll_overrides: &self.dll_overrides,
             minimum_voile: self.minimum_voile.as_deref(),
+            game_mode: self.game_mode.unwrap_or(true),
         }
     }
 
@@ -281,10 +316,14 @@ impl Known {
     }
 }
 
+/// The engine of a game the table does not name whose installation holds
+/// Easy Anti-Cheat, which refuses Rosetta's Wine.
+const PROTECTED: Engine = Engine::Linux;
+
 /// The profile the table gives `game`, installed in `install`: the one of
 /// its storefront's id, else the one whose file the installation holds.
-pub(crate) fn known(game: Game<'_>, install: &Path) -> Option<Profile> {
-    let table = table();
+fn known(game: Game<'_>, install: &Path) -> Option<Profile> {
+    let table = PROFILES.entries();
     table
         .iter()
         .find(|known| known.names(game))
@@ -292,22 +331,56 @@ pub(crate) fn known(game: Game<'_>, install: &Path) -> Option<Profile> {
         .map(Known::profile)
 }
 
+/// A table entry can deliberately select exactly the generic defaults.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Resolution {
+    pub profile: Profile,
+    source: Source,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    Table,
+    Automatic,
+}
+
+impl Resolution {
+    /// Only a matched table entry compatible with the installation can be offered.
+    pub(crate) fn recommendation(&self, pinned: Option<Engine>) -> Option<&Profile> {
+        match self.source {
+            Source::Table if pinned.is_none_or(|engine| engine == self.profile.engine) => {
+                Some(&self.profile)
+            }
+            _ => None,
+        }
+    }
+}
+
 /// The profile of `game`, installed in `install`: the table's, else the one
 /// of its Easy Anti-Cheat, else the defaults; with the installation's Easy
-/// Anti-Cheat bootstrapper in any case.
-pub(crate) fn of(game: Game<'_>, install: &Path) -> Profile {
+/// Anti-Cheat bootstrapper in any case. `engine` gives its engine alone, in
+/// the same order.
+pub(crate) fn resolve(game: Game<'_>, install: &Path) -> Resolution {
     let easy_anti_cheat = easy_anti_cheat::of(install);
-    let profile = known(game, install)
-        .or_else(|| {
-            easy_anti_cheat
-                .as_ref()
-                .map(|found| protected(install, found))
-        })
-        .unwrap_or_default();
-    Profile {
-        bootstrapper: easy_anti_cheat
-            .map(|found| found.bootstrapper.to_string_lossy().into_owned()),
-        ..profile
+    let (mut profile, source) = match (known(game, install), &easy_anti_cheat) {
+        (Some(profile), _) => (profile, Source::Table),
+        (None, Some(found)) => (protected(install, found), Source::Automatic),
+        (None, None) => (Profile::default(), Source::Automatic),
+    };
+    profile.bootstrapper =
+        easy_anti_cheat.map(|found| found.bootstrapper.to_string_lossy().into_owned());
+    Resolution { profile, source }
+}
+
+/// The engine `game`, installed in `install`, runs on without choices, as
+/// `resolve` gives it: the table's, else the Linux engine when the installation
+/// holds Easy Anti-Cheat, else Rosetta's Wine. Only an installation the table
+/// does not name is searched for its anti-cheat.
+pub(crate) fn engine(game: Game<'_>, install: &Path) -> Engine {
+    match known(game, install) {
+        Some(profile) => profile.engine,
+        None if easy_anti_cheat::of(install).is_some() => PROTECTED,
+        None => Profile::default().engine,
     }
 }
 
@@ -316,7 +389,7 @@ pub(crate) fn of(game: Game<'_>, install: &Path) -> Profile {
 /// Linux engine, where the anti-cheat loads its Linux module, with the
 /// backend that renders the game's program there.
 fn protected(install: &Path, easy_anti_cheat: &EasyAntiCheat) -> Profile {
-    let engine = Engine::Linux;
+    let engine = PROTECTED;
     let program = Program::open(&install.join(&easy_anti_cheat.game));
     Profile {
         engine,
@@ -325,41 +398,10 @@ fn protected(install: &Path, easy_anti_cheat: &EasyAntiCheat) -> Profile {
     }
 }
 
-/// What starts `game` in the player's language, `locale` such as `it_IT`,
-/// when the game reads its language from its command line rather than from
-/// Windows, and the player put no language of their own in `chosen`, their
-/// arguments. Rocket League, from Epic or Steam, takes `-language=` in any
-/// case for the languages below; another one leaves it to choose. This is no
-/// table field: the builds that read the table from `main` refuse an entry
-/// with a field they do not know.
-pub(crate) fn language_argument(game: Game<'_>, chosen: &[String], locale: &str) -> Option<String> {
-    let rocket_league = matches!(
-        game,
-        Game::Epic {
-            namespace: "9773aa1aa54f4f7b80e44bef04986cea",
-            ..
-        } | Game::Steam { app_id: 252950 }
-    );
-    let chose = chosen
-        .iter()
-        .any(|argument| argument.to_ascii_lowercase().starts_with("-language="));
-    if !rocket_league || chose {
-        return None;
-    }
-    let value = match locale.split('_').next()? {
-        "en" => "INT",
-        "fr" => "FRA",
-        "it" => "ITA",
-        "de" => "DEU",
-        _ => return None,
-    };
-    Some(format!("-language={value}"))
-}
-
-/// Every game the table launches read now names by a storefront's id, as
+/// Every game the table Obelisk reads now names by a storefront's id, as
 /// its storefront names it.
 pub fn named() -> impl Iterator<Item = Game<'static>> {
-    table().iter().flat_map(|known| {
+    PROFILES.entries().iter().flat_map(|known| {
         let steam = known.steam.map(|app_id| Game::Steam { app_id });
         let epic = known.epic.as_ref().map(|epic| Game::Epic {
             namespace: &epic.namespace,
@@ -369,44 +411,17 @@ pub fn named() -> impl Iterator<Item = Game<'static>> {
             .gog
             .as_deref()
             .map(|product_id| Game::Gog { product_id });
-        [steam, epic, gog].into_iter().flatten()
+        let xbox = known
+            .xbox
+            .as_deref()
+            .map(|product_id| Game::Xbox { product_id });
+        [steam, epic, gog, xbox].into_iter().flatten()
     })
 }
 
 /// Reads the table again from Obelisk's `main` and keeps it in `library`.
-/// Without the network, launches read the last one kept, else the one
-/// Obelisk was built with. A development build keeps the one it was built
-/// with, as edited.
-pub(crate) async fn refresh(library: &Path) {
-    if cfg!(debug_assertions) {
-        return;
-    }
-    let kept = library.join(KEPT);
-    match crate::remote::fetched(URL).await {
-        Some(table) if read(&table) => {
-            let _ = crate::remote::keep(&kept, &table);
-        }
-        _ => {
-            let unread = CURRENT.lock().unwrap().read.is_none();
-            if unread && let Ok(table) = fs::read(&kept) {
-                read(&table);
-            }
-        }
-    }
-}
-
-/// Makes `table` the one launches read, when it is a table Obelisk reads
-/// with at least one game. Whether it is.
-fn read(table: &[u8]) -> bool {
-    let mut current = CURRENT.lock().unwrap();
-    if current.read.as_deref().unwrap_or(TABLE.as_bytes()) != table {
-        let Some(games) = parsed(table).filter(|games| !games.is_empty()) else {
-            return false;
-        };
-        current.games = Vec::leak(games);
-    }
-    current.read = Some(table.to_vec());
-    true
+pub async fn refresh(library: &Path) {
+    PROFILES.refresh(library).await;
 }
 
 #[cfg(test)]

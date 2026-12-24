@@ -17,6 +17,7 @@ pub enum Storefront {
     Steam,
     Epic,
     Gog,
+    Xbox,
 }
 
 /// What a queued Transfer does to its game.

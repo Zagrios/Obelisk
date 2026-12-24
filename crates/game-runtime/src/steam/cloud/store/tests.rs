@@ -133,6 +133,32 @@ fn a_record_the_previous_version_saved_keeps_loading() {
 }
 
 #[test]
+fn offline_discovery_cannot_rebind_an_archived_save_under_a_different_name() {
+    let fixture = Fixture::new();
+    fixture.save("slot.sav", b"local progress");
+    let mut context = fixture.context();
+    let mut vault = fixture.vault();
+    context.refresh_bindings(None).unwrap();
+    vault.capture(&context.bindings).unwrap();
+    let previous = context.bindings.clone();
+    context.listing.files.push(CloudFile {
+        name: "%GameInstall%/saves/slot.sav".into(),
+        sha1: "00".repeat(20),
+        size: 0,
+        timestamp: 0,
+        platforms: 2,
+        persist_state: 0,
+        reupload_requested: false,
+    });
+
+    assert!(matches!(
+        context.refresh_bindings(vault.local()),
+        Err(Failure::AmbiguousPaths)
+    ));
+    assert_eq!(context.bindings, previous);
+}
+
+#[test]
 fn archived_binding_cannot_reclassify_a_now_foreign_only_identity() {
     let fixture = Fixture::new();
     fixture.save("slot.sav", b"local progress");

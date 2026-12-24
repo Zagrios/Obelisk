@@ -1,5 +1,7 @@
 //! The records every storefront's installations share, and what each
 //! storefront adds to them.
+mod wine_prefix;
+
 use super::*;
 use crate::{
     epic::{self, Epic},
@@ -20,11 +22,16 @@ fn portal(platform: Platform) -> Receipt<Steam> {
         name: "Portal 2".into(),
         directory: format!(
             "{PREVIOUS}/{}",
-            steam_kit::client::installation_directory_name(620, platform)
+            steam_kit::client::installation_directory_name(
+                620,
+                platform,
+                &obelisk_core::Version::current()
+            )
         ),
         platform,
         total_bytes: 7,
         needs_verification: false,
+        version: Default::default(),
     }
 }
 
@@ -44,6 +51,7 @@ fn sandbox_game(platform: Platform) -> Receipt<Epic> {
         platform,
         total_bytes: 7,
         needs_verification: false,
+        version: Default::default(),
     }
 }
 
@@ -56,11 +64,16 @@ fn witcher(platform: Platform) -> Receipt<Gog> {
         name: "The Witcher".into(),
         directory: format!(
             "{PREVIOUS}/{}",
-            gog_kit::client::installation_directory_name("1207658924", platform)
+            gog_kit::client::installation_directory_name(
+                "1207658924",
+                platform,
+                &obelisk_core::Version::current()
+            )
         ),
         platform,
         total_bytes: 7,
         needs_verification: false,
+        version: Default::default(),
     }
 }
 
@@ -232,7 +245,9 @@ fn an_update_goes_over_its_installation_in_the_folder_it_sits_in() {
             },
             name: "Portal 2".into(),
             platform: Some(Platform::Mac),
+            chosen: None,
             directory: PREVIOUS.into(),
+            version: Default::default(),
         },
     );
     updates(
@@ -245,7 +260,9 @@ fn an_update_goes_over_its_installation_in_the_folder_it_sits_in() {
             },
             name: "Fixture".into(),
             platform: Some(Platform::Windows),
+            chosen: None,
             directory: PREVIOUS.into(),
+            version: Default::default(),
         },
     );
     updates(
@@ -256,7 +273,9 @@ fn an_update_goes_over_its_installation_in_the_folder_it_sits_in() {
             },
             name: "The Witcher".into(),
             platform: Some(Platform::Windows),
+            chosen: None,
             directory: PREVIOUS.into(),
+            version: Default::default(),
         },
     );
 }
@@ -287,6 +306,7 @@ fn a_transfer_lands_on_its_games_installation_of_its_platform_or_any_while_the_s
     let picked = Offer::<Steam> {
         product: portal(Platform::Mac).product,
         name: "Portal 2".into(),
+        version: Default::default(),
     }
     .transfer("/library/Games/Steam".into());
     assert!(picked.lands_on(&portal(Platform::Mac)) && picked.lands_on(&portal(Platform::Windows)));
@@ -311,4 +331,29 @@ fn an_uninstalled_windows_build_loses_its_prefix_and_a_mac_build_has_none() {
     removes_its_prefix(portal(Platform::Windows), portal(Platform::Mac));
     removes_its_prefix(sandbox_game(Platform::Windows), sandbox_game(Platform::Mac));
     removes_its_prefix(witcher(Platform::Windows), witcher(Platform::Mac));
+}
+
+/// Portal 2's Windows receipt, as Steam's app `app_id`.
+fn steam_app(app_id: u32) -> Receipt<Steam> {
+    let portal = portal(Platform::Windows);
+    Receipt {
+        product: steam::Product {
+            app_id,
+            ..portal.product.clone()
+        },
+        ..portal
+    }
+}
+
+#[test]
+fn a_windows_receipt_hands_its_profile_s_minimum_voile_to_its_launch() {
+    let (_directory, root) = crate::wine::tests::installation();
+    let locations = crate::wine::tests::locations(&root);
+    let minimum_voile = |receipt: Receipt<Steam>| {
+        let windows = receipt.windows(&locations).unwrap().unwrap();
+        windows.minimum_voile()
+    };
+
+    assert_eq!(minimum_voile(steam_app(252950)), Some("v26.3.0-18"));
+    assert_eq!(minimum_voile(portal(Platform::Windows)), None);
 }

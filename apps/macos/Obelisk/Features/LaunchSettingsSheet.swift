@@ -1,12 +1,194 @@
 import SwiftUI
 
+extension LaunchRecommendation {
+    struct Row: Identifiable, Equatable {
+        let id: String
+        let symbol: String
+        let before: String
+        let after: String
+        var changed: Bool { before != after }
+    }
+
+    @MainActor
+    var rows: [Row] {
+        let before = current.key
+        let after = proposed.key
+        var rows = [
+            Row(id: "ui.launch_settings.engine", symbol: "gearshape",
+                before: LaunchSettingsSheet.name(of: current.engine), after: LaunchSettingsSheet.name(of: proposed.engine)),
+            Row(id: "ui.launch_settings.translator", symbol: "cpu",
+                before: LaunchSettingsSheet.name(of: current.translator), after: LaunchSettingsSheet.name(of: proposed.translator)),
+            Row(id: "ui.launch_settings.backend", symbol: "display",
+                before: LaunchSettingsSheet.name(of: current.renderer),
+                after: LaunchSettingsSheet.name(of: proposed.renderer)),
+        ]
+        // Changing engines can also affect settings the player did not explicitly reset.
+        func toggle(_ key: String, _ symbol: String, _ before: Bool, _ after: Bool) {
+            guard before != after else { return }
+            rows.append(Row(id: key, symbol: symbol,
+                            before: L10n.string(before ? "ui.rating.enabled" : "ui.rating.disabled"),
+                            after: L10n.string(after ? "ui.rating.enabled" : "ui.rating.disabled")))
+        }
+        if before.renderPercent != after.renderPercent {
+            rows.append(Row(id: "ui.launch_settings.render_percent", symbol: "aspectratio",
+                            before: RenderPercent.name(of: before.renderPercent), after: RenderPercent.name(of: after.renderPercent)))
+        }
+        if current.frameCap != proposed.frameCap {
+            rows.append(Row(id: "ui.launch_settings.frame_cap", symbol: "speedometer",
+                            before: FrameCap.name(of: current.frameCap), after: FrameCap.name(of: proposed.frameCap)))
+        }
+        toggle("ui.launch_settings.ray_tracing", "rays", before.rayTracing, after.rayTracing)
+        toggle("ui.launch_settings.metalfx_spatial", "sparkles", before.metalfxSpatial, after.metalfxSpatial)
+        toggle("ui.launch_settings.low_latency", "bolt", before.lowLatency, after.lowLatency)
+        toggle("ui.launch_settings.emulate_modes", "rectangle.on.rectangle", before.emulateModes, after.emulateModes)
+        toggle("ui.launch_settings.game_mode", "gamecontroller", before.gameMode, after.gameMode)
+        return rows
+    }
+}
+
+struct LaunchProfileSheet: View {
+    let prompt: LaunchProfilePrompt
+    let gameName: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var saving = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            SheetHeader(title: L10n.string("ui.launch_settings.recommendation"), subtitle: gameName,
+                        symbol: "slider.horizontal.3", colors: TileColors.violet)
+            if let community = prompt.recommendation.community {
+                HStack(spacing: 6) {
+                    Label(L10n.string("ui.launch_settings.community_profile"), systemImage: "person.2.fill")
+                        .foregroundStyle(ObeliskStyle.accent)
+                    Spacer()
+                    Image(systemName: "star.fill").foregroundStyle(.orange)
+                    Text(verbatim: community.rating.formatted(.number.locale(L10n.locale).precision(.fractionLength(1))) + "/5")
+                    Text(verbatim: "·").foregroundStyle(.secondary)
+                    Text(L10n.string(community.count == 1 ? "ui.launch_settings.one_review" : "ui.launch_settings.reviews",
+                                     community.count))
+                        .foregroundStyle(.secondary)
+                }
+                .font(.callout.weight(.semibold))
+                .accessibilityElement(children: .combine)
+            }
+            ViewThatFits(in: .vertical) {
+                comparison
+                ScrollView { comparison }.frame(height: 300)
+            }
+            .frame(maxHeight: 320)
+            .fixedSize(horizontal: false, vertical: true)
+            if let error {
+                SheetNotice(kind: .failure, text: error)
+            } else {
+                Text(L10n.string("ui.rating.profile_detail"))
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 10) {
+                Spacer()
+                GlassCapsuleButton(title: L10n.string("ui.common.cancel"), size: .large,
+                                   identifier: "launch-profile-cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                AccentCapsuleButton(title: L10n.string("ui.rating.apply_profile"), systemImage: "checkmark",
+                                    size: .large, isBusy: saving, identifier: "launch-apply-recommendation") {
+                    apply()
+                }
+            }
+            .disabled(saving)
+        }
+        .padding(24)
+        .frame(width: 580)
+        .tint(ObeliskStyle.accent)
+        .interactiveDismissDisabled(saving)
+        .accessibilityIdentifier("launch-profile-sheet")
+    }
+
+    private func apply() {
+        guard !saving else { return }
+        saving = true
+        Task {
+            defer { saving = false }
+            do {
+                if try await prompt.apply() {
+                    dismiss()
+                } else {
+                    error = L10n.string("ui.rating.profile_unavailable")
+                }
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private var comparison: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Text(L10n.string("ui.launch_settings.setting"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(L10n.string("ui.launch_settings.current_profile")).frame(width: 134)
+                Color.clear.frame(width: 28, height: 1)
+                Text(L10n.string("ui.launch_settings.proposed_profile")).frame(width: 158)
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(.primary.opacity(0.035))
+            ForEach(prompt.recommendation.rows) { row in
+                Divider()
+                HStack(spacing: 0) {
+                    HStack(spacing: 9) {
+                        Image(systemName: row.symbol).frame(width: 18).foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        Text(L10n.string(row.id)).fontWeight(.medium)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(row.before).foregroundStyle(.secondary).frame(width: 134)
+                    Image(systemName: row.changed ? "arrow.right" : "equal")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(row.changed ? ObeliskStyle.accent : Color.secondary)
+                        .frame(width: 28)
+                    Text(row.after)
+                        .fontWeight(row.changed ? .semibold : .regular)
+                        .foregroundStyle(row.changed ? Color.primary : Color.secondary)
+                        .frame(width: 158)
+                }
+                .font(.system(size: 13))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(L10n.string(row.id))
+                .accessibilityValue(Text(verbatim: L10n.string("ui.launch_settings.current_profile") + " " + row.before
+                    + ", " + L10n.string("ui.launch_settings.proposed_profile") + " " + row.after))
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .background(alignment: .trailing) { ObeliskStyle.accent.opacity(0.09).frame(width: 174) }
+        .background(.primary.opacity(0.035))
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(.primary.opacity(0.1), lineWidth: 0.75) }
+    }
+}
+
 /// The launch settings of one installed Windows game, as its sheet shows
-/// them: read from Rust, and kept there at each change.
+/// them: read from Rust, and kept there at each change, one change at a time
+/// and each over the ones before it.
 @MainActor @Observable
 final class LaunchSettingsModel: Identifiable {
     private(set) var settings: LaunchSettings?
     private(set) var isLoading = true
     private(set) var error: String?
+    /// The choices as the player last made them, which Rust may not have kept yet.
+    private var chosen = LaunchChoices()
+    /// The choices still to keep. Only the latest wait: a change made while
+    /// Rust keeps an earlier one replaces those waiting.
+    private var waiting: LaunchChoices?
+    private var isKeeping = false
+    /// The arguments as the player types them, until the field is done.
+    private var typedArguments: String?
+    /// Where the player holds the render resolution's thumb, until they let go.
+    private var heldRenderPercent: UInt32?
+    private(set) var holdsRenderPercent = false
     @ObservationIgnored private let load: () async throws -> LaunchSettings?
     @ObservationIgnored private let save: (LaunchChoices) async throws -> LaunchSettings?
 
@@ -20,6 +202,7 @@ final class LaunchSettingsModel: Identifiable {
         isLoading = true
         do {
             settings = try await load()
+            if !isKeeping, let settings { chosen = settings.choices }
             error = nil
         } catch {
             self.error = error.localizedDescription
@@ -28,32 +211,92 @@ final class LaunchSettingsModel: Identifiable {
     }
 
     /// Changes one of the player's choices and keeps them: Rust drops those
-    /// the game already has by default.
+    /// the game already has by default. A change made before Rust kept the
+    /// last one adds to it.
     func choose(_ change: (inout LaunchChoices) -> Void) {
-        guard var choices = settings?.choices else { return }
-        change(&choices)
-        Task { await keep(choices) }
-    }
-
-    /// Keeps what the player typed as the game's launch arguments, when it
-    /// changed. Spaces alone are no arguments.
-    func setArguments(_ text: String) {
-        let arguments = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let settings, (settings.choices.arguments ?? "") != arguments else { return }
-        choose { $0.arguments = arguments.isEmpty ? nil : arguments }
+        guard settings != nil else { return }
+        let before = chosen
+        change(&chosen)
+        if chosen != before { keep() }
     }
 
     /// Forgets every choice: the game runs as Obelisk knows it best.
     func reset() {
-        Task { await keep(LaunchChoices()) }
+        chosen = LaunchChoices()
+        keep()
     }
 
-    private func keep(_ choices: LaunchChoices) async {
-        do {
-            if let saved = try await save(choices) { settings = saved }
-            error = nil
-        } catch {
-            self.error = error.localizedDescription
+    /// The game's launch arguments as the field shows them: what the player
+    /// types, else the ones last chosen.
+    var arguments: String {
+        get { typedArguments ?? chosen.arguments ?? "" }
+        set { typedArguments = newValue }
+    }
+
+    /// Keeps what the player typed as the game's launch arguments, when it
+    /// changed, once the field is done. Spaces alone are no arguments.
+    func keepArguments() {
+        guard let typed = typedArguments else { return }
+        typedArguments = nil
+        let arguments = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        choose { $0.arguments = arguments.isEmpty ? nil : arguments }
+    }
+
+    /// The render resolution as the slider shows it: where the thumb is held,
+    /// else the share last chosen, before Rust kept it too.
+    var renderPercent: UInt32? {
+        if let heldRenderPercent { return heldRenderPercent }
+        if isKeeping, let percent = chosen.renderPercent { return percent }
+        return settings?.renderPercent
+    }
+
+    /// The player took the render resolution's thumb.
+    func holdRenderPercent() {
+        holdsRenderPercent = true
+    }
+
+    /// Moves the render resolution to `percent`, snapped to the stops. A held
+    /// thumb only shows it; a keyboard or VoiceOver step keeps it at once.
+    func moveRenderPercent(to percent: UInt32) {
+        let snapped = RenderPercent.snapped(percent)
+        if holdsRenderPercent {
+            heldRenderPercent = snapped
+        } else {
+            choose { $0.renderPercent = snapped }
+        }
+    }
+
+    /// The player let the thumb go: the share it was held at is kept.
+    func letGoOfRenderPercent() {
+        holdsRenderPercent = false
+        guard let held = heldRenderPercent else { return }
+        heldRenderPercent = nil
+        choose { $0.renderPercent = held }
+    }
+
+    /// Keeps the choices in Rust, one save at a time, so that an earlier save
+    /// never comes back over a later one.
+    private func keep() {
+        waiting = chosen
+        guard !isKeeping else { return }
+        isKeeping = true
+        Task {
+            while let choices = waiting {
+                waiting = nil
+                do {
+                    if let saved = try await save(choices) { settings = saved }
+                    error = nil
+                } catch {
+                    self.error = error.localizedDescription
+                    // The field keeps the arguments Rust could not keep, to try again.
+                    if waiting == nil, typedArguments == nil, choices.arguments != settings?.choices.arguments {
+                        typedArguments = choices.arguments ?? ""
+                    }
+                }
+                // Nothing newer waits: the choices are the ones Rust has.
+                if waiting == nil, let settings { chosen = settings.choices }
+            }
+            isKeeping = false
         }
     }
 
@@ -64,22 +307,36 @@ final class LaunchSettingsModel: Identifiable {
         settings.flatMap { settings in settings.engines.first { $0.engine == settings.engine } }
     }
 
-    /// What the chosen backend offers on the chosen engine.
+    /// What the chosen backend offers on the chosen engine; nothing in
+    /// compatibility mode, where Wine's own Direct3D renders.
     var graphicsOffer: LaunchGraphicsOffer? {
-        guard let settings else { return nil }
+        guard let settings, !settings.compatibility else { return nil }
         return engineOffer?.graphics.first { $0.graphics == settings.graphics }
+    }
+
+    /// Picks what renders the game: a backend, which ends compatibility
+    /// mode, or compatibility mode, which keeps the backend for later.
+    func choose(_ renderer: GraphicsRenderer) {
+        choose { choices in
+            switch renderer {
+            case .backend(let graphics):
+                choices.graphics = graphics
+                choices.compatibility = false
+            case .compatibility:
+                choices.compatibility = true
+            }
+        }
     }
 }
 
 /// The sheet behind a Windows game's Launch Settings: the arguments added to
 /// its command line, its engine, then the CPU translator that engine has,
 /// then the graphics backend and its options, each as the chosen engine
-/// allows, and Metal's Performance HUD, every one said in a sentence.
+/// allows, the render resolution where the engine offers one, and Metal's
+/// Performance HUD, every one said in a sentence.
 struct LaunchSettingsSheet: View {
-    let model: LaunchSettingsModel
+    @Bindable var model: LaunchSettingsModel
     let gameName: String
-    /// The arguments as the player types them, kept once the field is done.
-    @State private var arguments = ""
     @FocusState private var editsArguments: Bool
     @Environment(\.dismiss) private var dismiss
 
@@ -95,17 +352,11 @@ struct LaunchSettingsSheet: View {
         }
         .frame(width: 560, height: 680)
         .tint(ObeliskStyle.accent)
-        .task {
-            await model.appear()
-            arguments = model.settings?.choices.arguments ?? ""
-        }
-        .onChange(of: model.settings?.choices.arguments) { _, kept in
-            if !editsArguments { arguments = kept ?? "" }
-        }
+        .task { await model.appear() }
         .onChange(of: editsArguments) { _, editing in
-            if !editing { model.setArguments(arguments) }
+            if !editing { model.keepArguments() }
         }
-        .onDisappear { model.setArguments(arguments) }
+        .onDisappear { model.keepArguments() }
         .accessibilityIdentifier("launch-settings-sheet")
     }
 
@@ -126,7 +377,16 @@ struct LaunchSettingsSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     ObeliskCard { argumentsRow }
-                    ObeliskCard { engineRow(settings) }
+                    ObeliskCard {
+                        engineRow(settings)
+                        if model.engineOffer?.gameMode == true {
+                            ObeliskCardDivider()
+                            gameModeRow(settings)
+                        }
+                    }
+                    if settings.engine != .arm64 {
+                        ObeliskCard { scrollPercentRow(settings) }
+                    }
                     SheetSection(title: L10n.string("ui.launch_settings.cpu")) {
                         ObeliskCard { translatorRow }
                     }
@@ -136,6 +396,26 @@ struct LaunchSettingsSheet: View {
                             if model.graphicsOffer?.options.contains(.rayTracing) == true {
                                 ObeliskCardDivider()
                                 rayTracingRow(settings)
+                            }
+                            if model.graphicsOffer?.options.contains(.metalFxSpatial) == true {
+                                ObeliskCardDivider()
+                                metalfxSpatialRow(settings)
+                            }
+                            if model.graphicsOffer?.options.contains(.lowLatency) == true {
+                                ObeliskCardDivider()
+                                lowLatencyRow(settings)
+                            }
+                            if let lowest = model.engineOffer?.lowestRenderPercent {
+                                ObeliskCardDivider()
+                                renderPercentRow(settings, lowest: lowest)
+                            }
+                            if model.engineOffer?.emulateModes == true {
+                                ObeliskCardDivider()
+                                emulateModesRow(settings)
+                            }
+                            if model.graphicsOffer?.options.contains(.frameCap) == true {
+                                ObeliskCardDivider()
+                                frameCapRow(settings)
                             }
                             ObeliskCardDivider()
                             performanceHudRow(settings)
@@ -151,30 +431,57 @@ struct LaunchSettingsSheet: View {
         }
     }
 
-    /// A whole command line: a field across the card, under its row.
-    private var argumentsRow: some View {
+    /// A row whose switch turns one of the player's choices on or off.
+    private func toggleRow(title: String, detail: String, symbol: String, colors: [Color],
+                           identifier: String, isOn: Bool,
+                           choose: @escaping (inout LaunchChoices, Bool) -> Void) -> some View {
+        ObeliskRow(title: title) {
+            SymbolTile(name: symbol, colors: colors)
+        } detail: {
+            Text(detail)
+        } accessory: {
+            Toggle(title, isOn: Binding(get: { isOn }, set: { on in model.choose { choose(&$0, on) } }))
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .pointerCursor()
+                .accessibilityIdentifier(identifier)
+        }
+    }
+
+    /// A row whose control spans the card, under it.
+    private func wideRow<Icon: View, Detail: View, Control: View>(
+        title: String,
+        @ViewBuilder icon: () -> Icon,
+        @ViewBuilder detail: () -> Detail,
+        @ViewBuilder control: () -> Control
+    ) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            ObeliskRow(title: L10n.string("ui.launch_settings.arguments")) {
-                SymbolTile(name: "terminal.fill", colors: TileColors.graphite)
-            } detail: {
-                Text(L10n.string("ui.launch_settings.arguments_detail"))
-            } accessory: {
-                EmptyView()
-            }
-            TextField(L10n.string("ui.launch_settings.arguments"), text: $arguments,
+            ObeliskRow(title: title, icon: icon, detail: detail) { EmptyView() }
+            control()
+                .padding(.leading, 64)
+                .padding(.trailing, 18)
+                .padding(.bottom, 16)
+        }
+    }
+
+    /// A whole command line.
+    private var argumentsRow: some View {
+        wideRow(title: L10n.string("ui.launch_settings.arguments")) {
+            SymbolTile(name: "terminal.fill", colors: TileColors.graphite)
+        } detail: {
+            Text(L10n.string("ui.launch_settings.arguments_detail"))
+        } control: {
+            TextField(L10n.string("ui.launch_settings.arguments"), text: $model.arguments,
                       prompt: Text(L10n.string("ui.launch_settings.arguments_placeholder")))
                 .textFieldStyle(.plain)
                 .font(.system(size: 13, design: .monospaced))
                 .labelsHidden()
                 .focused($editsArguments)
-                .onSubmit { model.setArguments(arguments) }
+                .onSubmit { model.keepArguments() }
                 .padding(.horizontal, 12)
                 .frame(height: 36)
                 .modifier(SignInWell(isFocused: editsArguments))
                 .accessibilityIdentifier("launch-settings-arguments")
-                .padding(.leading, 64)
-                .padding(.trailing, 18)
-                .padding(.bottom, 16)
         }
     }
 
@@ -198,6 +505,13 @@ struct LaunchSettingsSheet: View {
         }
     }
 
+    private func gameModeRow(_ settings: LaunchSettings) -> some View {
+        toggleRow(title: L10n.string("ui.launch_settings.game_mode"),
+                  detail: L10n.string("ui.launch_settings.game_mode_detail"),
+                  symbol: "gamecontroller.fill", colors: TileColors.green,
+                  identifier: "launch-settings-game-mode", isOn: settings.gameMode) { $0.gameMode = $1 }
+    }
+
     @ViewBuilder
     private var translatorRow: some View {
         if let offer = model.engineOffer {
@@ -214,20 +528,24 @@ struct LaunchSettingsSheet: View {
     @ViewBuilder
     private func graphicsRow(_ settings: LaunchSettings) -> some View {
         if let engine = model.engineOffer {
+            let renderer = GraphicsRenderer(settings)
             ObeliskRow(title: L10n.string("ui.launch_settings.backend")) {
                 SymbolTile(name: "square.3.layers.3d", colors: TileColors.green)
             } detail: {
-                Text(Self.detail(of: settings.graphics))
+                Text(Self.detail(of: renderer))
             } accessory: {
                 GlassMenuPicker(title: L10n.string("ui.launch_settings.backend"),
-                                value: marked(Self.name(of: settings.graphics),
-                                              isDefault: settings.graphics == engine.defaultGraphics),
-                                selection: Binding(get: { settings.graphics },
-                                                   set: { graphics in model.choose { $0.graphics = graphics } }),
+                                value: marked(Self.name(of: renderer),
+                                              isDefault: renderer == .backend(engine.defaultGraphics)),
+                                selection: Binding(get: { renderer }, set: { model.choose($0) }),
                                 identifier: "launch-settings-graphics") {
                     ForEach(engine.graphics, id: \.graphics) { offer in
                         Text(marked(Self.name(of: offer.graphics), isDefault: offer.graphics == engine.defaultGraphics))
-                            .tag(offer.graphics)
+                            .tag(GraphicsRenderer.backend(offer.graphics))
+                    }
+                    if engine.compatibility {
+                        Text(Self.name(of: GraphicsRenderer.compatibility))
+                            .tag(GraphicsRenderer.compatibility)
                     }
                 }
             }
@@ -235,35 +553,93 @@ struct LaunchSettingsSheet: View {
     }
 
     private func rayTracingRow(_ settings: LaunchSettings) -> some View {
-        ObeliskRow(title: L10n.string("ui.launch_settings.ray_tracing")) {
-            SymbolTile(name: "sparkles", colors: TileColors.gold)
+        toggleRow(title: L10n.string("ui.launch_settings.ray_tracing"),
+                  detail: L10n.string("ui.launch_settings.ray_tracing_detail"),
+                  symbol: "sparkles", colors: TileColors.gold,
+                  identifier: "launch-settings-ray-tracing", isOn: settings.rayTracing) { $0.rayTracing = $1 }
+    }
+
+    private func metalfxSpatialRow(_ settings: LaunchSettings) -> some View {
+        toggleRow(title: L10n.string("ui.launch_settings.metalfx_spatial"),
+                  detail: L10n.string("ui.launch_settings.metalfx_spatial_detail"),
+                  symbol: "arrow.up.left.and.arrow.down.right", colors: TileColors.blue,
+                  identifier: "launch-settings-metalfx-spatial", isOn: settings.metalfxSpatial) { $0.metalfxSpatial = $1 }
+    }
+
+    private func scrollPercentRow(_ settings: LaunchSettings) -> some View {
+        ObeliskRow(title: L10n.string("ui.launch_settings.scroll_percent")) {
+            SymbolTile(name: "computermouse", colors: TileColors.grey)
         } detail: {
-            Text(L10n.string("ui.launch_settings.ray_tracing_detail"))
+            Text(L10n.string("ui.launch_settings.scroll_percent_detail"))
         } accessory: {
-            Toggle(L10n.string("ui.launch_settings.ray_tracing"),
-                   isOn: Binding(get: { settings.rayTracing },
-                                 set: { rayTracing in model.choose { $0.rayTracing = rayTracing } }))
-                .toggleStyle(.switch)
-                .labelsHidden()
-                .pointerCursor()
-                .accessibilityIdentifier("launch-settings-ray-tracing")
+            GlassMenuPicker(title: L10n.string("ui.launch_settings.scroll_percent"),
+                            value: ScrollPercent.name(of: settings.scrollPercent),
+                            selection: Binding(get: { settings.scrollPercent },
+                                               set: { percent in model.choose { $0.scrollPercent = percent } }),
+                            identifier: "launch-settings-scroll-percent") {
+                ForEach(ScrollPercent.steps, id: \.self) { percent in
+                    Text(ScrollPercent.name(of: percent)).tag(percent)
+                }
+            }
         }
     }
 
-    private func performanceHudRow(_ settings: LaunchSettings) -> some View {
-        ObeliskRow(title: L10n.string("ui.launch_settings.performance_hud")) {
-            SymbolTile(name: "gauge.with.needle.fill", colors: TileColors.violet)
+    private func emulateModesRow(_ settings: LaunchSettings) -> some View {
+        toggleRow(title: L10n.string("ui.launch_settings.emulate_modes"),
+                  detail: L10n.string("ui.launch_settings.emulate_modes_detail"),
+                  symbol: "rectangle.on.rectangle", colors: TileColors.violet,
+                  identifier: "launch-settings-emulate-modes", isOn: settings.emulateModes) { $0.emulateModes = $1 }
+    }
+
+    private func lowLatencyRow(_ settings: LaunchSettings) -> some View {
+        toggleRow(title: L10n.string("ui.launch_settings.low_latency"),
+                  detail: L10n.string("ui.launch_settings.low_latency_detail"),
+                  symbol: "hand.tap", colors: TileColors.green,
+                  identifier: "launch-settings-low-latency", isOn: settings.lowLatency) { $0.lowLatency = $1 }
+    }
+
+    private func renderPercentRow(_ settings: LaunchSettings, lowest: UInt32) -> some View {
+        wideRow(title: L10n.string("ui.launch_settings.render_percent")) {
+            SymbolTile(name: "display", colors: TileColors.blue)
         } detail: {
-            Text(L10n.string("ui.launch_settings.performance_hud_detail"))
-        } accessory: {
-            Toggle(L10n.string("ui.launch_settings.performance_hud"),
-                   isOn: Binding(get: { settings.performanceHud },
-                                 set: { shown in model.choose { $0.performanceHud = shown } }))
-                .toggleStyle(.switch)
-                .labelsHidden()
-                .pointerCursor()
-                .accessibilityIdentifier("launch-settings-performance-hud")
+            Text(L10n.string("ui.launch_settings.render_percent_detail"))
+        } control: {
+            RenderPercentSlider(model: model, percent: model.renderPercent ?? settings.renderPercent, lowest: lowest)
         }
+    }
+
+    private func frameCapRow(_ settings: LaunchSettings) -> some View {
+        ObeliskRow(title: L10n.string("ui.launch_settings.frame_cap")) {
+            SymbolTile(name: "speedometer", colors: TileColors.gold)
+        } detail: {
+            Text(Self.frameCapDetail(settings))
+        } accessory: {
+            GlassMenuPicker(title: L10n.string("ui.launch_settings.frame_cap"),
+                            value: FrameCap.name(of: settings.choices.frameCap),
+                            selection: Binding(get: { settings.choices.frameCap },
+                                               set: { cap in model.choose { $0.frameCap = cap } }),
+                            identifier: "launch-settings-frame-cap") {
+                ForEach(FrameCap.choices, id: \.self) { cap in
+                    Text(FrameCap.name(of: cap)).tag(cap)
+                }
+            }
+        }
+    }
+
+    /// What the limit is for, and the rate it comes to on the main display,
+    /// where a game starts, when that is not the one picked: 60 is 50 at 100 Hz.
+    private static func frameCapDetail(_ settings: LaunchSettings) -> String {
+        guard let fitted = settings.frameCap, fitted != settings.choices.frameCap else {
+            return L10n.string("ui.launch_settings.frame_cap_detail")
+        }
+        return L10n.string("ui.launch_settings.frame_cap_detail_fitted", Int(fitted))
+    }
+
+    private func performanceHudRow(_ settings: LaunchSettings) -> some View {
+        toggleRow(title: L10n.string("ui.launch_settings.performance_hud"),
+                  detail: L10n.string("ui.launch_settings.performance_hud_detail"),
+                  symbol: "gauge.with.needle.fill", colors: TileColors.violet,
+                  identifier: "launch-settings-performance-hud", isOn: settings.performanceHud) { $0.performanceHud = $1 }
     }
 
     /// When the choices apply, how to forget them, and why the last could not
@@ -296,6 +672,7 @@ struct LaunchSettingsSheet: View {
         switch engine {
         case .rosetta: L10n.string("ui.launch_settings.engine.rosetta")
         case .linux: L10n.string("ui.launch_settings.engine.linux")
+        case .arm64: L10n.string("ui.launch_settings.engine.arm64")
         }
     }
 
@@ -303,6 +680,7 @@ struct LaunchSettingsSheet: View {
         switch engine {
         case .rosetta: L10n.string("ui.launch_settings.engine.rosetta_detail")
         case .linux: L10n.string("ui.launch_settings.engine.linux_detail")
+        case .arm64: L10n.string("ui.launch_settings.engine.arm64_detail")
         }
     }
 
@@ -324,6 +702,118 @@ struct LaunchSettingsSheet: View {
         switch graphics {
         case .d3dMetal: L10n.string("ui.launch_settings.graphics.d3dmetal_detail")
         case .dxmt: L10n.string("ui.launch_settings.graphics.dxmt_detail")
+        }
+    }
+
+    static func name(of renderer: GraphicsRenderer) -> String {
+        switch renderer {
+        case .backend(let graphics): name(of: graphics)
+        case .compatibility: L10n.string("ui.launch_settings.graphics.compatibility")
+        }
+    }
+
+    static func detail(of renderer: GraphicsRenderer) -> String {
+        switch renderer {
+        case .backend(let graphics): detail(of: graphics)
+        case .compatibility: L10n.string("ui.launch_settings.graphics.compatibility_detail")
+        }
+    }
+}
+
+/// The frame caps the player picks from, in frames a second: none, two
+/// fixed ones and the screen's refresh rate. Rust holds the game to the
+/// refresh rate over the fewest whole refreshes a frame that stay at or
+/// below the one picked.
+enum FrameCap {
+    /// The screen's refresh rate, as Rust spells it.
+    static let display: UInt32 = 0
+    static let choices: [UInt32?] = [nil, 30, 60, display]
+
+    static func name(of cap: UInt32?) -> String {
+        switch cap {
+        case nil: L10n.string("ui.launch_settings.frame_cap.off")
+        case display: L10n.string("ui.launch_settings.frame_cap.display")
+        case let cap?: L10n.string("ui.launch_settings.frame_cap.fps", Int(cap))
+        }
+    }
+}
+
+/// How far a mouse wheel's notch scrolls, in whole percent of Wine's own.
+enum ScrollPercent {
+    static let normal: UInt16 = 100
+    static let steps: [UInt16] = [50, 75, normal, 150, 200, 300]
+
+    static func name(of percent: UInt16) -> String {
+        percent == normal ? L10n.string("ui.launch_settings.scroll_percent.normal")
+            : DownloadFormatting.percent(Double(percent) / 100)
+    }
+}
+
+/// The render resolution's shares, in whole percent of the screen's pixels.
+enum RenderPercent {
+    /// All of the pixels.
+    static let native: UInt32 = 100
+    /// The shares the slider snaps to: three round ones and Native.
+    static let stops: [UInt32] = [25, 50, 75, native]
+
+    /// `percent`, or the stop within two points of it.
+    static func snapped(_ percent: UInt32) -> UInt32 {
+        stops.first { abs($0.distance(to: percent)) <= 2 } ?? percent
+    }
+
+    static func name(of percent: UInt32) -> String {
+        percent >= native ? L10n.string("ui.launch_settings.render_percent.native")
+                          : DownloadFormatting.percent(Double(percent) / 100)
+    }
+}
+
+/// A slider from the lowest share to Native, with the share beside it. Its
+/// model snaps it to the stops and keeps the share when the thumb is let go,
+/// or at once for a keyboard or VoiceOver step.
+private struct RenderPercentSlider: View {
+    let model: LaunchSettingsModel
+    /// The share to show.
+    let percent: UInt32
+    let lowest: UInt32
+
+    /// The stops, as the slider's own type has them.
+    private static let ticks = RenderPercent.stops.map { Double($0) }
+
+    var body: some View {
+        let title = L10n.string("ui.launch_settings.render_percent")
+        let value = RenderPercent.name(of: percent)
+        let position = Binding<Double>(get: { Double(percent) }, set: { move(to: UInt32($0.rounded())) })
+        let range = Double(lowest)...Double(RenderPercent.native)
+        HStack(spacing: 12) {
+            Slider(value: position,
+                   in: range,
+                   label: { Text(title) },
+                   ticks: {
+                       SliderTickContentForEach(Self.ticks, id: \.self) { stop in SliderTick(stop) }
+                   },
+                   onEditingChanged: { editing in
+                       if editing { model.holdRenderPercent() } else { model.letGoOfRenderPercent() }
+                   })
+                .labelsHidden()
+                .accessibilityLabel(title)
+                .accessibilityValue(value)
+                .accessibilityIdentifier("launch-settings-render-percent")
+            Text(value)
+                .font(.system(size: 13, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 56, alignment: .trailing)
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// Moves the thumb, with a tap under the finger as a held thumb reaches a stop.
+    private func move(to position: UInt32) {
+        let before = model.renderPercent
+        model.moveRenderPercent(to: position)
+        if model.holdsRenderPercent, let now = model.renderPercent, now != before,
+           RenderPercent.stops.contains(now) {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
     }
 }

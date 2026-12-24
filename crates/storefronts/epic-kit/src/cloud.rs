@@ -50,6 +50,38 @@ pub struct CloudRules {
     pub exclude: Vec<String>,
 }
 
+/// What a game's catalog item says of its Cloud.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CloudCatalog {
+    /// The rules of the build, when the catalog names a save folder for it.
+    pub rules: Option<CloudRules>,
+    /// Each attribute whose name mentions a Cloud, with its value cut to 400
+    /// characters, to tell why a game has none.
+    pub attributes: BTreeMap<String, String>,
+}
+
+impl CloudCatalog {
+    pub(crate) fn from_attributes(
+        attributes: &BTreeMap<String, serde_json::Value>,
+        platform: Platform,
+    ) -> Result<Self, EpicError> {
+        Ok(Self {
+            rules: CloudRules::from_attributes(attributes, platform)?,
+            attributes: attributes
+                .iter()
+                .filter(|(name, _)| name.to_ascii_lowercase().contains("cloud"))
+                .map(|(name, value)| {
+                    let value = value.get("value").unwrap_or(value);
+                    let text = value
+                        .as_str()
+                        .map_or_else(|| value.to_string(), str::to_owned);
+                    (name.clone(), text.chars().take(400).collect())
+                })
+                .collect(),
+        })
+    }
+}
+
 /// The build of a game that runs, and where its save folder's variables point.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CloudPlatform {
@@ -73,8 +105,7 @@ impl CloudPlatform {
 #[derive(Clone, Debug)]
 pub struct ResolvedCloudRules {
     pub directory: PathBuf,
-    include: Vec<String>,
-    exclude: Vec<String>,
+    rules: CloudRules,
     anchor: PathBuf,
 }
 
@@ -153,6 +184,19 @@ impl CloudListing {
 }
 
 impl CloudRules {
+    /// Cave Story+ has one save beside its executable. A normal Epic include
+    /// matches suffixes and subdirectories too, which is unsafe at this root.
+    fn installation_file(&self) -> Option<&'static str> {
+        let folder = self.cloud_save_folder.as_deref()?;
+        (folder
+            .trim_end_matches(['/', '\\'])
+            .eq_ignore_ascii_case("{InstallDir}")
+            && self.cloud_save_folder_mac.is_none()
+            && self.include == ["Profile.dat"]
+            && self.exclude.is_empty())
+        .then_some("Profile.dat")
+    }
+
     /// The rules of the Mac or the Windows build, or `None` when the catalog
     /// names no save folder for it.
     pub(crate) fn from_attributes(
@@ -274,7 +318,7 @@ impl CloudRules {
                 "{usersavedgames}/",
             ],
         };
-        let anchor = if lowercase.starts_with("{installdir}/") {
+        let anchor = if lowercase.starts_with("{installdir}/") || lowercase == "{installdir}" {
             &install
         } else if personal.iter().any(|prefix| lowercase.starts_with(prefix)) {
             &base
@@ -324,18 +368,22 @@ impl CloudRules {
         }
         let directory = spelled_on_disk(anchor, &directory)?;
         let lowercase = |path: &Path| path.to_string_lossy().to_lowercase();
-        if directory == *anchor
-            || protected
-                .iter()
-                .any(|folder| lowercase(&directory) == lowercase(&base.join(folder)))
+        if directory == *anchor {
+            const CAVE_STORY: &str = "1dea8a6ddb544842a58e4b5c8675ff58";
+            if app_name != CAVE_STORY || self.installation_file().is_none() {
+                return Err(EpicError::UnsafePath(directory.display().to_string()));
+            }
+        }
+        if protected
+            .iter()
+            .any(|folder| lowercase(&directory) == lowercase(&base.join(folder)))
         {
             return Err(EpicError::UnsafePath(directory.display().to_string()));
         }
         let resolved = ResolvedCloudRules {
             directory,
             anchor: anchor.clone(),
-            include: self.include.clone(),
-            exclude: self.exclude.clone(),
+            rules: self.clone(),
         };
         resolved.check_directory()?;
         Ok(resolved)
@@ -349,10 +397,15 @@ impl CloudRules {
     /// `accepts` revalidates on every call, which is O(names x filters).
     pub fn filters(&self) -> Result<CloudFilters<'_>, EpicError> {
         self.validate()?;
-        Ok(CloudFilters {
+        Ok(self.validated_filters())
+    }
+
+    fn validated_filters(&self) -> CloudFilters<'_> {
+        CloudFilters {
             include: &self.include,
             exclude: &self.exclude,
-        })
+            installation_file: self.installation_file(),
+        }
     }
 }
 
@@ -360,17 +413,27 @@ impl CloudRules {
 pub struct CloudFilters<'a> {
     include: &'a [String],
     exclude: &'a [String],
+    installation_file: Option<&'static str>,
 }
 
 impl CloudFilters<'_> {
     pub fn accepts(&self, relative: &str) -> Result<bool, EpicError> {
+        if let Some(name) = self.installation_file {
+            relative_path(relative)?;
+            return Ok(relative == name);
+        }
         accepts(relative, self.include, self.exclude)
     }
 }
 
 impl ResolvedCloudRules {
+    /// A single file at the installation root. Never enumerate that tree.
+    pub fn installation_file(&self) -> Option<&'static str> {
+        self.rules.installation_file()
+    }
+
     pub fn accepts(&self, relative: &str) -> Result<bool, EpicError> {
-        accepts(relative, &self.include, &self.exclude)
+        self.rules.validated_filters().accepts(relative)
     }
 
     /// Revalidates every existing parent. Does not create directories or files.

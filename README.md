@@ -52,14 +52,14 @@
 
 ## What is Obelisk?
 
-Obelisk is a free game launcher for Macs with Apple silicon. Sign in with your Steam, Epic Games and GOG accounts, and every game you own shows up in one library, ready to download and play.
+Obelisk is a free game launcher for Macs with Apple silicon. Sign in with your Steam, Epic Games, GOG and Xbox accounts, and every game you own shows up in one library, ready to download and play.
 
 Windows games play too. Obelisk sets everything up for you: no bottles to create, no Wine to configure, no launcher to install. Click **Download**, then **Play**.
 
 - **One library.** Every store in one place, with search across all of them, your recently played games and what is installed on this Mac.
-- **No other launcher needed.** Steam, the Epic Games Launcher and GOG Galaxy do not need to be installed. Obelisk downloads, updates and launches games itself.
+- **No other launcher needed.** Steam, the Epic Games Launcher, GOG Galaxy and the Xbox app do not need to be installed. Obelisk downloads, updates and launches games itself.
 - **Windows games without setup.** Windows versions run through [Voile](https://github.com/Zagrios/voile), Obelisk's Windows runtime, which Obelisk installs and keeps up to date on its own.
-- **Know how a game runs before you play.** A game's page shows the frame rate other players measured on a Mac with your chip.
+- **Know how a game runs before you play.** A game's page shows the compatibility rating other players gave it out of five.
 - **Your saves follow you.** Steam and Epic Cloud saves sync before you play and after you quit.
 - **Your friends are here.** See who is online and what they play, chat with Steam friends, and invite them or join their games.
 - **Made for the Mac.** A native macOS app, made with SwiftUI.
@@ -68,7 +68,7 @@ Windows games play too. Obelisk sets everything up for you: no bottles to create
 
 - A Mac with Apple silicon (M1 or later). Intel Macs are not supported.
 - macOS Tahoe 26.4 or later.
-- Rosetta, for Windows games. If it is missing, Obelisk asks macOS to install it the first time a game needs it.
+- Rosetta, for the default Windows engine and games that use Intel components. If it is missing, Obelisk asks macOS to install it the first time a game needs it.
 - Disk space for your games. The first Windows game also downloads [Voile](https://github.com/Zagrios/voile), a few hundred MB, once.
 
 ## Installation
@@ -79,7 +79,7 @@ Windows games play too. Obelisk sets everything up for you: no bottles to create
 
 Obelisk is signed and notarized by Apple, so it opens without a security warning.
 
-**Updating Obelisk:** Obelisk looks for a new version by itself. It downloads it in the background and installs it the next time you quit Obelisk. If you rarely do, it offers the new version in a window after a while. **Check for Updates…** in the Obelisk menu looks right away, and **Settings → Updates** lets Obelisk ask before downloading instead. Your games, saves and sign-ins stay where they are.
+**Updating Obelisk:** Obelisk looks for a new version by itself. It downloads it in the background and installs it the next time you quit Obelisk. If you rarely do, it offers the new version in a window after a while. **Check for Updates…** in the Obelisk menu looks right away, and **Settings → Updates** lets Obelisk ask before downloading instead. **Beta versions**, in the same place, also gets the pre-releases of Obelisk and of the Voile engine, whichever version is newest. Turned off, Obelisk goes back to its latest release when you quit it, and Voile at the next Windows game launch. Your games, saves and sign-ins stay where they are.
 
 ## Getting started
 
@@ -89,6 +89,7 @@ Obelisk is signed and notarized by Apple, so it opens without a security warning
 2. Sign in to the stores you use:
    - **Steam:** scan the QR code with the Steam mobile app, or enter your account name and password, then confirm with Steam Guard.
    - **Epic Games** and **GOG:** a window shows the store's own sign-in page. Sign in there, and Obelisk takes over once you are done.
+   - **Xbox:** a window shows Microsoft's own sign-in page. The first sign-in adds this Mac to the devices of your Microsoft account, as a Windows PC is added: Microsoft issues a game's licence to a device. You can remove it at any time on [account.microsoft.com/devices](https://account.microsoft.com/devices).
 3. Keep **Remember me** on to stay signed in. Obelisk stores the session in your macOS Keychain, never your password.
 4. Open a game and choose **Download**. Once it is installed, choose **Play**.
 
@@ -100,14 +101,17 @@ Obelisk is signed and notarized by Apple, so it opens without a security warning
 
 - **Home** shows your last game, your recently played games and the games installed on this Mac, and searches all your libraries at once.
 - Each store has its own library with cover art, sorted by last played, name or playtime, and filtered to installed games, games compatible with macOS or games you have already played.
-- A game's page shows your playtime, when you last played, its size, its achievements, its news on Steam and its details on Epic Games and GOG.
-- It also shows the game's **Expected FPS** on your Mac: see [How games run](#how-games-run).
+- **Other** holds the games and applications you add yourself from outside any store, such as osu!: a Mac application, a Windows program, or a Windows installer (`.exe` or `.msi`) that Obelisk runs first in its own Windows environment, before keeping the program it installed. Each one shows its icon until you choose a cover and a banner for it, Obelisk counts its playtime, and Home shows them beside your stores' games.
+- A game's page shows your playtime, when you last played, its size, its achievements, its news on Steam and its details on Epic Games, GOG and Xbox.
+- See the game's **Compatibility** rating under Play. Learn [how games run](#how-games-run).
 
 ### Downloads and updates
 
-- **Download** picks the Mac version of a game when there is one, otherwise the Windows version.
+- **Download** prefers the Mac version when it runs natively on Apple silicon. Otherwise, Obelisk downloads the Windows version if available. When both versions are offered, use the arrow on the button to choose one, then click **Download**.
+- Each additional installation has a card beside the game's cover. Click a card to switch versions or platforms. Click **+** to open **Versions** and install another one alongside it.
 - Downloads wait in one queue, whatever their store, and run one at a time. The **downloads** button above Settings in the sidebar shows the download speed and lets you pause, resume, reorder or remove each download.
 - An interrupted download resumes where it stopped, even after quitting Obelisk.
+- To keep downloads from using your whole connection, limit their speed with **Download settings** in **Settings → Games**. The limit applies at once, whatever the store. The same row chooses whether speeds read in bytes or in megabits per second.
 - Games update automatically when a new version comes out. Updates wait while you play. To update only when you launch a game, turn off **Update games automatically** in **Settings → Games**.
 - You can play an installed game while another one downloads.
 - **Verify game files**, in the gear menu next to the **Play** button, repairs missing or damaged files. **Uninstall** is in the same menu.
@@ -129,7 +133,7 @@ Obelisk is signed and notarized by Apple, so it opens without a security warning
 
 ### In-game overlay
 
-Press **Shift+Tab** during a game to open the overlay without leaving it. It shows your friends, the game's achievements, its store page and the invitations you received. Steam games can also ask you there to authorize an in-game purchase.
+Press **Shift+Tab** during a game to open the overlay without leaving it; Settings lets you pick other keys. It shows your friends, the game's achievements, its store page and the invitations you received. Steam games can also ask you there to authorize an in-game purchase.
 
 <img src="https://github.com/user-attachments/assets/77b7c3f4-f817-4640-be39-c06bd8f6d4c0" />
 
@@ -142,16 +146,17 @@ Some controllers, such as the Steam Controller, get full support once Obelisk is
 
 ## Store support
 
-|                           | Steam | Epic Games | GOG |
-| ------------------------- | :---: | :--------: | :-: |
-| Mac games                 |  ✅   |     ✅     | ✅  |
-| Windows games             |  ✅   |     ✅     | ✅  |
-| Automatic updates         |  ✅   |     ✅     | ✅  |
-| Cloud saves               |  ✅   |     ✅     | ❌  |
-| Achievements              |  ✅   |     ✅     | ✅  |
-| Friends list              |  ✅   |     ✅     | ❌  |
-| Chat and invitations      |  ✅   |     ❌ (in game)     | ❌ (in game)  |
-| In-game overlay           |  ✅   |     ✅     | ✅  |
+|                           | Steam | Epic Games | GOG | Xbox |
+| ------------------------- | :---: | :--------: | :-: | :--: |
+| Mac games                 |  ✅   |     ✅     | ✅  | (none exist) |
+| Windows games             |  ✅   |     ✅     | ✅  | ✅ (see [Known limitations](#known-limitations)) |
+| PC Game Pass              |       |            |     |  ✅  |
+| Automatic updates         |  ✅   |     ✅     | ✅  |  ✅  |
+| Cloud saves               |  ✅   |     ✅     | ❌  |  ❌  |
+| Achievements              |  ✅   |     ✅     | ✅  |  ❌  |
+| Friends list              |  ✅   |     ✅     | ❌  |  ❌  |
+| Chat and invitations      |  ✅   |     ❌ (in game)     | ❌ (in game)  |  ❌  |
+| In-game overlay           |  ✅   |     ✅     | ✅  |  ✅  |
 
 Support for more stores is planned in the near future.
 
@@ -163,7 +168,8 @@ When a game has no Mac version, Obelisk installs its Windows version and runs it
 - Each Windows game gets its own Windows environment. Uninstalling the game deletes it, after its Cloud saves are safe.
 - The software a game needs, such as DirectX or Visual C++, installs by itself before its first launch.
 - Direct3D 10, 11 and 12 games draw with Metal: 64-bit games through Apple's D3DMetal, 32-bit games through DXMT.
-- A Windows game's **Launch Settings**, in the gear menu of its page, add arguments to its command line and choose the engine that runs it and what draws its Direct3D: D3DMetal or DXMT. On D3DMetal, ray tracing can be turned off for a game that renders wrongly with it. Metal's performance HUD can show the frame rate over the game. DLSS is not supported yet.
+- **Wine macOS ARM** is an experimental engine for macOS 27 or later. When your Voile release includes [Mach9](https://github.com/athei/mach9), you can choose it in a game's Launch Settings to run Windows games without Rosetta. Each engine keeps a separate Windows profile, so local saves may differ when you switch. Xbox games use the other engines.
+- A Windows game's **Launch Settings**, in the gear menu of its page, add arguments to its command line and choose the engine that runs it and what draws its Direct3D: D3DMetal or DXMT. On D3DMetal, ray tracing can be turned off for a game that renders wrongly with it. Metal's performance HUD can show the frame rate over the game. On the Linux engine, a game can render at any share of the Retina screen's pixels, from 1 % to Native: fewer pixels, more FPS, and macOS scales the picture up. DLSS is not supported yet. A **Frame rate limit** saves battery and heat, **Low input delay** queues one frame instead of up to three (Rosetta's DXMT and the Linux engine), and **Scroll speed** sets how far the wheel scrolls. On Rosetta's Wine, **OpenGL (compatibility)** starts DirectX 10 and 11 games neither backend runs, **Classic resolutions** such as 800×600 suit older games, DXMT can upscale through **MetalFX**, and each game starts from its own app bundle so macOS's **Game Mode** applies.
 
 
 **Anti-cheat:** We already run games whose anti-cheat supports Linux, such as **Rocket League** and **ELDEN RING**, and more are coming. We are currently working on BattlEye support, and still studying how to run games whose anti-cheat only supports Windows, such as Easy Anti-Cheat on Windows, or works at a lower level of the system. We never modify or bypass an anti-cheat, so every game runs fully legitimately.
@@ -194,39 +200,37 @@ If a game runs worse in Obelisk than in another app on the same Mac, [tell us](#
 
 ## How games run
 
-When a game closes, Obelisk sends its frame rate, how it ended and your Mac's chip to [getobelisk.app](https://getobelisk.app) (see [Privacy](#privacy)). Put together, players' sessions show how each game runs on each Apple chip.
+A game's **Compatibility** score is the average of players' ratings from 1 to 5 for that store and build (Windows or Mac). Click **Compatibility** to read individual ratings and comments, newest first. Click a player's configuration to see their launch settings and software versions. [getobelisk.app](https://getobelisk.app/#performance) also shows averages for each Apple chip.
 
-- **In Obelisk**, a game's page shows **Expected FPS**: the median frame rate of the sessions players played on your Mac's chip. When nobody has played the game on your chip yet, it shows the numbers of the nearest weaker chip, and names that chip. Hover over it to see how many sessions it comes from. Click it to open the game on getobelisk.app.
-- **On [getobelisk.app](https://getobelisk.app)**, one table lists every game players ran, the most played first. It has a column per chip, from the M1 to the newest. Each cell shows the median frame rate, and its 1% low on hover: the rate the slowest 1% of frames stay under. The last columns show how often the game crashed and when it was last played.
-- A session counts toward the frame rate once it lasts a minute. Shorter ones are mostly loading screens and menus, so they only count toward crashes. A crash is a game that ends on an error by itself, never one you stopped from Obelisk.
-- Players use different settings and resolutions, so read these numbers as an order of magnitude.
+For an installed Windows game, a green checkmark and **Current profile** identify ratings that match your launch settings. Click **Apply profile** on another rating to compare its settings with yours. Confirm to use them the next time you launch the game. The launch arguments shown in the comparison replace your custom arguments. If no arguments appear in the comparison, yours stay unchanged. Obelisk skips unknown switches and commands such as `-exec` and never imports store or built-in profile arguments.
+
+Obelisk asks how well a game ran after your first session and whenever the launch settings or Voile version change. If you last gave the game one star, a change in the Obelisk version also triggers the question after your next session.
+
+Choose a star from 1 (won't start) to 5 (runs perfectly), add an optional comment of up to 400 characters and click **Send**. Selecting one star also offers **SOS** to review and send game logs in a separate bug report. Sending a rating never sends logs. You can dismiss the question and use **Rate** or **Edit rating** in the compatibility list later. Added programs are excluded.
+
+Turn off **Ask for compatibility ratings** in **Settings → Games** to skip these questions. You can still read and send ratings from a game's page.
 
 ## Privacy
 
-Obelisk has no account of its own and does not track what you do in it. It talks to Steam, Epic Games and GOG to sign you in and get your games, to getobelisk.app for [how games run](#how-games-run) and for the bug reports you send, and to GitHub to look for a new version of Obelisk.
+Obelisk has no account of its own and does not track what you do in it. It talks to Steam, Epic Games, GOG and Microsoft to sign you in and get your games, to getobelisk.app for [how games run](#how-games-run) and for the bug reports you send, and to GitHub to look for a new version of Obelisk.
 
-- **What Obelisk sends.** When a game closes, one report goes to getobelisk.app:
-  - the game: its store, its ID in that store and its name,
-  - how it ran: how long, how many frames it showed, the median frame rate, the 1% low and the hitches (frames shown more than 100 ms after the previous one),
-  - how it ended: its exit code or signal, and whether you stopped it from Obelisk,
-  - the Mac: its chip, GPU cores, model, memory and macOS version,
-  - the versions of Obelisk and [Voile](https://github.com/Zagrios/voile) it ran with.
-- **What it never sends.** Nothing in a report names you or ties two reports together: no account, no store ID of yours, no device ID. The site's database keeps each report and the time it arrived, not your IP address.
-- **Turning it off.** Turn off **Share game performance** in **Settings → Games**. It is on by default. With it off, Obelisk sends nothing when a game closes, and still shows Expected FPS.
+- **Compatibility ratings.** Closing a game sends nothing to getobelisk.app. Choosing **Send** publishes the rating, optional comment, game name, store and game ID, build platform, Mac chip, macOS, Obelisk and Voile versions, and the launch settings used by the game. This includes filtered profile and custom arguments. Obelisk excludes storefront arguments and environment variables. The filter can miss sensitive data. Check the preview and comment for personal details before sending.
+- **Editing a rating.** Obelisk keeps the last configuration and your submitted review locally. A random key specific to that game, store and build lets this copy of Obelisk replace your vote. The service stores a hash of the key.
+- **Reading ratings.** Obelisk automatically fetches one table for all games at most once an hour. If the request fails, you can retry it from the ratings list. The request does not name the games in your library. Opening the list for a rated game requests its reviews by store, game ID and build. Obelisk reuses the most recent list for five minutes.
 - **Bug reports.** Obelisk sends one only when you send it yourself, from **SOS** on a game's page or **I found a bug** in **Settings → Help**. It holds what you wrote, the contact you gave if any, your Mac's chip, model and macOS version, and the versions of Obelisk and Voile. With **Attach logs** on, it adds the files the sheet lists: the game's logs, Obelisk's log from the last hour and recent crash reports. Obelisk removes your user name from file paths and the device identifiers macOS writes in crash reports. getobelisk.app passes the report to a private channel of Obelisk's Discord server and keeps nothing.
 
 ## Known limitations
 
-- Only games you own through Steam, Epic Games or GOG appear. Adding other games by hand is not supported yet.
-- Games install in Obelisk's library folder, shown in **Settings → Storage**. Another location cannot be chosen yet.
+- Other: Windows programs and packages built for ARM, and Mac applications built only for Intel Macs, are not supported yet. Games added there do not show in the in-game overlay yet.
 - Steam: Workshop content and beta branches are not available yet.
 - GOG: Cloud saves, friends and GOG Galaxy's online features are not available yet. Games only offered in GOG's older download format cannot be installed yet.
+- Xbox: this store is new, and many of its games do not start yet. Voile's Xbox runtime answers only part of what a game may ask of Xbox, so a game may stop at its first screen. Only the games the Microsoft Store packages for PC in its MSIXVC format appear: older Microsoft Store games, games in the newer MSIXVC2 format, and games that start through their publisher's own launcher, such as EA's or Ubisoft's, cannot be installed yet. Cloud saves, playtime, achievements in Obelisk and friends are not available yet. An edition that bundles games, such as a game with its expansions, appears as the games it bundles. With PC Game Pass or Game Pass Ultimate, the library lists every PC Game Pass game Obelisk can install; another subscription's games are those your account already claimed. A game you hold through a subscription plays for as long as the subscription includes it.
 - Games whose anti-cheat does not accept Wine or Linux do not run yet (see [Windows games](#windows-games)).
 
 ## FAQ
 
 <details>
-<summary><b>Do I need Steam, the Epic Games Launcher or GOG Galaxy installed?</b></summary>
+<summary><b>Do I need Steam, the Epic Games Launcher, GOG Galaxy or the Xbox app installed?</b></summary>
 <br>
 No. Obelisk talks to the stores directly. It downloads, updates and launches games without them.
 </details>
@@ -234,13 +238,13 @@ No. Obelisk talks to the stores directly. It downloads, updates and launches gam
 <details>
 <summary><b>Is my password safe?</b></summary>
 <br>
-Obelisk never saves your password. Your Steam password goes to Steam to sign in and is then forgotten. Epic Games and GOG passwords are typed on their own websites, which Obelisk never reads. With <b>Remember me</b> on, only the session is kept, in your macOS Keychain.
+Obelisk never saves your password. Your Steam password goes to Steam to sign in and is then forgotten. Epic Games, GOG and Microsoft passwords are typed on their own websites, which Obelisk never reads. With <b>Remember me</b> on, only the session is kept, in your macOS Keychain.
 </details>
 
 <details>
 <summary><b>Where are my games installed?</b></summary>
 <br>
-In <code>~/Library/Application Support/com.zagrios.obelisk/Games</code>. <b>Settings → Storage → Show in Finder</b> opens the folder.
+In <code>~/Library/Application Support/com.zagrios.obelisk/Games</code> unless you chose another folder, such as one on an external disk, in <b>Settings → Storage → Games folder</b>. Its <b>Show in Finder</b> button opens the folder.
 </details>
 
 <details>
@@ -258,13 +262,13 @@ Closing Obelisk's window keeps the game running, and Obelisk stays in the menu b
 <details>
 <summary><b>Will a game run well on my Mac?</b></summary>
 <br>
-Look at its <b>Expected FPS</b> on its page in Obelisk, or find it in the table on <a href="https://getobelisk.app">getobelisk.app</a>. If nobody has played it yet, play it once: your session fills in the table for the next players.
+Check the <b>Compatibility</b> rating on its page in Obelisk, or look up ratings for your Mac’s chip on <a href="https://getobelisk.app/#performance">getobelisk.app</a>.
 </details>
 
 <details>
 <summary><b>Does Obelisk collect data about me?</b></summary>
 <br>
-Not about you. When a game closes, Obelisk sends how the game ran and which Mac it ran on, with nothing that identifies you, and you can turn that off. See <a href="#privacy">Privacy</a>.
+Compatibility ratings and bug reports are optional. Obelisk only submits them when you choose Send. See <a href="#privacy">Privacy</a>.
 </details>
 
 <details>
@@ -284,7 +288,7 @@ Deleting the app alone leaves your games and settings on the Mac. To remove ever
    - `Caches/com.zagrios.obelisk`, `HTTPStorages/com.zagrios.obelisk` and `WebKit/com.zagrios.obelisk`,
    - `Preferences/com.zagrios.obelisk.plist`,
    - `Logs/Obelisk`.
-3. In the Keychain Access app, delete the items named `com.zagrios.obelisk.steam`, `com.zagrios.obelisk.epic` and `com.zagrios.obelisk.gog`.
+3. In the Keychain Access app, delete the items named `com.zagrios.obelisk.steam`, `com.zagrios.obelisk.epic`, `com.zagrios.obelisk.gog` and `com.zagrios.obelisk.xbox`.
 </details>
 
 ## Support
@@ -310,8 +314,9 @@ It builds on the work of many open-source projects, without which Windows games 
 - Apple's [Game Porting Toolkit](https://developer.apple.com/games/game-porting-toolkit/) and its D3DMetal, and [DXMT](https://github.com/3Shain/dxmt), which draw Direct3D with Metal.
 - [FEX](https://github.com/FEX-Emu/FEX), and [UTM](https://github.com/utmapp/UTM)'s Neptune and virglrenderer, which power parts of the Linux engine.
 - [SDL](https://github.com/libsdl-org/SDL), for gamepads, and [Wine Mono](https://gitlab.winehq.org/mono/wine-mono), for .NET games.
+- [Xodus](https://github.com/xodus-gaming/xodus), which signs you in to Xbox, asks your games' licences and reads their packages, and its Xbox runtime for Wine.
 
-Obelisk is not affiliated with or endorsed by Valve, Epic Games, GOG or Apple. Steam, Epic Games, GOG and the games shown are trademarks of their respective owners.
+Obelisk is not affiliated with or endorsed by Valve, Epic Games, GOG, Microsoft or Apple. Steam, Epic Games, GOG, Xbox and the games shown are trademarks of their respective owners.
 
 ## Contributing
 

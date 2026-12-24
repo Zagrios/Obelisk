@@ -16,12 +16,12 @@ use std::{
 
 use obelisk_core::{
     install::{
-        self, PARTIAL_DIRECTORY, apply_permissions, checked_file_path, ensure_directory, hex,
-        safe_relative_path,
+        self, PARTIAL_DIRECTORY, checked_file_path, ensure_directory, hex, safe_relative_path,
     },
+    publish::{Assembled, Integrity, Publisher},
     transfer::{
-        self, BodyError, BodySize, CancelToken, Chunks, Delivery, DownloadPhase, DownloadProgress,
-        DownloadSummary, Interrupted, Pipeline, Reporter,
+        self, BodyError, BodySize, CancelToken, CdnClient, CdnError, Chunks, Delivery,
+        DownloadPhase, DownloadProgress, DownloadSummary, Interrupted, Pipeline, Reporter,
     },
 };
 use reqwest::{Client, Url};
@@ -59,7 +59,7 @@ const PIPELINE: Pipeline = Pipeline {
 
 #[derive(Clone)]
 pub struct ContentClient {
-    client: Client,
+    cdn: CdnClient,
 }
 
 type ChunkResult = Result<Vec<u8>, EpicError>;
@@ -72,17 +72,41 @@ impl From<Interrupted> for EpicError {
 
 impl From<BodyError> for EpicError {
     fn from(error: BodyError) -> Self {
+        CdnError::from(error).into()
+    }
+}
+
+impl From<CdnError> for EpicError {
+    fn from(error: CdnError) -> Self {
         match error {
-            BodyError::Network => Self::Network,
-            BodyError::Size => Self::Protocol,
-            BodyError::Cancelled => Self::Cancelled,
+            CdnError::Network => Self::Network,
+            CdnError::Http(status) => Self::Http(status),
+            CdnError::Size => Self::Protocol,
+            CdnError::Cancelled => Self::Cancelled,
         }
+    }
+}
+
+impl EpicError {
+    /// Whether the network or a server is failing rather than the chunk bad,
+    /// as [`CdnError::is_outage`] tells.
+    fn is_outage(&self) -> bool {
+        matches!(self, Self::Network)
+            || matches!(self, Self::Http(status) if transfer::is_outage_status(*status))
     }
 }
 
 impl ContentClient {
     pub fn new(client: Client) -> Self {
-        Self { client }
+        Self {
+            cdn: CdnClient::new(client),
+        }
+    }
+
+    /// Requests go through `cdn`, such as CDNs in memory.
+    #[cfg(test)]
+    pub(crate) fn over(cdn: CdnClient) -> Self {
+        Self { cdn }
     }
 
     pub async fn download(
@@ -219,50 +243,37 @@ impl ContentClient {
                     }
                 }
             }
-            let outage = matches!(
-                failure,
-                EpicError::Network | EpicError::Http(429 | 500..=599)
-            );
+            let outage = failure.is_outage();
             match transfer::NETWORK_RETRY_WAITS.get(late) {
                 Some(wait) if outage => cancel.race(tokio::time::sleep(*wait)).await?,
                 _ => break,
             }
         }
-        Err(failure)
+        // A bad response after retrying the mirrors is distinct from a
+        // failed check of a file assembled locally or restored from cache.
+        Err(match failure {
+            EpicError::Integrity => EpicError::ChunkIntegrity,
+            other => other,
+        })
     }
 
     async fn fetch(&self, url: &Url, cancel: &CancelToken, reporter: &Reporter) -> ChunkResult {
-        // A server that stops sending fails the request, not a slow link.
-        let request = self
-            .client
-            .get(url.clone())
-            // Chunks are compressed already: never gzip them again.
-            .header(reqwest::header::ACCEPT_ENCODING, "identity")
-            .timeout(transfer::CHUNK_DEADLINE)
-            .send();
-        let response = cancel
-            .race(tokio::time::timeout(transfer::CHUNK_STALL, request))
-            .await?
-            .map_err(|_| EpicError::Network)?
-            .map_err(|_| EpicError::Network)?;
-        if !response.status().is_success() {
-            return Err(EpicError::Http(response.status().as_u16()));
-        }
         // At most, never exactly `chunk.file_size`: that size is only an
         // estimate (see decode_chunk).
-        Ok(transfer::read_body(
-            response.content_length(),
-            transfer::unless_stalled(response.bytes_stream(), transfer::CHUNK_STALL),
-            BodySize::AtMost((MAX_CHUNK_BYTES + 98) as u64),
-            cancel,
-            |count| {
-                reporter.update(|status| {
-                    status.network_bytes += count;
-                    status.content_bytes += count;
-                });
-            },
-        )
-        .await?)
+        Ok(self
+            .cdn
+            .get(
+                url.clone(),
+                BodySize::AtMost((MAX_CHUNK_BYTES + 98) as u64),
+                cancel,
+                |count| {
+                    reporter.update(|status| {
+                        status.network_bytes += count;
+                        status.content_bytes += count;
+                    });
+                },
+            )
+            .await?)
     }
 }
 
@@ -290,6 +301,8 @@ enum ChunkState {
 
 struct PlannedFile {
     index: usize,
+    /// Progress already published, including any interrupted assembly.
+    reported: u64,
     reused: HashSet<ChunkGuid>,
     // A previous file owns these queued chunks: they must have arrived when
     // this file is reached. Their cached copy is checked if it is read.
@@ -380,20 +393,11 @@ impl DiskInstall {
             }
         }
         self.prefetch_files(&verified.valid, &chunk_root)?;
-        // Parents are created and checked once per distinct directory; every
-        // file's full path is still confined right before it is written.
-        let mut ensured_parents: HashSet<PathBuf> = HashSet::new();
+        let mut publisher = Publisher::new(&root, &self.cancel);
         for (index, (file, valid)) in manifest.files.iter().zip(&verified.valid).enumerate() {
             self.cancel.check()?;
-            let relative = safe_relative_path(&file.filename)?;
-            let parent = relative.parent().unwrap_or(Path::new(""));
-            if !ensured_parents.contains(parent) {
-                ensure_directory(&root, parent)?;
-                ensured_parents.insert(parent.to_path_buf());
-            }
-            let target = checked_file_path(&root, &relative)?;
             if *valid {
-                apply_permissions(&target, is_executable(file, &target)?)?;
+                publisher.keep(&file.filename, file.executable())?;
                 continue;
             }
             // The phase stays the network side's: chunks still arrive for
@@ -405,7 +409,7 @@ impl DiskInstall {
                 return Err(EpicError::Protocol);
             }
             reused_bytes +=
-                self.assemble(file, &plan, &partial_root, &chunk_root, &root, &relative)?;
+                self.assemble(file, plan, &partial_root, &chunk_root, &mut publisher)?;
             // A published file can be verified directly next time. Keep only
             // chunks that are still required by unfinished files.
             for part in &file.parts {
@@ -435,7 +439,7 @@ impl DiskInstall {
         self.cancel.check()?;
         // Every file is in place: durable before the receipt says so, and
         // recorded whole for the next Transfer to skip.
-        verification::complete(&root, &manifest.files)?;
+        publisher.complete(&manifest.files)?;
         // Keep caches on failure/cancellation only, avoiding a second permanent copy of the game.
         fs::remove_dir_all(partial_root)?;
         Ok(reused_bytes)
@@ -458,6 +462,7 @@ impl DiskInstall {
             }
             let mut plan = PlannedFile {
                 index,
+                reported: 0,
                 reused: HashSet::new(),
                 delivered_earlier: HashSet::new(),
             };
@@ -523,19 +528,90 @@ impl DiskInstall {
         Ok(())
     }
 
+    /// Recheck the disk copies only after assembly failed. Keep the original
+    /// failure if every chunk matches: downloading them again cannot help.
+    fn repair_cache(
+        &mut self,
+        file: &ManifestFile,
+        plan: &mut PlannedFile,
+        chunk_root: &Path,
+    ) -> Result<bool, EpicError> {
+        let mut seen = HashSet::new();
+        let mut damaged = false;
+        for part in &file.parts {
+            self.cancel.check()?;
+            if !seen.insert(part.guid)
+                || self.prefetch.recent.get(&part.guid).is_some()
+                || !matches!(
+                    self.prefetch.chunks.get(&part.guid),
+                    Some(ChunkState::Cached | ChunkState::Stored { .. })
+                )
+            {
+                continue;
+            }
+            let chunk = self
+                .manifest
+                .chunks
+                .get(&part.guid)
+                .ok_or(EpicError::Protocol)?;
+            let path = checked_file_path(chunk_root, Path::new(&chunk_key(chunk)))?;
+            if !verify_file(
+                &path,
+                u64::from(chunk.window_size),
+                &chunk.sha1,
+                &self.cancel,
+            )? {
+                damaged = true;
+                plan.reused.remove(&part.guid);
+                if !self.chunks.request(chunk.clone()) {
+                    // The ordered failure is already queued.
+                    break;
+                }
+                self.prefetch.pending.push_back(part.guid);
+            }
+        }
+        if !damaged {
+            return Ok(false);
+        }
+        // Repairs arrive behind the chunks already requested for later
+        // files. Keep those responses on disk in delivery order so the
+        // original plans can use them without requesting them twice.
+        while let Some(guid) = self.prefetch.pending.pop_front() {
+            self.cancel.check()?;
+            let bytes = self.chunks.receive()?;
+            self.cancel.check()?;
+            let chunk = self.manifest.chunks.get(&guid).ok_or(EpicError::Protocol)?;
+            let path = checked_file_path(chunk_root, Path::new(&chunk_key(chunk)))?;
+            fs::write(path, bytes)?;
+            self.prefetch
+                .chunks
+                .insert(guid, ChunkState::Stored { verified: false });
+        }
+        Ok(true)
+    }
+
     /// Assembles and publishes one file. A file left unfinished, by a
     /// cancellation or a failure, writes the chunks it held in memory only to
     /// the chunk cache, so the next attempt resumes from them.
     fn assemble(
         &mut self,
         file: &ManifestFile,
-        plan: &PlannedFile,
+        mut plan: PlannedFile,
         partial_root: &Path,
         chunk_root: &Path,
-        root: &Path,
-        relative: &Path,
+        publisher: &mut Publisher,
     ) -> Result<u64, EpicError> {
-        let assembled = self.assemble_file(file, plan, partial_root, chunk_root, root, relative);
+        let assembled = self
+            .assemble_file(file, &mut plan, partial_root, chunk_root, publisher)
+            .or_else(|error| {
+                if matches!(error, EpicError::Integrity)
+                    && self.repair_cache(file, &mut plan, chunk_root)?
+                {
+                    self.assemble_file(file, &mut plan, partial_root, chunk_root, publisher)
+                } else {
+                    Err(error)
+                }
+            });
         if assembled.is_err() {
             for part in &file.parts {
                 // Best effort: the failure that ended the file is the one
@@ -565,11 +641,10 @@ impl DiskInstall {
     fn assemble_file(
         &mut self,
         file: &ManifestFile,
-        plan: &PlannedFile,
+        plan: &mut PlannedFile,
         partial_root: &Path,
         chunk_root: &Path,
-        root: &Path,
-        relative: &Path,
+        publisher: &mut Publisher,
     ) -> Result<u64, EpicError> {
         let manifest = Arc::clone(&self.manifest);
         for guid in &plan.delivered_earlier {
@@ -580,7 +655,7 @@ impl DiskInstall {
                 return Err(EpicError::Protocol);
             }
         }
-        let mut delivered = HashSet::new();
+        let mut written = 0;
         let partial_name = format!("{}.part", hex(&Sha1::digest(file.filename.as_bytes())));
         let partial_path = checked_file_path(partial_root, Path::new(&partial_name))?;
         let mut partial = OpenOptions::new()
@@ -617,7 +692,10 @@ impl DiskInstall {
         for part in &file.parts {
             self.cancel.check()?;
             let chunk = manifest.chunks.get(&part.guid).ok_or(EpicError::Protocol)?;
-            if !plan.reused.contains(&part.guid) && delivered.insert(part.guid) {
+            if matches!(
+                self.prefetch.chunks.get(&part.guid),
+                Some(ChunkState::Pending)
+            ) {
                 if self.prefetch.pending.front() != Some(&part.guid) {
                     return Err(EpicError::Protocol);
                 }
@@ -661,13 +739,15 @@ impl DiskInstall {
                             .chunks
                             .insert(part.guid, ChunkState::Stored { verified: true });
                     }
-                    let mut source = File::open(path)?;
+                    let mut source = File::open(path).map_err(cache_read_error)?;
                     source.seek(SeekFrom::Start(u64::from(part.offset)))?;
                     let mut remaining = part.size as usize;
                     while remaining > 0 {
                         self.cancel.check()?;
                         let count = remaining.min(buffer.len());
-                        source.read_exact(&mut buffer[..count])?;
+                        source
+                            .read_exact(&mut buffer[..count])
+                            .map_err(cache_read_error)?;
                         partial.write_all(&buffer[..count])?;
                         hash.update(&buffer[..count]);
                         remaining -= count;
@@ -677,29 +757,37 @@ impl DiskInstall {
             if plan.reused.contains(&part.guid) {
                 reused_bytes += u64::from(part.size);
             }
-            self.reporter
-                .update(|status| status.completed_bytes += u64::from(part.size));
+            // Replaying the same parts after a repair adds no progress.
+            written += u64::from(part.size);
+            if written > plan.reported {
+                self.reporter
+                    .update(|status| status.completed_bytes += written - plan.reported);
+                plan.reported = written;
+            }
         }
         self.cancel.check()?;
-        if hash.finalize()[..] != file.hash {
-            return Err(EpicError::Integrity);
-        }
-        install::write_out(&partial)?;
-        drop(partial);
-        apply_permissions(&partial_path, is_executable(file, &partial_path)?)?;
-        self.cancel.check()?;
-        let target = checked_file_path(root, relative)?;
-        fs::rename(&partial_path, &target)?;
-        install::write_out(&File::open(target.parent().unwrap_or(root))?)?;
+        let digest = hash.finalize();
+        publisher.publish(Assembled {
+            file: partial,
+            at: &partial_path,
+            name: &file.filename,
+            program: file.executable(),
+            integrity: Integrity::Whole {
+                written: &digest,
+                expected: &file.hash,
+            },
+        })?;
         Ok(reused_bytes)
     }
 }
 
-/// Manifests flag only the launch executable of some builds: Prison Architect's
-/// Paradox bootstrap runs an unflagged installer beside it. Programs are then
-/// recognised by their header, a Mach-O binary or a script.
-fn is_executable(file: &ManifestFile, path: &Path) -> std::io::Result<bool> {
-    Ok(file.flags & 4 != 0 || install::starts_as_program(path)?)
+/// A cached window that disappeared or shrank since planning needs the
+/// same check as one that changed contents. Other disk errors are final.
+fn cache_read_error(error: std::io::Error) -> EpicError {
+    match error.kind() {
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::UnexpectedEof => EpicError::Integrity,
+        _ => EpicError::Io(error),
+    }
 }
 
 fn manifest_key(manifest: &Manifest) -> String {
@@ -902,4 +990,4 @@ fn verify_file(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

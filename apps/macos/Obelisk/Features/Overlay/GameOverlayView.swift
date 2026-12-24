@@ -88,7 +88,7 @@ private struct OverlayTopBar: View {
                     .font(.system(size: 16, weight: .semibold))
                     .lineLimit(1)
                 HStack(spacing: 6) {
-                    if let store = overlay.session.flatMap({ LibrarySection(rawValue: $0.storeID) }) {
+                    if let store = overlay.session?.section {
                         if let logo = store.logoAssetName {
                             Image(logo).resizable().scaledToFit().frame(width: 13, height: 13).accessibilityHidden(true)
                         }
@@ -112,7 +112,7 @@ private struct OverlayTopBar: View {
             }
             .font(.system(size: 22, weight: .semibold))
             .monospacedDigit()
-            Text(L10n.string("ui.overlay.closeHint"))
+            Text(overlay.hint("ui.overlay.closeHint", chosen: "ui.overlay.closeHint_keys"))
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 10)
@@ -135,7 +135,7 @@ private struct OverlayGameArtwork: View {
 
     var body: some View {
         if case .steam(let appId)? = overlay.session?.game {
-            SteamArtwork(appId: appId, portrait: false)
+            SteamArtwork(appId: appId, portrait: false, library: overlay.steam.libraryArtwork)
         } else {
             StorefrontArtwork(imageURL: overlay.gameArtwork, maxPixelSize: maxPixelSize)
         }

@@ -23,6 +23,7 @@ struct OverlaySession: Equatable {
         case steam(appId: UInt32)
         case epic(String)
         case gog(String)
+        case xbox(String)
     }
 
     let id: String
@@ -30,11 +31,12 @@ struct OverlaySession: Equatable {
     /// When this Obelisk saw the game start; a game recovered running has none.
     let startedAt: Date?
 
-    var storeID: String {
+    var section: LibrarySection {
         switch game {
-        case .steam: "steam"
-        case .epic: "epic"
-        case .gog: "gog"
+        case .steam: .steam
+        case .epic: .epic
+        case .gog: .gog
+        case .xbox: .xbox
         }
     }
 }
@@ -57,13 +59,12 @@ struct OverlayApplication: Equatable, Sendable {
     }
 }
 
-/// The applications of the running game, as each engine runs it: the Linux
-/// engine's windows belong to its `wsd` app, Rosetta Wine's to a Wine process
-/// of Voile, and a Mac game is its own app in its installation.
+/// The Linux engine's wsd and Rosetta Wine's copy of the loader in the
+/// game's prefix run outside Voile's folders, each in a per-game bundle.
 struct GameApplicationMatch: Equatable {
-    static let linuxEngineBundlePrefix = "com.zagrios.obelisk.game."
+    private static let bundlePrefixes = ["com.zagrios.obelisk.game.", "com.zagrios.obelisk.rosetta."]
     /// Every folder whose executables are the game's, resolved, ending in "/".
-    let folders: [String]
+    private let folders: [String]
 
     /// A development runtime of `voile` may link elsewhere: each runtime
     /// counts as resolved.
@@ -78,7 +79,7 @@ struct GameApplicationMatch: Equatable {
     }
 
     func contains(_ application: OverlayApplication) -> Bool {
-        if application.bundleIdentifier?.hasPrefix(Self.linuxEngineBundlePrefix) == true { return true }
+        if let bundle = application.bundleIdentifier, Self.bundlePrefixes.contains(where: bundle.hasPrefix) { return true }
         guard let executable = application.executable?.resolvingSymlinksInPath().path else { return false }
         return folders.contains { executable.hasPrefix($0) }
     }
@@ -117,13 +118,23 @@ struct GameOverlayEnvironment {
     }
 }
 
-/// Obelisk's in-game overlay, common to every storefront: Shift-Tab shows it
-/// over the running game, with the friends of the game's storefront, its
-/// achievements and web pages. It follows the running Game session, and
-/// takes Shift-Tab only while the game, or the overlay itself, is in front.
+/// Obelisk's in-game overlay, common to every storefront: its shortcut,
+/// Shift-Tab unless the player chose another, shows it over the running
+/// game, with the friends of the game's storefront, its achievements and web
+/// pages. It follows the running Game session, and takes the shortcut only
+/// while the game, or the overlay itself, is in front.
 @MainActor @Observable
 final class GameOverlayController {
     private(set) var isPresented = false
+    /// The keys that show and close it, kept from one launch to the next.
+    var shortcut: OverlayShortcut {
+        didSet {
+            guard shortcut != oldValue else { return }
+            shortcut.save(in: defaults)
+            environment.hotKey.unregister()
+            updateHotKey()
+        }
+    }
     /// What shows; navigating inside the overlay replaces it.
     private(set) var request: OverlayRequest = .home
     private(set) var session: OverlaySession?
@@ -132,9 +143,16 @@ final class GameOverlayController {
     /// The friends column's keyboard state and conversation.
     let focus = FriendsPanelFocus()
     let avatars = FriendsAvatarCache()
-    let steam: SteamModel
-    let epic: EpicModel
-    let gog: GogModel
+    @ObservationIgnored private let steamAccounts: AccountList<SteamModel>
+    @ObservationIgnored private let epicAccounts: AccountList<EpicModel>
+    @ObservationIgnored private let gogAccounts: AccountList<GogModel>
+    @ObservationIgnored private let xboxAccounts: AccountList<XboxModel>
+    /// The account the overlay shows of each storefront: the one whose game
+    /// runs.
+    var steam: SteamModel { steamAccounts.playing }
+    var epic: EpicModel { epicAccounts.playing }
+    var gog: GogModel { gogAccounts.playing }
+    var xbox: XboxModel { xboxAccounts.playing }
     /// Whether the overlay shows. A Steam game learns it too, as it pauses
     /// or stops reading input while Steam's own overlay shows.
     @ObservationIgnored var onVisibilityChanged: (@MainActor (Bool) -> Void)?
@@ -142,6 +160,8 @@ final class GameOverlayController {
     @ObservationIgnored var showLibrary: @MainActor () -> Void = {}
 
     @ObservationIgnored private let environment: GameOverlayEnvironment
+    /// Where the shortcut is kept.
+    @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var voileMatch: GameApplicationMatch?
     /// The game's application last in front, whose screen the overlay covers.
     @ObservationIgnored private var gameApplication: OverlayApplication?
@@ -155,11 +175,16 @@ final class GameOverlayController {
     /// What the Steam game was last told of the overlay, in order.
     @ObservationIgnored private var steamNotice: Task<Void, Never>?
 
-    init(steam: SteamModel, epic: EpicModel, gog: GogModel, environment: GameOverlayEnvironment = .live) {
-        self.steam = steam
-        self.epic = epic
-        self.gog = gog
+    init(steam: AccountList<SteamModel>, epic: AccountList<EpicModel>, gog: AccountList<GogModel>,
+         xbox: AccountList<XboxModel>, defaults: UserDefaults = .standard,
+         environment: GameOverlayEnvironment = .live) {
+        steamAccounts = steam
+        epicAccounts = epic
+        gogAccounts = gog
+        xboxAccounts = xbox
         self.environment = environment
+        self.defaults = defaults
+        shortcut = OverlayShortcut(defaults: defaults)
         if environment.observesActivations {
             activations = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
@@ -268,7 +293,7 @@ final class GameOverlayController {
         hide(returningFocus: true)
     }
 
-    /// The player's Shift-Tab.
+    /// The player's shortcut.
     func toggle() {
         if isPresented { hide() } else { present(.home, userInitiated: true) }
     }
@@ -292,7 +317,7 @@ final class GameOverlayController {
     /// meantime refuses it, which changes nothing.
     private func tellSteam(active: Bool) {
         guard let session, case .steam = session.game else { return }
-        let sessions = steam.gameSessions
+        let sessions = steamAccounts.gameSessions
         let userInitiated = openedByPlayer
         let previous = steamNotice
         steamNotice = Task {
@@ -334,7 +359,7 @@ final class GameOverlayController {
             friend: friend,
             message: steam.gameName(appId: invite.appId).map { L10n.string("ui.overlay.invites.toast", name, $0) }
                 ?? L10n.string("ui.chat.invite.receivedUnknown", name),
-            hint: L10n.string("ui.overlay.invites.toastHint")
+            hint: hint("ui.overlay.invites.toastHint", chosen: "ui.overlay.invites.toastHint_keys")
         )
         avatars.activate(account: friends?.account)
         environment.toaster.show(toast, avatars: avatars, over: gameApplication) { [weak self] in
@@ -375,14 +400,19 @@ final class GameOverlayController {
 
     // MARK: The running game
 
-    /// The friends of the game's storefront; GOG shows none.
-    var friends: FriendsPresentationState? {
+    /// The account of the running game's storefront.
+    private var account: (any StorefrontAccount)? {
         switch session?.game {
-        case .steam?: steam.friends
-        case .epic?: epic.friends
-        case .gog?, nil: nil
+        case .steam?: steam
+        case .epic?: epic
+        case .gog?: gog
+        case .xbox?: xbox
+        case nil: nil
         }
     }
+
+    /// The friends of the game's storefront; GOG and Xbox show none.
+    var friends: FriendsPresentationState? { account?.friends }
 
     /// Steam's chat, while a Steam game runs.
     var chat: SteamChatModel? {
@@ -394,6 +424,7 @@ final class GameOverlayController {
         case .steam(let appId)?: steam.gameName(appId: appId)
         case .epic(let id)?: epic.library.game(id)?.title
         case .gog(let id)?: gog.library.game(id)?.title
+        case .xbox(let id)?: xbox.library.game(id)?.title
         case nil: nil
         }
         return title ?? L10n.string("ui.overlay.unknownGame")
@@ -404,13 +435,12 @@ final class GameOverlayController {
         switch session?.game {
         case .epic(let id)?: epic.library.game(id).flatMap { $0.headerImageUrl ?? $0.imageUrl }
         case .gog(let id)?: gog.library.game(id).flatMap { $0.headerImageUrl ?? $0.imageUrl }
+        case .xbox(let id)?: xbox.library.game(id).flatMap { $0.headerImageUrl ?? $0.imageUrl }
         case .steam?, nil: nil
         }
     }
 
-    func retryFriends() {
-        if case .epic? = session?.game { epic.retryFriends() } else { steam.retryFriends() }
-    }
+    func retryFriends() { account?.retryFriends() }
 
     /// Closes the overlay for the library window, where signing in again
     /// happens too.
@@ -428,17 +458,21 @@ final class GameOverlayController {
         guard let session, achievements == nil else { return }
         switch session.game {
         case .steam(let appId):
-            let model = GameAchievementsModel(storeID: "steam", describe: SteamModel.message)
+            let model = GameAchievementsModel(storeID: LibrarySection.steam.rawValue, describe: SteamModel.message)
             achievements = model
             steam.loadAchievements(appId: appId, into: model)
         case .epic(let id):
-            let model = GameAchievementsModel(storeID: "epic", describe: EpicGames.describe)
+            let model = GameAchievementsModel(storeID: LibrarySection.epic.rawValue, describe: EpicGames.describe)
             achievements = model
             epic.loadAchievements(of: id, into: model)
         case .gog(let id):
-            let model = GameAchievementsModel(storeID: "gog", describe: GogGames.describe)
+            let model = GameAchievementsModel(storeID: LibrarySection.gog.rawValue, describe: GogGames.describe)
             achievements = model
             gog.loadAchievements(of: id, into: model)
+        case .xbox(let id):
+            let model = GameAchievementsModel(storeID: LibrarySection.xbox.rawValue, describe: XboxGames.describe)
+            achievements = model
+            xbox.loadAchievements(of: id, into: model)
         }
     }
 
@@ -489,14 +523,17 @@ final class GameOverlayController {
 
     /// The running session of any storefront: one game runs at a time.
     private var runningSession: OverlaySession? {
-        if let active = steam.gameSessions.active, active.running {
+        if let active = steamAccounts.gameSessions.active, active.running {
             return OverlaySession(id: active.id, game: .steam(appId: active.game), startedAt: active.startedAt)
         }
-        if let active = epic.gameSessions.active, active.running {
+        if let active = epicAccounts.gameSessions.active, active.running {
             return OverlaySession(id: active.id, game: .epic(active.game), startedAt: active.startedAt)
         }
-        if let active = gog.gameSessions.active, active.running {
+        if let active = gogAccounts.gameSessions.active, active.running {
             return OverlaySession(id: active.id, game: .gog(active.game), startedAt: active.startedAt)
+        }
+        if let active = xboxAccounts.gameSessions.active, active.running {
+            return OverlaySession(id: active.id, game: .xbox(active.game), startedAt: active.startedAt)
         }
         return nil
     }
@@ -508,7 +545,7 @@ final class GameOverlayController {
         follow(running)
     }
 
-    /// A game that stops running takes its overlay and its Shift-Tab along.
+    /// A game that stops running takes its overlay and its shortcut along.
     private func follow(_ running: OverlaySession?) {
         guard running?.id != session?.id else {
             if running != session { session = running }
@@ -538,11 +575,13 @@ final class GameOverlayController {
 
     /// While a game in exclusive fullscreen captures the displays, every key
     /// goes to it, Shift-Tab too: Voile's Wine then hands the displays back
-    /// and tells of the press, as it does for Command-Tab.
+    /// and tells of the press, as it does for Command-Tab. It knows no other
+    /// shortcut, so a press it tells of is the overlay's only while the
+    /// shortcut is Shift-Tab.
     static let capturedOverlayKey = Notification.Name("com.zagrios.obelisk.overlayKey")
 
     func overlayKeyPressed(in application: OverlayApplication) {
-        guard session != nil, !isPresented, isGame(application) else { return }
+        guard shortcut == .shiftTab, session != nil, !isPresented, isGame(application) else { return }
         gameApplication = application
         present(.home, userInitiated: true)
     }
@@ -560,6 +599,7 @@ final class GameOverlayController {
         case .steam(let appId): Self.nativeFolders(steam.installations, game: appId)
         case .epic(let id): Self.nativeFolders(epic.installations, game: id)
         case .gog(let id): Self.nativeFolders(gog.installations, game: id)
+        case .xbox(let id): Self.nativeFolders(xbox.installations, game: id)
         }
     }
 
@@ -567,10 +607,16 @@ final class GameOverlayController {
         installations.receipts.filter { $0.gameID == game && $0.platform == .mac }.map(\.directory)
     }
 
-    /// Shift-Tab is the overlay's while the game or the overlay is in front.
+    /// What the shortcut does, as the overlay tells its player: the text
+    /// that names Shift-Tab, else the one that takes the `chosen` keys.
+    func hint(_ shiftTab: String, chosen: String) -> String {
+        shortcut == .shiftTab ? L10n.string(shiftTab) : L10n.string(chosen, shortcut.name)
+    }
+
+    /// The shortcut is the overlay's while the game or the overlay is in front.
     private func updateHotKey() {
         if session != nil && (gameIsFrontmost || isPresented) {
-            environment.hotKey.register { [weak self] in self?.toggle() }
+            environment.hotKey.register(shortcut) { [weak self] in self?.toggle() }
         } else {
             environment.hotKey.unregister()
         }
@@ -580,7 +626,7 @@ final class GameOverlayController {
 @MainActor
 final class InertOverlayHotKey: OverlayHotKey {
     private(set) var isRegistered = false
-    func register(_ action: @escaping @MainActor () -> Void) { isRegistered = true }
+    func register(_ shortcut: OverlayShortcut, _ action: @escaping @MainActor () -> Void) { isRegistered = true }
     func unregister() { isRegistered = false }
 }
 

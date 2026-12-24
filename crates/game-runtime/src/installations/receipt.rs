@@ -1,9 +1,9 @@
 //! The Installation receipt, the Transfer that writes it and the Offer a new
 //! installation starts from: the same records for every storefront, which
 //! adds only its product. Which installation a Transfer goes over is decided
-//! here alone.
+//! here alone: one per game, platform and version.
 use super::Storefront;
-use obelisk_core::Platform;
+use obelisk_core::{Platform, Version};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -19,9 +19,12 @@ pub struct Receipt<S: Storefront> {
     #[serde(serialize_with = "spelled::<S, _>")]
     pub platform: Platform,
     pub total_bytes: u64,
-    /// A Transfer started over this installation and has not succeeded since.
+    /// An interrupted Transfer or a recovered receipt requires verification.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_verification: bool,
+    /// The version it holds; a receipt without one holds the current version.
+    #[serde(default, skip_serializing_if = "Version::is_current")]
+    pub version: Version,
 }
 
 /// One Transfer: a game's build, installed under a parent folder.
@@ -32,16 +35,24 @@ pub struct Transfer<S: Storefront> {
     pub name: String,
     /// None while the storefront picks the build, as the Transfer starts.
     pub platform: Option<Platform>,
+    /// The build its player chose on the game's page, which the pick installs
+    /// or refuses; none lets the storefront pick. It matters only while
+    /// `platform` is none.
+    pub chosen: Option<Platform>,
+    /// The version it installs.
+    pub version: Version,
     /// The parent folder the installation directory goes in.
     pub directory: PathBuf,
 }
 
-/// What the storefront offers to install: one game, whose build it picks as
-/// the Transfer starts, before any folder is chosen.
+/// What the storefront offers to install: one game of one version, whose
+/// build it picks as the Transfer starts, before any folder is chosen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offer<S: Storefront> {
     pub product: S::Product,
     pub name: String,
+    /// The current one, unless the player chose another on the game's page.
+    pub version: Version,
 }
 
 /// Writes `platform` as storefront S spells it in its receipt file.
@@ -53,13 +64,39 @@ fn spelled<S: Storefront, Z: serde::Serializer>(
 }
 
 impl<S: Storefront> Receipt<S> {
+    /// Only the containing directory is authoritative after a disk move.
+    /// A rediscovered installation must pass verification before it runs.
+    pub(crate) fn recovered(
+        directory: &Path,
+        product: S::Product,
+        platform: Platform,
+        total_bytes: u64,
+        version: Version,
+    ) -> Option<Self> {
+        Some(Self {
+            name: S::transfer_name(&S::product_game(&product)),
+            product,
+            directory: directory.to_str()?.to_owned(),
+            platform,
+            total_bytes,
+            needs_verification: true,
+            version,
+        })
+    }
+
     pub fn game(&self) -> S::Game {
         S::product_game(&self.product)
     }
 
-    /// One per game and platform: the installation each action names.
+    /// One per game, platform and version: the installation each action
+    /// names. The current version's is the storefront's own id of the game
+    /// and platform, as it was before versions.
     pub fn id(&self) -> String {
-        S::receipt_id(&self.game(), self.platform)
+        let id = S::receipt_id(&self.game(), self.platform);
+        match self.version.key() {
+            Some(key) => format!("{id}@{key}"),
+            None => id,
+        }
     }
 
     /// Its game as Wine starts a Windows build: in its folder, with its name
@@ -71,19 +108,21 @@ impl<S: Storefront> Receipt<S> {
         }
     }
 
-    /// The oldest Voile release its game runs in, as the profiles table says.
-    pub(crate) fn minimum_voile(&self) -> Option<&'static str> {
-        crate::profile::known(S::profile_game(&self.product), Path::new(&self.directory))?
-            .minimum_voile
+    /// Its installation as its Wine prefix and launch settings know it:
+    /// named after its folder.
+    fn install(&self) -> crate::wine::Install<'_> {
+        crate::wine::Install::new(Path::new(&self.directory))
     }
 
-    /// Its launch settings, by its game's profile and the choices kept for it
-    /// in Obelisk's `library`.
+    /// Its launch settings, by its game's profile, the choices kept for it in
+    /// Obelisk's `library` and the player's language.
     pub(crate) fn launch_settings(&self, library: &Path) -> crate::launch_settings::View {
         crate::launch_settings::of(
             library,
             S::profile_game(&self.product),
-            Path::new(&self.directory),
+            self.install(),
+            crate::native::player_locale().as_deref(),
+            crate::launch_settings::display_rate(),
         )
     }
 
@@ -97,23 +136,71 @@ impl<S: Storefront> Receipt<S> {
         crate::launch_settings::choose(
             library,
             S::profile_game(&self.product),
-            Path::new(&self.directory),
+            self.install(),
+            crate::native::player_locale().as_deref(),
+            crate::launch_settings::display_rate(),
             choices,
         )
     }
 
     /// Its Wine prefix and how its game runs there, when it is a Windows
-    /// build.
+    /// build: its launch settings resolved once, for one launch.
     pub fn windows(
         &self,
         locations: &crate::Locations,
-    ) -> Result<Option<crate::wine::Installation>, crate::Error> {
-        crate::wine::Installation::of(
+    ) -> Result<Option<crate::wine::Installation>, crate::launch::Error> {
+        if self.platform != Platform::Windows {
+            return Ok(None);
+        }
+        let launch_settings = self.launch_settings(&locations.library);
+        crate::wine::Installation::new(
             locations,
             S::profile_game(&self.product),
-            self.platform,
-            Path::new(&self.directory),
+            self.install(),
+            launch_settings,
         )
+        .map(Some)
+    }
+
+    /// `windows`, worked out off the async runtime as a launch reads it:
+    /// finding Easy Anti-Cheat may read hundreds of folders. `failed` names a
+    /// lost join.
+    pub(crate) async fn windows_for_launch(
+        &self,
+        locations: &crate::Locations,
+        failed: impl Into<String>,
+    ) -> Result<
+        Result<Option<crate::wine::Installation>, crate::launch::Error>,
+        crate::sessions::Failure,
+    > {
+        let (locations, receipt) = (locations.clone(), self.clone());
+        super::blocking(failed, move || receipt.windows(&locations)).await
+    }
+
+    /// Its Wine prefix when it is a Windows build, the one of the engine it
+    /// runs on, without the rest of its launch settings: where its saves
+    /// live. None for a Mac build, or one whose folder names no prefix.
+    /// Worked out off the async runtime, as `windows_for_launch` does:
+    /// without a choice of engine, finding Easy Anti-Cheat reads folders of
+    /// the installation, on a disk that may still be spinning up. A lost join
+    /// is the storefront's `SESSION_FAILED`.
+    pub(crate) async fn wine_prefix(
+        &self,
+        locations: &crate::Locations,
+    ) -> Result<Option<PathBuf>, crate::sessions::Failure> {
+        if self.platform != Platform::Windows {
+            return Ok(None);
+        }
+        let (library, prefixes) = (locations.library.clone(), locations.wine_prefixes.clone());
+        let (product, directory) = (self.product.clone(), PathBuf::from(&self.directory));
+        super::blocking(S::SESSION_FAILED, move || {
+            let game = S::profile_game(&product);
+            let install = crate::wine::Install::new(&directory);
+            crate::launch_settings::engine(&library, game, install)
+                .prefix(&prefixes, install)
+                .ok()
+        })
+        .await
     }
 
     /// Follows its installation, which moved from `from`: the Cloud
@@ -130,8 +217,11 @@ impl<S: Storefront> Receipt<S> {
     /// Deletes its Wine prefix once its folder is gone. `None` when it has
     /// none.
     pub(crate) fn remove_prefix(&self, locations: &crate::Locations) -> Option<Result<(), String>> {
-        let windows = self.windows(locations).ok().flatten()?;
-        Some(windows.remove(locations).map_err(|error| error.to_string()))
+        if self.platform != Platform::Windows {
+            return None;
+        }
+        crate::wine::remove(locations, self.install())
+            .map(|removed| removed.map_err(|error| error.to_string()))
     }
 
     /// The Transfer that verifies its installation, or updates it in place,
@@ -141,6 +231,8 @@ impl<S: Storefront> Receipt<S> {
             product: self.product.clone(),
             name: self.name.clone(),
             platform: Some(self.platform),
+            chosen: None,
+            version: self.version.clone(),
             directory: parent(&self.directory),
         }
     }
@@ -156,13 +248,29 @@ impl<S: Storefront> Transfer<S> {
         S::transfer_name(&self.game())
     }
 
+    /// The build it installs, as far as it is known before the storefront
+    /// picks: the settled one, else the one its player chose.
+    pub fn build(&self) -> Option<Platform> {
+        self.platform.or(self.chosen)
+    }
+
     /// Whether it goes over `receipt`'s installation: its game's of its
-    /// platform, or of any platform while the storefront picks the build.
+    /// version and build, or of any build while the storefront picks it.
     pub(super) fn lands_on(&self, receipt: &Receipt<S>) -> bool {
         receipt.game() == self.game()
+            && receipt.version == self.version
             && self
-                .platform
+                .build()
                 .is_none_or(|platform| platform == receipt.platform)
+    }
+
+    /// The name the download queue gives it: its game's, with its version's
+    /// unless it is the current one.
+    pub fn shown_name(&self) -> String {
+        match self.version.label() {
+            Some(label) => format!("{} ({label})", self.name),
+            None => self.name.clone(),
+        }
     }
 }
 
@@ -173,26 +281,11 @@ impl<S: Storefront> Offer<S> {
             product: self.product,
             name: self.name,
             platform: None,
+            chosen: None,
+            version: self.version,
             directory,
         }
     }
-}
-
-/// The receipts in `file`, whose folders the installations then sort.
-pub(super) fn load<S: Storefront>(file: &Path) -> std::io::Result<Vec<Receipt<S>>> {
-    let bytes = match std::fs::read(file) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error),
-    };
-    Ok(serde_json::from_slice(&bytes)?)
-}
-
-pub(super) fn save<S: Storefront>(file: &Path, receipts: &[Receipt<S>]) -> std::io::Result<()> {
-    if let Some(parent) = file.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    obelisk_core::write_atomic(file, &serde_json::to_vec(receipts)?)
 }
 
 /// The folder an installation's own folder sits in.

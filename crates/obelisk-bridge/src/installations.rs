@@ -5,20 +5,83 @@
 //! names them: a Steam app id, an Epic `namespace:app` pair or a GOG product
 //! id; installations as their receipt's id.
 use crate::{
-    CloudChoice, CloudIndicator, EpicSession, GameSessionError, GameTransfer, GogSession,
-    LaunchChoices, LaunchSettings, ObeliskLocations, SteamCredentials, SteamSession,
-    StorefrontSessions,
+    CloudChoice, CloudIndicator, GameSessionError, GameTransfer, LaunchChoices, LaunchSettings,
+    ObeliskLocations, SteamCredentials, SteamSession, StorefrontSessions, WebAccountSession,
     game_session::{Storefronts, blocking, shares_runtimes},
     steam_chat::SteamGameInvite,
+    web_account,
 };
 use game_runtime::{
     Locations, epic, gog,
     installations::{self, Installations, Report},
     sessions::{Sessions, Storefront as _},
-    steam,
+    steam, xbox,
 };
-use obelisk_core::Platform;
+use obelisk_core::{Platform, Version, version::PastBuild};
 use std::sync::Arc;
+
+/// Which version of a game: the storefront's current one when it names
+/// neither a branch nor a past build.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct GameVersion {
+    /// The storefront's line of builds it follows, such as Steam's `beta`;
+    /// none for the one every player gets.
+    #[uniffi(default = None)]
+    pub branch: Option<String>,
+    /// The past build it holds, which never updates.
+    #[uniffi(default = None)]
+    pub build: Option<GamePastBuild>,
+}
+
+/// One past build of a game, as its storefront lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct GamePastBuild {
+    pub id: String,
+    /// What its publisher calls it; may be empty.
+    pub name: String,
+}
+
+impl From<Version> for GameVersion {
+    fn from(version: Version) -> Self {
+        Self {
+            branch: version.branch,
+            build: version.build.map(|build| GamePastBuild {
+                id: build.id,
+                name: build.name,
+            }),
+        }
+    }
+}
+
+impl From<GameVersion> for Version {
+    fn from(version: GameVersion) -> Self {
+        Self {
+            branch: version.branch,
+            build: version.build.map(|build| PastBuild {
+                id: build.id,
+                name: build.name,
+            }),
+        }
+    }
+}
+
+/// One version of a game its storefront offers to install, for one build.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct OfferedVersion {
+    /// What an install of it names.
+    pub version: GameVersion,
+    /// What its publisher calls the build it serves, such as GOG's `2.31a`;
+    /// empty when the storefront names none but its branch, as Steam.
+    pub build_name: String,
+    /// What its publisher says of it.
+    pub description: Option<String>,
+    /// The storefront's number of the build it serves now.
+    pub build_id: Option<String>,
+    /// When its build was published, in seconds since 1970.
+    pub updated_at: Option<u64>,
+    /// What it installs, when the storefront tells.
+    pub size_bytes: Option<u64>,
+}
 
 /// One installation of the account, as its receipt records it.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -34,6 +97,8 @@ pub struct Installation {
     pub needs_verification: bool,
     /// The storefront offers a newer build than the installed one.
     pub update_available: bool,
+    /// The version it holds.
+    pub version: GameVersion,
 }
 
 /// Which of a game's builds: the Mac build or the Windows build.
@@ -41,6 +106,15 @@ pub struct Installation {
 pub enum GamePlatform {
     Mac,
     Windows,
+}
+
+impl From<GamePlatform> for Platform {
+    fn from(platform: GamePlatform) -> Self {
+        match platform {
+            GamePlatform::Mac => Self::Mac,
+            GamePlatform::Windows => Self::Windows,
+        }
+    }
 }
 
 impl From<Platform> for GamePlatform {
@@ -57,7 +131,8 @@ impl From<Platform> for GamePlatform {
 pub enum GameOffer {
     /// With the depots of `language`. Steam picks the build the account can
     /// install as the Transfer starts: the Mac build when its game runs
-    /// natively on Apple silicon, else the Windows build.
+    /// natively on Apple silicon, else the Windows build. An install of the
+    /// build its player chose takes that one instead.
     Steam {
         app_id: u32,
         name: String,
@@ -72,6 +147,8 @@ pub enum GameOffer {
     },
     /// GOG picks the build as Steam does.
     Gog { product_id: String, title: String },
+    /// The Store serves an Xbox game's PC build alone.
+    Xbox { product_id: String, title: String },
 }
 
 /// A failure the player sees, and what it is about.
@@ -188,9 +265,16 @@ pub struct InstallationsState {
     pub verifying_before_launch: bool,
     pub launch_game: Option<String>,
     pub uninstall_game: Option<String>,
-    /// The game whose Transfer stopped before its receipt: the player can
-    /// resume it.
+    /// The game of the last Transfer begun that has no receipt yet: the one
+    /// under way, or one that stopped, which the player can resume.
     pub resumable: Option<String>,
+    /// The build of that Transfer, as far as it is known: the one settled,
+    /// else the one its player chose.
+    #[uniffi(default = None)]
+    pub resumable_build: Option<GamePlatform>,
+    /// The version of that Transfer.
+    #[uniffi(default = None)]
+    pub resumable_version: Option<GameVersion>,
     /// The new installations whose Transfer has not succeeded yet: the player
     /// resumes or discards each. None is an installed game.
     pub incomplete: Vec<Installation>,
@@ -199,7 +283,17 @@ pub struct InstallationsState {
     pub gate: InstallationGate,
     pub cloud_sync: Option<CloudSync>,
     /// The games whose Transfer waits in the download queue.
-    pub queued: Vec<String>,
+    pub queued: Vec<QueuedTransfer>,
+}
+
+/// A game whose Transfer waits in the download queue.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct QueuedTransfer {
+    pub game: String,
+    /// The build it installs, where it is known before the storefront picks.
+    pub build: Option<GamePlatform>,
+    /// The version it installs.
+    pub version: GameVersion,
 }
 
 /// How a storefront's games and offers cross UniFFI.
@@ -226,6 +320,7 @@ impl Named for steam::Steam {
             } => Some(installations::Offer {
                 product: steam::Product { app_id, language },
                 name,
+                version: Version::current(),
             }),
             _ => None,
         }
@@ -258,6 +353,7 @@ impl Named for epic::Epic {
                     app_name,
                 },
                 name: title,
+                version: Version::current(),
             }),
             _ => None,
         }
@@ -276,6 +372,26 @@ impl Named for gog::Gog {
             GameOffer::Gog { product_id, title } => Some(installations::Offer {
                 product: gog::Product { product_id },
                 name: title,
+                version: Version::current(),
+            }),
+            _ => None,
+        }
+    }
+}
+
+impl Named for xbox::Xbox {
+    fn name(game: &String) -> String {
+        game.clone()
+    }
+    fn named(name: &str) -> Option<String> {
+        xbox_kit::client::valid_product_id(name).then(|| name.to_owned())
+    }
+    fn offer(offer: GameOffer) -> Option<installations::Offer<Self>> {
+        match offer {
+            GameOffer::Xbox { product_id, title } => Some(installations::Offer {
+                product: xbox::Product { product_id },
+                name: title,
+                version: Version::current(),
             }),
             _ => None,
         }
@@ -294,6 +410,7 @@ fn installation<S: Named>(receipt: installations::Receipt<S>, updates: &[String]
         platform: receipt.platform.into(),
         total_bytes: receipt.total_bytes,
         needs_verification: receipt.needs_verification,
+        version: receipt.version.into(),
     }
 }
 
@@ -342,6 +459,15 @@ fn state<S: Named>(state: installations::State<S>) -> InstallationsState {
                 .as_ref()
                 .map(installations::Transfer::game),
         ),
+        resumable_build: state
+            .last_download
+            .as_ref()
+            .and_then(installations::Transfer::build)
+            .map(Into::into),
+        resumable_version: state
+            .last_download
+            .as_ref()
+            .map(|transfer| transfer.version.clone().into()),
         incomplete: state
             .incomplete
             .into_iter()
@@ -378,13 +504,32 @@ fn state<S: Named>(state: installations::State<S>) -> InstallationsState {
                 choices: question.choices.into_iter().map(Into::into).collect(),
             }),
         }),
-        queued: state.queued.iter().map(S::name).collect(),
+        queued: state
+            .queued
+            .iter()
+            .map(|queued| QueuedTransfer {
+                game: S::name(&queued.game),
+                build: queued.build.map(Into::into),
+                version: queued.version.clone().into(),
+            })
+            .collect(),
     }
 }
 
-fn install<S: Named>(installations: &Installations<S>, offer: GameOffer) {
-    if let Some(offer) = S::offer(offer) {
-        installations.install(offer);
+fn install<S: Named>(
+    installations: &Installations<S>,
+    offer: GameOffer,
+    build: Option<GamePlatform>,
+    version: GameVersion,
+) {
+    let offer = S::offer(offer).map(|offer| installations::Offer {
+        version: version.into(),
+        ..offer
+    });
+    match (offer, build) {
+        (Some(offer), Some(build)) => installations.install_build(offer, build.into()),
+        (Some(offer), None) => installations.install(offer),
+        (None, _) => {}
     }
 }
 
@@ -392,6 +537,15 @@ fn cancel<S: Named>(installations: &Installations<S>, game: &str) {
     if let Some(game) = S::named(game) {
         installations.cancel(&game);
     }
+}
+
+fn lists<S: Named>(installations: &Installations<S>, games: &[String]) {
+    installations.lists(named::<S>(games));
+}
+
+/// The games Swift names `names`, without those the storefront has none for.
+fn named<S: Named>(names: &[String]) -> Vec<S::Game> {
+    names.iter().filter_map(|name| S::named(name)).collect()
 }
 
 fn maintain_cloud<S: Named>(
@@ -451,7 +605,7 @@ async fn indicators<S: Named>(
     installations: Installations<S>,
     games: Vec<String>,
 ) -> Result<Vec<GameCloudIndicator>, GameSessionError> {
-    let games: Vec<_> = games.iter().filter_map(|game| S::named(game)).collect();
+    let games = named::<S>(&games);
     let indicators = blocking(FAILED, move || installations.cloud_indicators(&games)).await?;
     Ok(indicators
         .into_iter()
@@ -496,6 +650,7 @@ enum Account {
     Steam(Installations<steam::Steam>),
     Epic(Installations<epic::Epic>),
     Gog(Installations<gog::Gog>),
+    Xbox(Installations<xbox::Xbox>),
 }
 
 /// Runs `$body` with the account's installations as `$installations`,
@@ -506,6 +661,7 @@ macro_rules! each {
             Account::Steam($installations) => $body,
             Account::Epic($installations) => $body,
             Account::Gog($installations) => $body,
+            Account::Xbox($installations) => $body,
         }
     };
 }
@@ -549,63 +705,79 @@ impl AccountInstallations {
         }))
     }
 
-    /// The installations of the Epic account `account_id`, which `session`
-    /// signed in. `language` names the game's language at launch. The
+    /// The installations of the Epic or GOG account `account_id`, which
+    /// `session` signed in. `language` names an Epic game's language at
+    /// launch and the depots GOG's Transfers install, such as `fr-FR`. The
     /// session's own persistence saves the credentials their calls rotate.
     #[uniffi::constructor]
-    pub fn epic(
-        session: Arc<EpicSession>,
+    pub fn web(
+        session: Arc<WebAccountSession>,
         account_id: String,
         language: String,
         sessions: Arc<StorefrontSessions>,
         receipts: String,
         locations: ObeliskLocations,
     ) -> Result<Arc<Self>, GameSessionError> {
-        let Storefronts::Epic(sessions) = &*sessions.sessions else {
-            return Err(GameSessionError::new(epic::Epic::INVALID_SESSION));
-        };
         let locations: Locations = (&locations).into();
         // Every account call waits until the credentials it rotated are saved.
-        let content = epic::content::Content::new(
-            session.client.clone(),
-            session.persistence.waiter(session.client.clone()),
-            account_id.clone(),
-            language,
-            locations.clone(),
-        );
-        let installations = account(content, sessions.clone(), account_id, receipts, &locations);
-        Ok(Arc::new(Self {
-            account: Account::Epic(installations),
-        }))
-    }
-
-    /// The installations of the GOG account `user_id`, which `session`
-    /// signed in. `language` names the depots Transfers install, such as
-    /// `fr-FR`. The session's own persistence saves the credentials their
-    /// calls rotate.
-    #[uniffi::constructor]
-    pub fn gog(
-        session: Arc<GogSession>,
-        user_id: String,
-        language: String,
-        sessions: Arc<StorefrontSessions>,
-        receipts: String,
-        locations: ObeliskLocations,
-    ) -> Result<Arc<Self>, GameSessionError> {
-        let Storefronts::Gog(sessions) = &*sessions.sessions else {
-            return Err(GameSessionError::new(gog::Gog::INVALID_SESSION));
+        let account = match &session.account {
+            web_account::Account::Epic(session) => {
+                let Storefronts::Epic(sessions) = &*sessions.sessions else {
+                    return Err(GameSessionError::new(epic::Epic::INVALID_SESSION));
+                };
+                let content = epic::content::Content::new(
+                    session.client.clone(),
+                    session.persistence.waiter(session.client.clone()),
+                    account_id.clone(),
+                    language,
+                    locations.clone(),
+                );
+                Account::Epic(account(
+                    content,
+                    sessions.clone(),
+                    account_id,
+                    receipts,
+                    &locations,
+                ))
+            }
+            web_account::Account::Gog(session) => {
+                let Storefronts::Gog(sessions) = &*sessions.sessions else {
+                    return Err(GameSessionError::new(gog::Gog::INVALID_SESSION));
+                };
+                let content = gog::content::Content::new(
+                    session.client.clone(),
+                    session.persistence.waiter(session.client.clone()),
+                    language,
+                    locations.clone(),
+                );
+                Account::Gog(account(
+                    content,
+                    sessions.clone(),
+                    account_id,
+                    receipts,
+                    &locations,
+                ))
+            }
+            web_account::Account::Xbox(session) => {
+                let Storefronts::Xbox(sessions) = &*sessions.sessions else {
+                    return Err(GameSessionError::new(xbox::Xbox::INVALID_SESSION));
+                };
+                let content = xbox::content::Content::new(
+                    session.client.clone(),
+                    session.persistence.waiter(session.client.clone()),
+                    language,
+                    locations.clone(),
+                );
+                Account::Xbox(account(
+                    content,
+                    sessions.clone(),
+                    account_id,
+                    receipts,
+                    &locations,
+                ))
+            }
         };
-        let locations: Locations = (&locations).into();
-        let content = gog::content::Content::new(
-            session.client.clone(),
-            session.persistence.waiter(session.client.clone()),
-            language,
-            locations.clone(),
-        );
-        let installations = account(content, sessions.clone(), user_id, receipts, &locations);
-        Ok(Arc::new(Self {
-            account: Account::Gog(installations),
-        }))
+        Ok(Arc::new(Self { account }))
     }
 
     pub fn state(&self) -> InstallationsState {
@@ -624,9 +796,12 @@ impl AccountInstallations {
 
     /// Installs what `offer` names, or updates the game's installation; a
     /// Transfer of the game that stopped resumes instead. An offer of the
-    /// other storefront does nothing.
-    pub fn install(&self, offer: GameOffer) {
-        each!(self, installations => install(installations, offer))
+    /// other storefront does nothing. `build` is the one its player chose
+    /// on the game's page, beside the other when that one is installed;
+    /// without it the storefront picks. `version` is the one its player
+    /// chose there, installed beside the others: the current one by default.
+    pub fn install(&self, offer: GameOffer, build: Option<GamePlatform>, version: GameVersion) {
+        each!(self, installations => install(installations, offer, build, version))
     }
 
     /// Verifies `installation`'s files and repairs or updates them in place;
@@ -634,6 +809,13 @@ impl AccountInstallations {
     /// every file is hashed again, whatever the last Transfer recorded.
     pub fn update(&self, installation: String) {
         each!(self, installations => installations.update(&installation))
+    }
+
+    /// The `games` the account's library lists now. Of those, the account
+    /// holds the installations its storefront's other signed-in accounts
+    /// hold: a game two of them own is installed once, for both.
+    pub fn lists(&self, games: Vec<String>) {
+        each!(self, installations => lists(installations, &games))
     }
 
     /// Asks the storefront which installations have a newer build, unless it
@@ -773,6 +955,7 @@ mod tests {
             platform: Platform::Windows,
             total_bytes: 7,
             needs_verification: true,
+            version: Default::default(),
         };
         let installation = installation::<epic::Epic>(receipt, &["sandbox:game:Windows".into()]);
         assert_eq!(installation.id, "sandbox:game:Windows");

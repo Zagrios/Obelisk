@@ -4,9 +4,10 @@ import SwiftUI
 /// many games it holds, beside a fan of its last played covers that spreads
 /// under the pointer. It opens the library.
 struct LibraryTile: View {
-    let section: LibrarySection
+    /// The account's slot, which names the tile among every account's.
+    let slot: AccountSlot
     let title: String
-    let status: Status
+    let status: AccountStanding
     /// The library's last played covers, the last played on top.
     let covers: [AnyView]
     let open: () -> Void
@@ -14,14 +15,8 @@ struct LibraryTile: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    enum Status {
-        /// The account's library shows.
-        case signedIn(account: String?, avatarURL: URL?, games: Int, installed: Int)
-        case restoring
-        case signedOut
-    }
-
     private static var coverWidth: CGFloat { 58 }
+    private var section: LibrarySection { slot.section }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -30,7 +25,7 @@ struct LibraryTile: View {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 9) {
-                        mark(size: 20)
+                        LibrarySectionMark(section: section, size: 20)
                         Text(title)
                             .font(.system(size: 17, weight: .bold))
                             .lineLimit(1)
@@ -63,21 +58,11 @@ struct LibraryTile: View {
         .obeliskButtonStyle(.plain)
         .accessibilityLabel(L10n.string("ui.library.store_accessibility", title))
         .accessibilityValue(summary)
-        .accessibilityIdentifier("home-library-\(section.rawValue)")
+        .accessibilityIdentifier("home-library-\(slot.id)")
         .shadow(color: .black.opacity(hovered ? (colorScheme == .dark ? 0.35 : 0.14) : 0), radius: 16, y: 8)
         .scaleEffect(hovered && !reduceMotion ? 1.015 : 1)
         .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.75), value: hovered)
         .onHover { hovered = $0 }
-    }
-
-    @ViewBuilder private func mark(size: CGFloat) -> some View {
-        if let logo = section.logoAssetName {
-            Image(logo)
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .frame(width: size, height: size)
-        }
     }
 
     /// What the tile tells of the library, read aloud as its value.
@@ -91,7 +76,7 @@ struct LibraryTile: View {
     }
 
     private func counts(games: Int, installed: Int) -> String {
-        [L10n.string("ui.library.game_count", Int64(games)),
+        [section.gameCount(games),
          installed > 0 ? L10n.string("ui.home.installed_count", Int64(installed)) : nil]
             .compactMap { $0 }
             .joined(separator: " · ")
@@ -150,7 +135,7 @@ struct LibraryTile: View {
         let height = width / ObeliskStyle.coverAspectRatio
         ZStack {
             if covers.isEmpty {
-                mark(size: 48)
+                LibrarySectionMark(section: section, size: 48)
                     .foregroundStyle(section.tint.opacity(0.35))
             } else {
                 ForEach(Array(covers.prefix(3).enumerated()), id: \.offset) { index, cover in

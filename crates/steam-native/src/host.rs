@@ -3,10 +3,13 @@ use crate::{
     abi::{ClientFriends, ClientUser, Engine},
     lobby, mach, overlay, received,
 };
-use game_runtime::protocol::{Credentials, Event, Failure, HostCommand, OverlayDialog};
+use game_runtime::protocol::{
+    Credentials, Event, Failure, HOST_STARTUP_TIMEOUT, HostCommand, OverlayDialog,
+};
 use std::{
     ffi::{CStr, CString},
     fs::File,
+    num::NonZeroU32,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -39,8 +42,8 @@ pub fn serve(
         let mut input = std::io::stdin().lock();
         while let Ok(Some(command)) = HostCommand::read(&mut input) {
             match command {
-                HostCommand::SetPresence { online } => {
-                    *requested_presence.lock().unwrap() = Some(online);
+                HostCommand::SetPresence { status } => {
+                    *requested_presence.lock().unwrap() = Some(HostCommand::persona_state(status));
                 }
                 command => {
                     if commands.send(command).is_err() {
@@ -80,8 +83,11 @@ pub fn serve(
     }
     let deadline = Instant::now();
     let mut observed_connection = false;
-    let mut authenticated = false;
-    let mut ready = false;
+    let mut tickets = SteamTickets {
+        client: &client,
+        app,
+    };
+    let mut admission = Admission::SigningIn;
     let mut disconnected = false;
     let mut applied_presence = None;
     let mut last_check = Instant::now() - Duration::from_secs(1);
@@ -106,7 +112,7 @@ pub fn serve(
             }
             // The supervisor accepts no event before Ready. The engine echoes
             // the host's own overlay state (331) here too: it is not read.
-            let (true, Some(payload)) = (ready, payload) else {
+            let (true, Some(payload)) = (admission == Admission::Ready, payload) else {
                 continue;
             };
             if id == overlay::REQUESTED {
@@ -135,7 +141,7 @@ pub fn serve(
         // The player's commands, once the game's Steam is ready. A refused
         // call stops nothing: the game keeps its Steam.
         while let Ok(command) = player.try_recv() {
-            if ready {
+            if admission == Admission::Ready {
                 let _ = perform(&friends, &client, app, &mut overlay_active, command);
             }
         }
@@ -156,29 +162,27 @@ pub fn serve(
             } else {
                 applied_presence = None;
             }
-            if online && !authenticated {
-                authenticated = true;
-                emit(output, &Event::Authenticated {})?;
-                client.request_ticket(app)?;
-                if std::env::var_os("OBELISK_STORAGE_METADATA").is_some() {
+            if online && admission != Admission::Ready {
+                let signing_in = admission == Admission::SigningIn;
+                if signing_in {
+                    emit(output, &Event::Authenticated {})?;
+                }
+                let ticket = admission.poll(last_check, &mut tickets)?;
+                if signing_in && std::env::var_os("OBELISK_STORAGE_METADATA").is_some() {
                     engine.request_app_info(user, pipe, app)?;
                 }
-            }
-            if online && authenticated && !ready {
-                let length = client.ticket_length(app)?;
-                if client.subscribed(app)? && length > 0 {
-                    ready = true;
+                if let Some(length) = ticket {
                     emit(
                         output,
                         &Event::Ready {
                             app_id: app,
                             host_pid: std::process::id(),
-                            ticket_bytes: length,
+                            ticket_bytes: length.get(),
                         },
                     )?;
                 }
             }
-            if ready && !online && !disconnected {
+            if admission == Admission::Ready && !online && !disconnected {
                 emit(output, &Event::Disconnected {})?;
                 disconnected = true;
                 lobbies.forget();
@@ -191,7 +195,7 @@ pub fn serve(
             }
             let now = Instant::now();
             // A refused read stops its source, never the game's Steam.
-            if ready
+            if admission == Admission::Ready
                 && online
                 && lobbies.due(now)
                 && let Some(lobby_id) = lobbies.read(
@@ -212,17 +216,10 @@ pub fn serve(
                 )?;
             }
         }
-        if !ready && deadline.elapsed() > Duration::from_secs(45) {
-            emit(
-                output,
-                &Event::Failed {
-                    reason: if authenticated {
-                        Failure::Ownership
-                    } else {
-                        Failure::Authentication
-                    },
-                },
-            )?;
+        if let Some(reason) = admission.timeout_reason()
+            && deadline.elapsed() > HOST_STARTUP_TIMEOUT
+        {
+            emit(output, &Event::Failed { reason })?;
             break;
         }
         let mut request = mach::Message::default();
@@ -256,7 +253,7 @@ pub fn serve(
             reply.value = 104;
         } else {
             reply.header.size = 544;
-            if ready {
+            if admission == Admission::Ready {
                 reply.value = std::process::id();
                 reply.path[..path.len()].copy_from_slice(path);
             }
@@ -281,7 +278,7 @@ pub fn serve(
             expected_id as u32
         ));
         let started = Instant::now();
-        while !game_runtime::native_cache_checkpoint(cache.clone(), app, platforms) {
+        while !game_runtime::steam::host::native_cache_checkpoint(cache.clone(), app, platforms) {
             if started.elapsed() > Duration::from_millis(500) {
                 return Err("Native storage index incomplete".into());
             }
@@ -329,4 +326,188 @@ fn perform(
         }
     }
     Ok(())
+}
+
+/// Ticket operations for the one game this host is launching.
+trait Tickets {
+    fn subscribed(&self) -> Result<bool>;
+    fn request(&mut self) -> Result<bool>;
+    fn length(&self) -> Result<u32>;
+}
+
+struct SteamTickets<'a> {
+    client: &'a ClientUser,
+    app: u32,
+}
+
+impl Tickets for SteamTickets<'_> {
+    fn subscribed(&self) -> Result<bool> {
+        self.client.subscribed(self.app)
+    }
+
+    fn request(&mut self) -> Result<bool> {
+        self.client.request_ticket(self.app)
+    }
+
+    fn length(&self) -> Result<u32> {
+        self.client.ticket_length(self.app)
+    }
+}
+
+/// Steam may authenticate before the account's licenses arrive. A ticket
+/// requested in that window can go unanswered for the whole startup.
+#[derive(Debug, PartialEq, Eq)]
+enum Admission {
+    SigningIn,
+    Waiting { retry_at: Instant },
+    Retried,
+    Ready,
+}
+
+impl Admission {
+    fn timeout_reason(&self) -> Option<Failure> {
+        match self {
+            Self::SigningIn => Some(Failure::Authentication),
+            Self::Waiting { .. } | Self::Retried => Some(Failure::Ownership),
+            Self::Ready => None,
+        }
+    }
+
+    /// Request once on login, then retry at most once while subscribed.
+    /// Only a nonempty ticket with a current license admits the game.
+    fn poll(&mut self, now: Instant, tickets: &mut impl Tickets) -> Result<Option<NonZeroU32>> {
+        /// Allow four host checks for Steam to settle after a rejected request.
+        const REJECTED_BACKOFF: Duration = Duration::from_secs(1);
+        /// Leave time for an asynchronous response before spending the only retry.
+        const RESPONSE_WINDOW: Duration = Duration::from_secs(15);
+
+        if *self == Self::Ready {
+            return Ok(None);
+        }
+        let subscribed = tickets.subscribed()?;
+        if *self == Self::SigningIn {
+            let accepted = tickets.request()?;
+            let delay = match (subscribed, accepted) {
+                (false, _) => Duration::ZERO,
+                (true, false) => REJECTED_BACKOFF,
+                (true, true) => RESPONSE_WINDOW,
+            };
+            *self = Self::Waiting {
+                retry_at: now + delay,
+            };
+        }
+        if !subscribed {
+            return Ok(None);
+        }
+        if let Some(length) = NonZeroU32::new(tickets.length()?) {
+            *self = Self::Ready;
+            return Ok(Some(length));
+        }
+        if let Self::Waiting { retry_at } = *self
+            && now >= retry_at
+        {
+            tickets.request()?;
+            *self = Self::Retried;
+        }
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct FakeTickets {
+        subscribed: bool,
+        accepted: bool,
+        bytes: u32,
+        requests: u32,
+    }
+
+    impl Tickets for FakeTickets {
+        fn subscribed(&self) -> Result<bool> {
+            Ok(self.subscribed)
+        }
+
+        fn request(&mut self) -> Result<bool> {
+            self.requests += 1;
+            Ok(self.accepted)
+        }
+
+        fn length(&self) -> Result<u32> {
+            Ok(self.bytes)
+        }
+    }
+
+    #[test]
+    fn a_late_license_triggers_one_retry_and_still_requires_a_ticket() -> Result<()> {
+        let now = Instant::now();
+        let mut admission = Admission::SigningIn;
+        let mut steam = FakeTickets {
+            accepted: true,
+            ..Default::default()
+        };
+        assert_eq!(admission.timeout_reason(), Some(Failure::Authentication));
+        assert_eq!(admission.poll(now, &mut steam)?, None);
+        assert_eq!(admission.timeout_reason(), Some(Failure::Ownership));
+        assert_eq!(steam.requests, 1, "initial request before license");
+        steam.subscribed = true;
+        assert_eq!(admission.poll(now, &mut steam)?, None);
+        assert_eq!(steam.requests, 2, "retry as soon as the license appears");
+        steam.bytes = 178;
+        steam.subscribed = false;
+        assert_eq!(admission.poll(now, &mut steam)?, None, "license lost");
+        steam.subscribed = true;
+        assert_eq!(admission.poll(now, &mut steam)?, NonZeroU32::new(178));
+        assert_eq!(admission.timeout_reason(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_ticket_is_retried_only_once_before_timeout() -> Result<()> {
+        let start = Instant::now();
+        for (accepted, delay) in [(true, 15), (false, 1)] {
+            let mut admission = Admission::SigningIn;
+            let mut steam = FakeTickets {
+                subscribed: true,
+                accepted,
+                ..Default::default()
+            };
+            let due = Duration::from_secs(delay);
+            for (elapsed, expected) in [
+                (Duration::ZERO, 1),
+                (due - Duration::from_millis(1), 1),
+                (due, 2),
+                (HOST_STARTUP_TIMEOUT, 2),
+            ] {
+                assert_eq!(
+                    admission.poll(start + elapsed, &mut steam)?,
+                    None,
+                    "elapsed {elapsed:?}"
+                );
+                assert_eq!(steam.requests, expected, "elapsed {elapsed:?}");
+                assert_eq!(admission.timeout_reason(), Some(Failure::Ownership));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_ticket_arriving_at_the_retry_deadline_wins_and_is_reported_once() -> Result<()> {
+        let start = Instant::now();
+        let mut admission = Admission::SigningIn;
+        let mut steam = FakeTickets {
+            subscribed: true,
+            accepted: true,
+            ..Default::default()
+        };
+        assert_eq!(admission.poll(start, &mut steam)?, None);
+        let due = start + Duration::from_secs(15);
+        steam.bytes = 64;
+        assert_eq!(admission.poll(due, &mut steam)?, NonZeroU32::new(64));
+        assert_eq!(admission.poll(due, &mut steam)?, None, "already admitted");
+        assert_eq!(steam.requests, 1, "no retry with a valid ticket");
+        Ok(())
+    }
 }

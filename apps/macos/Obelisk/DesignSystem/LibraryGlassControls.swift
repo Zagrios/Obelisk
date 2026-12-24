@@ -75,6 +75,29 @@ struct LibraryGlassBar<Leading: View>: View {
     }
 }
 
+/// The account's name atop its menu. On a storefront with friends it also
+/// tells the account's status, and its submenu picks another.
+struct AccountMenuName: View {
+    let name: String
+    /// Nil on a storefront without friends.
+    let status: OnlineStatusChoice?
+
+    var body: some View {
+        if let status {
+            Picker(selection: Binding(get: { status.status }, set: { status.choose($0) })) {
+                ForEach(OnlineStatus.allCases) { Text($0.title).tag($0) }
+            } label: {
+                Text(L10n.string("ui.account.name_status", name,
+                                 status.status.title.lowercased(with: L10n.locale)))
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("storefront-account-status")
+        } else {
+            Text(name)
+        }
+    }
+}
+
 /// The store and its signed-in account, opening the account menu.
 struct LibraryAccountPill<MenuContent: View>: View {
     let storeTitle: String
@@ -252,13 +275,13 @@ struct LibraryFilterPicker: View {
 /// The library's sort order, chosen from a popover.
 struct LibrarySortButton: View {
     let storeTitle: String
-    let sortTitle: String
-    let options: [StorefrontSortOption]
-    @State private var isPresented = false
+    var sorts = StorefrontLibrarySort.allCases
+    @Binding var selection: StorefrontLibrarySort
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Button { isPresented.toggle() } label: {
+        let sortTitle = selection.title
+        StorefrontMenuButton(identifier: "storefront-sort", options: sorts.map(option)) {
             HStack(spacing: 7) {
                 Image(systemName: "arrow.up.arrow.down")
                     .font(.system(size: 12, weight: .semibold))
@@ -275,24 +298,17 @@ struct LibrarySortButton: View {
             .modifier(StorefrontControlGlass())
             .contentShape(.capsule)
         }
-        .obeliskButtonStyle(.plain)
-        .fixedSize()
-        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
-            StorefrontSortPopover(options: options.map(animated)) { isPresented = false }
-        }
-        .disabled(options.isEmpty)
         .accessibilityLabel(L10n.string("ui.sort.library_named", storeTitle))
         .accessibilityValue(sortTitle)
-        .accessibilityIdentifier("storefront-sort-menu")
         .help(L10n.string("ui.sort.library"))
     }
 
     /// Applies the option with the filters' motion: the capsule resizes and
     /// the games slide to their new places.
-    private func animated(_ option: StorefrontSortOption) -> StorefrontSortOption {
+    private func option(_ sort: StorefrontLibrarySort) -> StorefrontMenuOption {
         let animation = reduceMotion ? nil : ObeliskStyle.selectionAnimation
-        return StorefrontSortOption(id: option.id, title: option.title, isSelected: option.isSelected) {
-            withAnimation(animation) { option.action() }
+        return StorefrontMenuOption(id: sort.id, title: sort.menuTitle, isSelected: selection == sort) {
+            withAnimation(animation) { selection = sort }
         }
     }
 }

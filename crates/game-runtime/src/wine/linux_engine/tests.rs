@@ -95,6 +95,7 @@ fn a_game_starts_through_the_native_launcher_with_guest_paths() {
         &game(&install),
         &launch_target(&executable, &["-AUTH_TYPE=exchangecode"]),
         environment,
+        None,
     )
     .unwrap();
 
@@ -150,10 +151,221 @@ fn a_d3dmetal_game_asks_the_launcher_for_the_d3dmetal_render_server() {
         &game(&install),
         &launch_target(&install.join("Game.exe"), &[]),
         HashMap::new(),
+        None,
     )
     .unwrap();
 
     assert_eq!(options(&target, "--graphics"), ["d3dmetal"]);
+}
+
+#[test]
+fn a_render_resolution_below_all_pixels_follows_the_graphics_pair_to_the_launcher() {
+    let (_directory, root) = installation();
+    let install = root.join("install");
+    fs::create_dir_all(&install).unwrap();
+    fs::write(install.join("Game.exe"), pe()).unwrap();
+    let config = linux_config(&root);
+    let started = |render_percent| {
+        let config = wine::Config {
+            settings: Settings {
+                render_percent,
+                ..config.settings.clone()
+            },
+            ..config.clone()
+        };
+        wine::target::<Plain>(
+            &config,
+            &game(&install),
+            &launch_target(&install.join("Game.exe"), &[]),
+            HashMap::new(),
+            None,
+        )
+        .unwrap()
+    };
+
+    let (full, half) = (started(100), started(50));
+
+    // A launch without a choice is the launcher's arguments of before.
+    assert!(options(&full, "--render-percent").is_empty());
+    assert_eq!(options(&half, "--render-percent"), ["50"]);
+    assert_eq!(
+        half.arguments[7..11],
+        ["--graphics", "dxmt", "--render-percent", "50"]
+    );
+    let mut without = half.arguments.clone();
+    without.drain(9..11);
+    assert_eq!(without, full.arguments);
+}
+
+#[test]
+fn game_mode_kept_off_reaches_the_launcher() {
+    let (_directory, root) = installation();
+    let install = root.join("install");
+    fs::create_dir_all(&install).unwrap();
+    fs::write(install.join("Game.exe"), pe()).unwrap();
+    let mut config = linux_config(&root);
+    let mut started = |game_mode| {
+        config.settings.game_mode = game_mode;
+        wine::target::<Plain>(
+            &config,
+            &game(&install),
+            &launch_target(&install.join("Game.exe"), &[]),
+            HashMap::new(),
+            None,
+        )
+        .unwrap()
+    };
+
+    let (on, off) = (started(true), started(false));
+
+    assert!(options(&on, "--game-mode").is_empty());
+    assert_eq!(options(&off, "--game-mode"), ["off"]);
+}
+
+#[test]
+fn a_frame_cap_reaches_the_window_server_and_holds_the_guest_s_frames_to_it() {
+    let (_directory, root) = installation();
+    let install = root.join("install");
+    fs::create_dir_all(&install).unwrap();
+    fs::write(install.join("Game.exe"), pe()).unwrap();
+    let mut config = linux_config(&root);
+    let mut started = |frame_cap, variables: &[(&str, &str)]| {
+        config.settings.frame_cap = frame_cap;
+        config.settings.variables = variables
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        wine::target::<Plain>(
+            &config,
+            &game(&install),
+            &launch_target(&install.join("Game.exe"), &[]),
+            HashMap::new(),
+            None,
+        )
+        .unwrap()
+    };
+
+    let uncapped = started(None, &[]);
+    assert!(options(&uncapped, "--frame-rate").is_empty());
+    assert!(
+        !options(&uncapped, "--env")
+            .iter()
+            .any(|variable| variable.starts_with("NPT_WSD_PACING=")
+                || variable.starts_with("WINE_GL_FRAME_LOCK="))
+    );
+
+    let capped = started(Some(48), &[]);
+    assert_eq!(options(&capped, "--frame-rate"), ["48"]);
+    let variables = options(&capped, "--env");
+    assert!(variables.contains(&"NPT_WSD_PACING=latch"), "{variables:?}");
+    assert!(
+        variables.contains(&"WINE_GL_FRAME_LOCK=48"),
+        "{variables:?}"
+    );
+    // The OpenGL frame lock would read 15 as a divisor.
+    let slow = started(Some(15), &[]);
+    let variables = options(&slow, "--env");
+    assert!(variables.contains(&"NPT_WSD_PACING=latch"), "{variables:?}");
+    assert!(
+        !variables
+            .iter()
+            .any(|variable| variable.starts_with("WINE_GL_FRAME_LOCK=")),
+        "{variables:?}"
+    );
+
+    // A profile's OpenGL frame lock comes after, and the guest keeps the last.
+    let profile = started(Some(48), &[("WINE_GL_FRAME_LOCK", "75")]);
+    let locks: Vec<_> = options(&profile, "--env")
+        .into_iter()
+        .filter(|variable| variable.starts_with("WINE_GL_FRAME_LOCK="))
+        .collect();
+    assert_eq!(locks, ["WINE_GL_FRAME_LOCK=48", "WINE_GL_FRAME_LOCK=75"]);
+}
+
+#[test]
+fn dxmt_s_render_server_knows_the_game_s_program_and_keeps_its_shaders_per_game() {
+    let (_directory, root) = installation();
+    let install = root.join("install");
+    fs::create_dir_all(install.join("Game")).unwrap();
+    fs::write(install.join("Game/Game.exe"), pe()).unwrap();
+    let target = wine::target::<Plain>(
+        &linux_config(&root),
+        &game(&install),
+        &launch_target(&install.join("Game/Game.exe"), &[]),
+        HashMap::new(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(options(&target, "--program"), ["Game.exe"]);
+
+    let (_, server) = run_launcher(
+        &root,
+        &["--program", "Game.exe"],
+        &[("OBELISK_APP_NAME", "My Game")],
+    );
+    let lines: Vec<&str> = server.lines().collect();
+    assert_eq!(lines[3], "Game.exe");
+    assert!(
+        lines[4].starts_with('/')
+            && lines[4].ends_with("/com.zagrios.obelisk.game.My-Game.dxmt/dxmt"),
+        "{}",
+        lines[4]
+    );
+
+    // D3DMetal's server is no DXMT, and a launch that names no program
+    // leaves DXMT its own.
+    for options in [
+        &["--graphics", "d3dmetal", "--program", "Game.exe"][..],
+        &[],
+    ] {
+        let (_, server) = run_launcher(&root, options, &[]);
+        assert_eq!(server.lines().nth(3), Some("unset"), "{options:?}");
+    }
+}
+
+#[test]
+fn low_input_delay_reaches_neptune_s_swapchain_in_the_guest() {
+    let (_directory, root) = installation();
+    let install = root.join("install");
+    fs::create_dir_all(&install).unwrap();
+    fs::write(install.join("Game.exe"), pe()).unwrap();
+    let mut config = linux_config(&root);
+    let mut started = |low_latency| {
+        config.settings.low_latency = low_latency;
+        wine::target::<Plain>(
+            &config,
+            &game(&install),
+            &launch_target(&install.join("Game.exe"), &[]),
+            HashMap::new(),
+            None,
+        )
+        .unwrap()
+    };
+
+    let (on, off) = (started(true), started(false));
+
+    assert!(options(&on, "--env").contains(&"NPT_MAX_FRAME_LATENCY=1"));
+    config.settings.scroll_percent = 50;
+    let slower = wine::target::<Plain>(
+        &config,
+        &game(&install),
+        &launch_target(&install.join("Game.exe"), &[]),
+        HashMap::new(),
+        None,
+    )
+    .unwrap();
+    assert!(options(&slower, "--env").contains(&"WINE_OBELISK_SCROLL_PERCENT=50"));
+    assert!(
+        !options(&off, "--env")
+            .iter()
+            .any(|variable| variable.starts_with("NPT_MAX_FRAME_LATENCY="))
+    );
+    assert!(
+        wine::Engine::Linux
+            .reserved()
+            .variables
+            .contains(&"NPT_MAX_FRAME_LATENCY")
+    );
 }
 
 /// A Steam game whose program is `Game/start_protected_game.exe`, in a
@@ -173,6 +385,7 @@ fn steam_target(root: &Path, host_pid: bool) -> (wine::Config, Target) {
         &game(&install),
         &launch_target(&program, &["-eac"]),
         HashMap::new(),
+        None,
     )
     .unwrap();
     (config, target)
@@ -253,7 +466,8 @@ fn the_guest_home_leads_lsteamclient_to_the_runtime_s_linux_steamclient() {
 }
 
 /// A runtime whose window server and render servers only listen, and whose
-/// engine records what it was asked to run into `engine.txt`.
+/// engine records what it was asked to run into `engine.txt`. The window
+/// server records its arguments into `wsd.txt` before it listens.
 fn recording_runtime(root: &Path) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let runtime = root.join("runtime");
@@ -263,8 +477,12 @@ fn recording_runtime(root: &Path) -> PathBuf {
         fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     };
-    script("engine/wsd", r#"exec /usr/bin/nc -lU "$2/wsd.sock""#);
-    let server = r#"printf '%s\n' "$NPT_BACKEND $NPT_D3D12_LIBRARY_PATH" "$RENDER_SERVER_EXEC_PATH" "residency set ${DMN_RESIDENCY_SET-default}" > "$OBELISK_TEST_ROOT/server.txt"
+    script(
+        "engine/wsd",
+        r#"printf '%s\n' "$@" > "$OBELISK_TEST_ROOT/wsd.txt"
+exec /usr/bin/nc -lU "$2/wsd.sock""#,
+    );
+    let server = r#"printf '%s\n' "$NPT_BACKEND $NPT_D3D12_LIBRARY_PATH" "$RENDER_SERVER_EXEC_PATH" "residency set ${DMN_RESIDENCY_SET-default}" "${DXMT_APP_NAME-unset}" "${DXMT_SHADER_CACHE_PATH-unset}" > "$OBELISK_TEST_ROOT/server.txt"
 exec /usr/bin/nc -lU "$4""#;
     script("graphics/bin/virgl_test_server", server);
     script("graphics/x86_64/bin/virgl_test_server", server);
@@ -286,14 +504,22 @@ exec /usr/bin/nc -lU "$4""#;
 /// Runs the launcher with `options` and the program `Game.exe`, from an
 /// environment with `variables` and the Finder's 256 open files.
 fn run_launcher(root: &Path, options: &[&str], variables: &[(&str, &str)]) -> (String, String) {
-    let runtime = recording_runtime(root);
+    run_launcher_of(&recording_runtime(root), root, options, variables);
+    (
+        fs::read_to_string(root.join("engine.txt")).unwrap(),
+        fs::read_to_string(root.join("server.txt")).unwrap(),
+    )
+}
+
+/// Runs the launcher of `runtime` so, to its end.
+fn run_launcher_of(runtime: &Path, root: &Path, options: &[&str], variables: &[(&str, &str)]) {
     let mut command = Command::new("/bin/bash");
     command
         .arg("-c")
         .arg(r#"ulimit -S -n 256; exec /bin/bash -c "$0" "$@""#)
         .arg(LAUNCHER)
         .arg("obelisk-linux-engine")
-        .arg(&runtime)
+        .arg(runtime)
         .arg(root.join("home"))
         .arg(root.join("install"))
         .arg("/opt/game")
@@ -306,10 +532,6 @@ fn run_launcher(root: &Path, options: &[&str], variables: &[(&str, &str)]) -> (S
         .envs(variables.iter().copied());
     let status = command.stdin(Stdio::null()).status().unwrap();
     assert!(status.success(), "{status:?}");
-    (
-        fs::read_to_string(root.join("engine.txt")).unwrap(),
-        fs::read_to_string(root.join("server.txt")).unwrap(),
-    )
 }
 
 #[test]
@@ -375,6 +597,71 @@ fn the_launcher_hands_the_guest_its_binds_its_variables_and_the_session_s_values
 }
 
 #[test]
+fn the_launcher_starts_the_window_server_with_the_render_resolution_and_frame_rate_it_was_given() {
+    for options in [
+        &[][..],
+        &["--render-percent", "50"],
+        &["--render-percent", "50", "--frame-rate", "60"],
+    ] {
+        let (_directory, root) = installation();
+
+        let (engine, _) = run_launcher(&root, options, &[]);
+
+        // Its folder is the launcher's own, named after its pid.
+        let recorded = fs::read_to_string(root.join("wsd.txt")).unwrap();
+        let lines: Vec<&str> = recorded.lines().collect();
+        assert_eq!(lines[0], "--dir", "{options:?}");
+        assert!(lines[1].starts_with("obelisk-engine-"), "{options:?}");
+        assert_eq!(lines[2..], *options, "{options:?}");
+        // The render resolution and the frame rate are the window server's
+        // alone: the guest and its Wine never see them.
+        assert!(!engine.contains("--render-percent"), "{engine}");
+        assert!(!engine.contains("--frame-rate"), "{engine}");
+    }
+}
+
+#[test]
+fn a_window_server_that_asks_the_launcher_to_end_while_it_ends_keeps_the_game_s_exit_status() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_directory, root) = installation();
+    let runtime = recording_runtime(&root);
+    // wsd stopped with a window still open asks its parent, the launcher, to
+    // end the game.
+    let wsd = runtime.join("engine/wsd");
+    fs::write(
+        &wsd,
+        r#"#!/bin/sh
+trap 'kill -TERM $PPID; kill $listener; exit 0' TERM
+/usr/bin/nc -lU "$2/wsd.sock" &
+listener=$!
+wait $listener
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&wsd, fs::Permissions::from_mode(0o755)).unwrap();
+
+    run_launcher_of(&runtime, &root, &[], &[]);
+}
+
+#[test]
+fn the_launcher_s_game_bundle_is_a_game_that_says_when_game_mode_is_kept_off() {
+    for (options, off) in [(&[][..], false), (&["--game-mode", "off"], true)] {
+        let (_directory, root) = installation();
+
+        run_launcher(&root, options, &[("OBELISK_APP_NAME", "My Game")]);
+
+        let bundle = root.join("obelisk-apps/My-Game/My Game.app");
+        let plist = fs::read_to_string(bundle.join("Contents/Info.plist")).unwrap();
+        assert!(plist.contains("public.app-category.games"), "{plist}");
+        assert_eq!(
+            plist.contains("<key>LSSupportsGameMode</key><false/>"),
+            off,
+            "{plist}"
+        );
+    }
+}
+
+#[test]
 fn the_guest_gets_the_mac_s_time_zone_unless_the_caller_passes_one() {
     // The guest root has no zone file: without TZ, every program ran in UTC.
     let mac = fs::read("/etc/localtime").ok().and_then(|zone| {
@@ -407,6 +694,66 @@ fn the_guest_gets_the_mac_s_time_zone_unless_the_caller_passes_one() {
             expected.iter().map(String::as_str).collect::<Vec<_>>()
         );
     }
+}
+
+#[test]
+fn the_launcher_hands_the_guest_none_of_the_locale_in_its_own_environment() {
+    let (_directory, root) = installation();
+
+    let (engine, _) = run_launcher(
+        &root,
+        &["--env", "LC_ALL=it_IT.UTF-8"],
+        &[
+            ("LANG", "fr_FR.UTF-8"),
+            ("LC_ALL", "de_DE.UTF-8"),
+            ("LC_CTYPE", "de_DE.UTF-8"),
+        ],
+    );
+
+    // Only the variables the caller names reach the guest: the locale of the
+    // launcher's own process, which the game's environment holds, does not.
+    let lines: Vec<&str> = engine.lines().collect();
+    let variables: Vec<&str> = lines
+        .windows(2)
+        .filter(|pair| pair[0] == "--env" && !pair[1].starts_with("TZ="))
+        .map(|pair| pair[1])
+        .collect();
+    assert_eq!(variables, ["LC_ALL=it_IT.UTF-8"]);
+}
+
+#[test]
+fn the_guest_speaks_the_locale_its_launch_settings_carry_and_no_other() {
+    let (_directory, root) = installation();
+    let environment = |locale: Option<&str>| {
+        let mut config = linux_config(&root);
+        config.settings.locale = locale.map(str::to_owned);
+        config.settings.variables =
+            std::collections::BTreeMap::from([("ZZ_PROFILE".to_owned(), "1".to_owned())]);
+        guest_environment(&config)
+    };
+    let names = |environment: &[(String, String)]| -> Vec<String> {
+        environment.iter().map(|(name, _)| name.clone()).collect()
+    };
+
+    // A locale no runner has, so no process environment can stand in for it.
+    let with = environment(Some("tl_PH"));
+
+    assert!(with.contains(&("LC_ALL".into(), "tl_PH.UTF-8".into())));
+    assert!(
+        with.contains(&("LANG".into(), "en_US.UTF-8".into())),
+        "Wine takes nothing from LANG"
+    );
+    // The chain: the engine's own variables, then the locale, then the
+    // profile's.
+    assert_eq!(
+        names(&with)[names(&with).len() - 2..],
+        ["LC_ALL", "ZZ_PROFILE"]
+    );
+    assert!(
+        !names(&environment(None))
+            .iter()
+            .any(|name| name == "LC_ALL")
+    );
 }
 
 #[test]
@@ -592,6 +939,63 @@ fn a_failed_translation_is_tried_again_and_a_dxmt_game_needs_none() {
     assert!(!calls.exists());
 }
 
+/// macOS itself follows the switch from one launch of a game to the next,
+/// which it did not while the launcher only rewrote the bundle's Info.plist.
+/// The window server here is an app that goes full screen, and the engine
+/// asks `gamepolicyctl`, which Xcode ships, whether Game Mode is on. It takes
+/// the screen for a few seconds at each launch.
+#[test]
+#[ignore]
+fn macos_follows_game_mode_from_one_launch_to_the_next() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_directory, root) = installation();
+    let runtime = recording_runtime(&root);
+    let source = root.join("wsd.swift");
+    fs::write(
+        &source,
+        r#"import AppKit
+let app = NSApplication.shared
+app.setActivationPolicy(.regular)
+let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                      styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+window.collectionBehavior = [.fullScreenPrimary]
+window.makeKeyAndOrderFront(nil)
+app.activate(ignoringOtherApps: true)
+DispatchQueue.main.asyncAfter(deadline: .now() + 1) { window.toggleFullScreen(nil) }
+app.run()
+"#,
+    )
+    .unwrap();
+    let wsd = runtime.join("engine/wsd");
+    let built = Command::new("/usr/bin/xcrun")
+        .args(["swiftc", "-O", "-o"])
+        .args([&wsd, &source])
+        .status()
+        .unwrap();
+    assert!(built.success(), "{built:?}");
+    // This window server listens on no socket: the launcher waits its five
+    // seconds for one, by when the window is full screen.
+    let engine = runtime.join("engine/fexdarwin-run");
+    fs::write(
+        &engine,
+        "#!/bin/sh\nsleep 2\n/usr/bin/xcrun gamepolicyctl game-mode status > \"$OBELISK_TEST_ROOT/game-mode.txt\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&engine, fs::Permissions::from_mode(0o755)).unwrap();
+
+    for (options, on) in [
+        (&[][..], true),
+        (&["--game-mode", "off"], false),
+        (&[], true),
+    ] {
+        run_launcher_of(&runtime, &root, options, &[("OBELISK_APP_NAME", "My Game")]);
+
+        let status = fs::read_to_string(root.join("game-mode.txt")).unwrap();
+        let first = status.lines().next().unwrap_or_default();
+        assert_eq!(first.contains("on"), on, "{options:?}: {status}");
+    }
+}
+
 /// End to end on an installed engine runtime, through `prepare` and the
 /// launcher as a launch runs them: `OBELISK_LINUX_ENGINE_RUNTIME` names the
 /// runtime, `OBELISK_LINUX_ENGINE_PROGRAM` a Windows program that exits by
@@ -626,7 +1030,8 @@ fn smoke() {
 
     let locations = crate::wine::tests::locations(&root);
     wine::prepare(&config, &locations, &install, &launch, &Plain).unwrap();
-    let target = wine::target::<Plain>(&config, &game(&install), &launch, HashMap::new()).unwrap();
+    let target =
+        wine::target::<Plain>(&config, &game(&install), &launch, HashMap::new(), None).unwrap();
     let output = Command::new(&target.executable)
         .args(&target.arguments)
         .current_dir(&target.working_directory)

@@ -7,8 +7,6 @@ import SwiftUI
 struct StorefrontBrowser<Model: LibraryStorefront, HeroArtwork: View, HeroLogo: View, Artwork: View,
                          AccountMenu: View, GamePage: View>: View {
     @Bindable var model: Model
-    let storeID: String
-    let storeTitle: String
     let libraryTitle: String
     let accountName: String?
     let avatarURL: URL?
@@ -29,11 +27,11 @@ struct StorefrontBrowser<Model: LibraryStorefront, HeroArtwork: View, HeroLogo: 
     @State private var source: GameOpeningSource?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.presentStore) private var presentStore
+    /// The app the account is one of; none where a library shows alone.
+    @Environment(AppModel.self) private var app: AppModel?
 
     init(
         model: Model,
-        storeID: String,
-        storeTitle: String,
         libraryTitle: String,
         accountName: String?,
         avatarURL: URL? = nil,
@@ -47,8 +45,6 @@ struct StorefrontBrowser<Model: LibraryStorefront, HeroArtwork: View, HeroLogo: 
         @ViewBuilder gamePage: @escaping (Model.Game, GamePageContext<HeroArtwork, Artwork>) -> GamePage
     ) {
         self.model = model
-        self.storeID = storeID
-        self.storeTitle = storeTitle
         self.libraryTitle = libraryTitle
         self.accountName = accountName
         self.avatarURL = avatarURL
@@ -61,6 +57,9 @@ struct StorefrontBrowser<Model: LibraryStorefront, HeroArtwork: View, HeroLogo: 
         self.accountMenu = accountMenu()
         self.gamePage = gamePage
     }
+
+    private var section: LibrarySection { model.section }
+    private var storeTitle: String { section.storeTitle }
 
     var body: some View {
         ZStack {
@@ -78,7 +77,7 @@ struct StorefrontBrowser<Model: LibraryStorefront, HeroArtwork: View, HeroLogo: 
                     storeTitle: storeTitle,
                     libraryTitle: libraryTitle,
                     scrollMemory: scrollMemory,
-                    stores: storeSearch.map { [StoreSearch(storeID: storeID, storeTitle: storeTitle, page: $0)] } ?? [],
+                    stores: storeSearch.map { [StoreSearch(section: section, page: $0)] } ?? [],
                     open: open,
                     heroArtwork: heroArtwork,
                     heroLogo: heroLogo,
@@ -99,7 +98,9 @@ struct StorefrontBrowser<Model: LibraryStorefront, HeroArtwork: View, HeroLogo: 
                 accountName: accountName,
                 avatarURL: avatarURL,
                 openStore: openStore,
-                back: back
+                back: back,
+                signOut: signOut,
+                addAccount: addAccount
             ) {
                 accountMenu
             }
@@ -112,8 +113,21 @@ struct StorefrontBrowser<Model: LibraryStorefront, HeroArtwork: View, HeroLogo: 
     /// Opens the store over the whole window, when the storefront has one.
     private var openStore: (() -> Void)? {
         guard let storePage, let presentStore else { return nil }
-        let store = StorePresentation(storeID: storeID, storeTitle: storeTitle, start: storePage)
+        let store = StorePresentation(section: section, start: storePage)
         return { presentStore(store) }
+    }
+
+    /// The player's sign-out, which takes the account's slot away when its
+    /// storefront holds another.
+    private func signOut() {
+        if let app { app.signOut(model) } else { model.signOut() }
+    }
+
+    /// Adds another account of the storefront, where the app holds them.
+    private var addAccount: (() -> Void)? {
+        guard let app else { return nil }
+        let section = section
+        return { app.addAccount(to: section) }
     }
 
     private func open(_ game: Model.Game, from source: GameOpeningSource) {
@@ -127,7 +141,8 @@ struct StorefrontBrowser<Model: LibraryStorefront, HeroArtwork: View, HeroLogo: 
 }
 
 /// The browser's bar. It reads the scroll state and the unread messages in its
-/// own body, so they redraw the bar alone.
+/// own body, so they redraw the bar alone. Every storefront's account menu
+/// ends the same way: signing out, then adding another account.
 private struct StorefrontBrowserBar<Model: LibraryStorefront, AccountMenu: View>: View {
     @Bindable var model: Model
     let bar: StorefrontBarState
@@ -137,6 +152,8 @@ private struct StorefrontBrowserBar<Model: LibraryStorefront, AccountMenu: View>
     let avatarURL: URL?
     let openStore: (() -> Void)?
     let back: () -> Void
+    let signOut: () -> Void
+    let addAccount: (() -> Void)?
     @ViewBuilder let accountMenu: AccountMenu
 
     var body: some View {
@@ -152,6 +169,14 @@ private struct StorefrontBrowserBar<Model: LibraryStorefront, AccountMenu: View>
             LibraryAccountPill(storeTitle: storeTitle, accountName: accountName, avatarURL: avatarURL,
                                unreadCount: model.unreadCount) {
                 accountMenu
+                Divider()
+                Button(L10n.string("ui.account.sign_out"), systemImage: "rectangle.portrait.and.arrow.right",
+                       action: signOut)
+                    .accessibilityIdentifier("storefront-sign-out")
+                if let addAccount {
+                    Button(L10n.string("ui.account.add_another"), systemImage: "person.badge.plus", action: addAccount)
+                        .accessibilityIdentifier("storefront-add-account")
+                }
             }
             if let openStore {
                 StorefrontGlassButton(systemName: "storefront", label: L10n.string("ui.store.openStore", storeTitle),
@@ -163,11 +188,11 @@ private struct StorefrontBrowserBar<Model: LibraryStorefront, AccountMenu: View>
 
 /// A storefront's store, as the window presents it in a sheet.
 struct StorePresentation: Identifiable {
-    let storeID: String
-    let storeTitle: String
+    let section: LibrarySection
     let start: @MainActor () async -> WebPageStart
 
-    var id: String { storeID }
+    var id: LibrarySection { section }
+    var storeTitle: String { section.storeTitle }
 }
 
 /// The storefront's store in a sheet, in a web page signed in as the
@@ -179,8 +204,8 @@ struct StorefrontStoreModal: View {
     var body: some View {
         let title = L10n.string("ui.store.openStore", store.storeTitle)
         WebPagePanel(start: store.start, close: close, showsCloseButton: true, placeholderTitle: title,
-                     identifier: "\(store.storeID)-store", isPanel: false,
-                     store: LibrarySection(rawValue: store.storeID))
+                     identifier: "\(store.section.rawValue)-store", isPanel: false,
+                     store: store.section)
             .presentationSizing(.fitted)
             .accessibilityLabel(title)
     }

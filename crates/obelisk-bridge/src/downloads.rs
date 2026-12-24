@@ -58,6 +58,7 @@ impl From<queue::Item> for DownloadItem {
                 queue::Storefront::Steam => SessionStorefront::Steam,
                 queue::Storefront::Epic => SessionStorefront::Epic,
                 queue::Storefront::Gog => SessionStorefront::Gog,
+                queue::Storefront::Xbox => SessionStorefront::Xbox,
             },
             account: item.account,
             game: item.game,
@@ -127,5 +128,11 @@ impl Downloads {
     /// Moves the waiting Transfer first. The one under way goes on.
     pub fn move_to_top(&self, id: u64) {
         self.queue.move_to_top(id)
+    }
+
+    /// Limits what every storefront downloads, in bytes per second: see
+    /// `obelisk_core::transfer::set_speed_limit`.
+    pub fn set_speed_limit(&self, bytes_per_second: u64) {
+        obelisk_core::transfer::set_speed_limit(bytes_per_second)
     }
 }

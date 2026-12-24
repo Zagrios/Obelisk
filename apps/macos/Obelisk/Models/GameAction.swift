@@ -68,6 +68,9 @@ struct GameAction {
     let isCancellable: Bool
     /// Where the button shows, which changes how it shows a wait.
     let place: GameActionPlace
+    /// The platform to name on the button. A library card only names it
+    /// when both builds are installed.
+    let build: GamePlatform?
     /// The game's Transfer, read only in the body of the view showing its
     /// progress, so a progress tick redraws that view alone.
     let transfer: @MainActor () -> GameTransfer?
@@ -81,7 +84,7 @@ struct GameAction {
     var needsConfirmation: Bool { kind == .running(.forceQuit) }
 
     init(kind: Kind, title: String, isAvailable: Bool, launches: Bool, isCancellable: Bool = false,
-         place: GameActionPlace = .page,
+         place: GameActionPlace = .page, build: GamePlatform? = nil,
          transfer: @escaping @MainActor () -> GameTransfer? = { nil },
          stepFraction: @escaping @MainActor () -> Double? = { nil },
          perform: @escaping @MainActor () -> Void = {}, cancel: @escaping @MainActor () -> Void = {}) {
@@ -91,6 +94,7 @@ struct GameAction {
         self.launches = launches
         self.isCancellable = isCancellable
         self.place = place
+        self.build = build
         self.transfer = transfer
         self.stepFraction = stepFraction
         self.perform = perform
@@ -113,8 +117,14 @@ struct GameActions<Store: InstallationStorefront> {
     private let verifying: Bool
     private let uninstalling: Store.GameID?
     private let queued: Set<Store.GameID>
-    /// The games whose install resumes a Transfer that stopped.
-    private let resumable: Set<Store.GameID>
+    /// The build each of those Transfers installs, when it is known.
+    private let queuedBuilds: [Store.GameID: GamePlatform]
+    /// The version each of those Transfers installs.
+    private let queuedVersions: [Store.GameID: GameVersion]
+    /// The download under way or last interrupted, with its build once known.
+    private let lastDownload: (game: Store.GameID, build: GamePlatform?, version: GameVersion?)?
+    /// The installations of each game whose download stopped before its receipt.
+    private let incomplete: [Store.GameID: [Receipt]]
     private let isConnected: Bool
     private let isRecovering: Bool
     private let session: GameSessions<Store>.ActiveGame?
@@ -133,8 +143,12 @@ struct GameActions<Store: InstallationStorefront> {
         verifying = installations.isVerifyingBeforeLaunch
         uninstalling = installations.uninstallGame
         queued = Set(installations.queuedGames)
-        resumable = Set(installations.incompleteReceipts.map(\.gameID))
-            .union([installations.resumableGame].compactMap { $0 })
+        queuedBuilds = installations.queuedBuilds
+        queuedVersions = installations.queuedVersions
+        incomplete = Dictionary(grouping: installations.incompleteReceipts, by: \.gameID)
+        lastDownload = installations.resumableGame.map {
+            ($0, installations.resumableBuild, installations.resumableVersion)
+        }
         isConnected = installations.isConnected
         isRecovering = installations.sessions.isRecovering
         session = installations.accountSession
@@ -149,10 +163,15 @@ struct GameActions<Store: InstallationStorefront> {
 
     func callAsFunction(_ selection: InstallationSelection<Store>) -> GameAction {
         let game = selection.game
-        let receipt = Receipt.preferred(among: receipts[game] ?? [], platform: selection.platform)
+        let receipt = Receipt.shown(among: receipts[game] ?? [], for: selection,
+                                    lastPlayed: installations.lastPlayedBuild(of: game),
+                                    lastPlayedID: installations.lastPlayedInstallation(of: game))
         let update = place == .page && receipt?.updateAvailable == true
         let ownSession = session?.game == game ? session : nil
-        let kind = self.kind(of: game, session: ownSession, receipt: receipt, update: update)
+        let isQueued = isQueued(selection)
+        let resumed = resumedBuild(for: selection)
+        let kind = self.kind(of: game, session: ownSession, receipt: receipt, update: update,
+                             resumes: resumed != nil, isQueued: isQueued)
         let installations = installations
         return GameAction(
             kind: kind,
@@ -160,8 +179,9 @@ struct GameActions<Store: InstallationStorefront> {
             isAvailable: isAvailable(kind, of: selection),
             launches: ownSession != nil || (receipt != nil && !update),
             isCancellable: cancellableSync == game || transferring == game || launching == game
-                || queued.contains(game),
+                || isQueued,
             place: place,
+            build: build(for: kind, selection: selection, receipt: receipt, resumed: resumed),
             transfer: { installations.transfer(for: game) },
             stepFraction: {
                 guard installations.accountSession?.game == game else { return nil }
@@ -178,11 +198,73 @@ struct GameActions<Store: InstallationStorefront> {
         )
     }
 
+    /// The page names the build it will launch or download. Launches and
+    /// updates follow the installation even before the storefront answers.
+    private func build(for kind: GameAction.Kind, selection: InstallationSelection<Store>,
+                       receipt: Receipt?, resumed: GamePlatform?) -> GamePlatform? {
+        let game = selection.game
+        if place == .library {
+            return Set((receipts[game] ?? []).map(\.platform)).count > 1 ? receipt?.platform : nil
+        }
+        switch kind {
+        case .download(.install):
+            return selection.offer != nil || selection.choosesBuild ? selection.platform : nil
+        case .launch, .download(.update):
+            return receipt?.platform
+        case .download(.resume):
+            return resumed
+        case .transferring(.files):
+            // Keep the page's choice while the store checks the Mac build,
+            // then follow the actual download if it switches to Windows.
+            guard let lastDownload, lastDownload.game == game else { return nil }
+            return lastDownload.build ?? selection.platform
+        case .queued:
+            // An automatic download in the queue has no platform yet.
+            return queuedBuilds[game]
+        default:
+            return nil
+        }
+    }
+
+    /// Which build installing `selection` would resume, if any. On a
+    /// game's page, only one of the version shown does; of a game whose
+    /// player chooses its build, only one of that build does, or one that
+    /// stopped before its build was known.
+    private func resumedBuild(for selection: InstallationSelection<Store>) -> GamePlatform? {
+        let game = selection.game
+        let version = selection.version
+        // A stopped Transfer whose version is not told is of the current one.
+        let stopped = lastDownload.flatMap { stopped in
+            stopped.game == game && (version == nil || (stopped.version ?? GameVersion()) == version) ? stopped : nil
+        }
+        let begun = (incomplete[game] ?? []).filter { version == nil || $0.version == version }
+        guard selection.choosesBuild else {
+            return begun.first?.platform ?? stopped.map { $0.build ?? selection.platform }
+        }
+        if begun.contains(where: { $0.platform == selection.platform }) { return selection.platform }
+        guard let stopped else { return nil }
+        if let build = stopped.build { return build == selection.platform ? build : nil }
+        return begun.isEmpty ? selection.platform : nil
+    }
+
+    /// Whether a Transfer of `selection` waits in the queue. On a game's
+    /// page, one of another version leaves this one free to launch; of a
+    /// game whose player chooses its build, one of the other build does too;
+    /// one whose build is not known holds both.
+    private func isQueued(_ selection: InstallationSelection<Store>) -> Bool {
+        guard queued.contains(selection.game) else { return false }
+        if let shown = selection.version, let version = queuedVersions[selection.game], version != shown {
+            return false
+        }
+        guard selection.choosesBuild, let build = queuedBuilds[selection.game] else { return true }
+        return build == selection.platform
+    }
+
     /// The one order every place reads a game's state in. `session` is this
     /// account's Game session of `game`, if any; `update` tells that the
     /// page offers the installation's newer build.
     private func kind(of game: Store.GameID, session: GameSessions<Store>.ActiveGame?, receipt: Receipt?,
-                      update: Bool) -> GameAction.Kind {
+                      update: Bool, resumes: Bool, isQueued: Bool) -> GameAction.Kind {
         let isLaunching = launching == game
         if synchronizing == game { return .step(.cloudSync) }
         if isLaunching, let runtime = session?.runtime { return .step(.runtime(runtime)) }
@@ -190,32 +272,16 @@ struct GameActions<Store: InstallationStorefront> {
         if transferring == game { return .transferring(isLaunching ? .launch : .files) }
         if uninstalling == game { return .waiting(.uninstall) }
         if isLaunching { return .waiting(verifying ? .verification : .launch) }
-        if queued.contains(game) { return .queued }
+        if isQueued { return .queued }
         if let session { return .waiting(session.ended ? .closing : .launch) }
         if receipt != nil { return update ? .download(.update) : .launch }
-        return .download(resumable.contains(game) && installations.canModify(game) ? .resume : .install)
+        return .download(resumes && installations.canModify(game) ? .resume : .install)
     }
 
     private func title(of kind: GameAction.Kind) -> String {
         // Only a Cloud sync outranks the sessions' recovery.
         if isRecovering && kind != .step(.cloudSync) { return L10n.string(Store.recoveringSession) }
-        return switch kind {
-        case .launch: L10n.string(place == .page ? "model.game.launch" : "ui.game.play")
-        case .download(.install): L10n.string("model.game.download")
-        case .download(.resume): L10n.string("model.game.resume")
-        case .download(.update): L10n.string("model.game.update")
-        case .queued: L10n.string("model.game.queued")
-        // The Transfer names itself once its progress shows.
-        case .transferring(.files): L10n.string("ui.transfer.preparing_short")
-        case .transferring(.launch), .waiting(.verification): L10n.string("model.game.verifying")
-        case .waiting(.uninstall): L10n.string("model.game.uninstalling")
-        case .waiting(.launch): L10n.string("model.game.launching")
-        case .waiting(.closing): L10n.string("model.game.closing")
-        case .step(.cloudSync): L10n.string("ui.cloud.sync_short")
-        case .step(.runtime(.voile)): L10n.string("model.game.installingVoile")
-        case .step(.runtime(.steamComponents)): L10n.string("model.game.installingSteamComponents")
-        case let .running(stage): stage?.title ?? L10n.string("model.game.running")
-        }
+        return kind.title(in: place)
     }
 
     /// The Reservation gate is read here, for each game: it changes with an
@@ -251,16 +317,42 @@ struct GameActions<Store: InstallationStorefront> {
         case .download:
             guard let offer = selection.offer else { return {} }
             let game = selection.game
-            return { installations.install(offer, of: game) }
+            let build = selection.installsChosenBuild ? selection.platform : nil
+            let version = selection.version ?? GameVersion()
+            return { installations.install(offer, of: game, build: build, version: version) }
         case .running, .queued, .transferring, .waiting, .step:
             return {}
         }
     }
 }
 
+extension GameAction.Kind {
+    /// What a button showing this kind says where it shows: a game's page
+    /// launches, a library plays.
+    func title(in place: GameActionPlace) -> String {
+        switch self {
+        case .launch: L10n.string(place == .page ? "model.game.launch" : "ui.game.play")
+        case .download(.install): L10n.string("model.game.download")
+        case .download(.resume): L10n.string("model.game.resume")
+        case .download(.update): L10n.string("model.game.update")
+        case .queued: L10n.string("model.game.queued")
+        // The Transfer names itself once its progress shows.
+        case .transferring(.files): L10n.string("ui.transfer.preparing_short")
+        case .transferring(.launch), .waiting(.verification): L10n.string("model.game.verifying")
+        case .waiting(.uninstall): L10n.string("model.game.uninstalling")
+        case .waiting(.launch): L10n.string("model.game.launching")
+        case .waiting(.closing): L10n.string("model.game.closing")
+        case .step(.cloudSync): L10n.string("ui.cloud.sync_short")
+        case .step(.runtime(.voile)): L10n.string("model.game.installingVoile")
+        case .step(.runtime(.steamComponents)): L10n.string("model.game.installingSteamComponents")
+        case let .running(stage): stage?.title ?? L10n.string("model.game.running")
+        }
+    }
+}
+
 extension GameInstallations {
     /// The Game action of the game on screen.
-    var selectedAction: GameAction? { selection().map { GameActions(self, in: .page)($0) } }
+    var selectedAction: GameAction? { shownSelection().map { GameActions(self, in: .page)($0) } }
 }
 
 /// Both stores use the same progress text, accessibility and transfer controls.

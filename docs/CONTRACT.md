@@ -11,7 +11,22 @@ Obelisk runs only the releases whose contract equals its own. A release older th
 
 Raise both numbers in the change that alters anything below, whichever repository it starts in. A fix inside the runtime that keeps all of it, such as a Wine, Linux engine, DXMT or Neptune fix, keeps the contract: players get it with the next published release.
 
+An addition that Obelisk makes only when the player asked for it, and that a runtime without it ignores, keeps the contract too. `wsd --render-percent` is one: a Voile release that predates it ignores the argument and the game renders at all of the screen's pixels.
+
+So does a part only one storefront's games need, when their launch looks for it first. Xbox games are the case: their launch refuses a release whose Wine has no `xgameruntime.dll`, and asks the player to update Voile. Such a release also predates everything else an Xbox game relies on, listed below, and no other game relies on any of it.
+
 A release of a new contract reaches only the Obelisk builds of that contract. Older builds stay on the last release of theirs until Sparkle updates them.
+
+## Optional Rosetta process rules, version 1
+
+The presence of `lib/obelisk/process-v1/EpicGamesLauncher.exe` identifies the matching Wine implementation. A profile that needs the Epic parent or an Agility SDK checks for it before creating its prefix. Profiles with only image rules keep the original launch on earlier runtimes. Earlier Obelisk builds skip profiles with this unknown field.
+
+- The Epic parent takes a checked absolute Windows executable path on Z: and the original arguments. It inherits the working directory, waits for the child and propagates its exit code. The receipt and the supervisor still name the original game program.
+- With an Epic updater, the parent temporarily registers the Epic protocol in the game's Wine prefix if it has no handler. It accepts only `com.epicgames.launcher://apps/<app>?action=launch` for `WINE_OBELISK_EPIC_APP`. After the child exits, it allows one second for handoff and waits up to a minute for the image matching `WINE_OBELISK_EPIC_UPDATER`. A request creates an empty file at `WINE_OBELISK_EPIC_SIGNAL` in a private temporary directory. Following a successful exit, the supervisor can request one fresh launch plan for that same game, keeping one cloud session. It never uses the URL as a command or replays credentials.
+- `WINE_OBELISK_PROCESSES` carries newline-separated rows of three tab-separated fields. The first field is a Windows image suffix starting with a backslash. The second is empty, `wined3d` or `dxmt`. The third is a space-separated list of simple switches. Wine applies the first case-insensitive match per image. A command line containing `--type=` receives no extra switches. An existing `-key=value` takes precedence over a default for the same key, even if the value differs. A backend affects only the matching process. Compatibility mode suppresses backend changes.
+- `WINE_OBELISK_AGILITY` names a single absolute game image on Z: under D3DMetal. Only this process prefers the native D3D12 core and loads its adjacent `D3D12-REDIST/D3D12Core.dll` at startup.
+
+These keys belong to the game session. They are reserved against overrides from the profile table. Wineboot and prerequisite installers run without them.
 
 ## What it covers
 
@@ -27,10 +42,21 @@ A release of a new contract reaches only the Obelisk builds of that contract. Ol
 - `linux/engine/fexdarwin-run`, `linux/engine/wsd`, `linux/engine/wsdctl`, `linux/engine/obelisk-input`, `linux/engine/run-with-timeout.sh`
 - `linux/root`, the Linux guest's root, and `linux/wine`, bound at `/opt/wine`
 - `linux/windows/{d3d11,dxgi,d3d12}.dll`, copied into the Linux engine's prefix on each launch
+- `linux/wine/lib/wine/x86_64-windows/nptunix.dll`, copied into a Linux engine's prefix that lacks it; a launch refuses a runtime without it or without one of the three above
 - `linux/steam/linux64`, Valve's Linux steamclient, bound at `/opt/steam`
 - `linux/guest/steam-hostpid.so`, preloaded in the guest
 - `linux/graphics/libexec/virgl_render_server`, `linux/graphics/dxmt-native.framework`
 - `linux/graphics/x86_64/{bin/virgl_test_server, libexec/virgl_render_server, lib/libd3dmetal-native.dylib}`
+- `lib/wine/x86_64-windows/xgameruntime.dll` and `linux/wine/lib/wine/x86_64-windows/xgameruntime.dll`, the Xbox runtime of each engine's Wine: an Xbox game's launch refuses a release without it
+
+### Wine macOS ARM
+
+An optional `arm64/` directory in the same release adds Mach9 to contract 1. Obelisk offers it on macOS 27 or newer when the selected Voile build contains it, except for Xbox games. Older releases still run their existing engines. A saved ARM choice keeps its own prefix if that engine becomes unavailable.
+
+- `arm64/bin/wine` and `arm64/bin/wineserver` start through the original links into the signed `wine.app`. Its files stay unchanged.
+- Mach9 uses Wine Mono from `share/wine/mono` at the root of the same Voile release. Obelisk sets the prefix’s Mono `RuntimePath` and installs the matching Windows support MSI. Moving to a new release with the same Mono version only changes the path.
+- `arm64/steam` links to `../steam`. Obelisk places the Windows Steam bridge from `arm64/bridge/{aarch64-windows,i386-windows}/{lsteamclient.dll,steam.exe}` in system32 and syswow64. Mach9 finds `aarch64-unix/lsteamclient.so` through `WINEDLLPATH` pointing to `arm64/bridge`.
+- `USER=crossover` gives the ARM prefix the same Windows account name that Cloud uses in the other engines.
 
 ### What Obelisk's Wine reads
 
@@ -49,6 +75,11 @@ In the Linux engine's guest:
 - `WINEARCH`, `WINEDLLOVERRIDES` with `d3d11,dxgi,d3d12=n`
 - `VTEST_SOCKET_NAME`, `NPT_DEBUG`, `LD_PRELOAD`
 
+On either engine, for an Xbox game alone, each a path as the unix side of that engine's Wine sees it:
+
+- `WINE_OBELISK_XBOX_SOCKET`, the Unix socket where the Xbox runtime asks the Game session the player's Microsoft account tickets, in xodus-service's protocol
+- `WINE_OBELISK_SEALED`, the game's installation, and `WINE_OBELISK_UNSEALED`, the folder that holds the plain bytes of its sealed programs at the same relative paths: Wine opens the second wherever a program names a file of the first that it holds
+
 ### The Linux engine's launch
 
 `crates/game-runtime/src/wine/linux_engine/launch.sh`, built into Obelisk, assembles a launch from the runtime. Its contract covers:
@@ -59,13 +90,21 @@ In the Linux engine's guest:
 - the render server's `--obelisk-translate`
 - `obelisk-input --dir`, and the `wsd.sock`, `vtest.sock` and `input.sock` sockets it waits for
 - `wineserver -p0` and `wineserver -w`
+- `--bind /run/obelisk-session=<folder>`, the folder an Xbox Game session shares with its game: the guest reads the unsealed programs there and connects to the socket it holds
 
 ### The Steam bridge
 
 - Voile's ntdll sends the exports of `steamclient(64).dll` to lsteamclient.
-- lsteamclient loads the Intel slice of Obelisk's `steamclient.dylib` from `STEAM_COMPAT_CLIENT_INSTALL_PATH`.
+- On macOS, lsteamclient loads the matching slice of Obelisk's `steamclient.dylib` (Intel on Rosetta, ARM64 on Mach9) from `STEAM_COMPAT_CLIENT_INSTALL_PATH`.
 - `steam.exe` starts the game, which gets `SteamAppId`, `SteamGameId` and `SteamOS`.
 - In the Linux engine, `~/.steam/sdk64` leads to `/opt/steam/linux64`.
+
+### The game overlay
+
+- Voile's Wine posts the distributed notification `com.zagrios.obelisk.overlayKey`, with its `pid`, for a Shift-Tab it gets while its game has the displays captured.
+- Obelisk keeps the state of the Darwin notification `com.zagrios.obelisk.overlay` while it runs: its own process in the high 32 bits and, in the low 32 bits, the process of the game's application its overlay covers, zero for none. Voile's window drivers read it as their game loses the keyboard: they leave a covered game in the foreground and in view, and `obelisk-input` shows it its gamepads at rest. Obelisk posts the notification when the overlay closes and its game stays behind another application.
+
+Neither side needs the other's part, so both keep the contract. A runtime that predates the state puts the game in the background, as for any application. A runtime that finds no state gives the captured displays back before it tells of Shift-Tab, as an Obelisk that predates it has to become the active application.
 
 ## Releasing across a change
 

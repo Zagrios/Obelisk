@@ -15,9 +15,10 @@ struct RootView: View {
             Group {
                 switch model.selection {
                 case .home: HomeView(model: model)
-                case .steam: SteamView(model: model.steam)
-                case .epic: EpicView(model: model.epic)
-                case .gog: GogView(model: model.gog)
+                // A view of its own for each account: nothing one shows
+                // carries over to another's.
+                case .account(let slot): AccountLibraryView(model: model, slot: slot).id(slot)
+                case .other: OtherView(model: model.added)
                 case .settings: SettingsView(model: model)
                 }
             }
@@ -30,8 +31,7 @@ struct RootView: View {
         .sheet(isPresented: Binding(get: { model.presentedFriends != nil }, set: { if !$0 { model.closeFriends() } })) {
             // The last friends shown, while the sheet goes away.
             if let friends = model.presentedFriends ?? shownFriends {
-                FriendsModal(state: friends, avatars: friendsAvatars,
-                             chat: friends.store.id == "steam" ? model.steam.chat : nil,
+                FriendsModal(state: friends, avatars: friendsAvatars, chat: model.chat(of: friends.account),
                              dismiss: { model.closeFriends() },
                              retry: model.retryPresentedFriends, signIn: model.signInPresentedFriends)
                     .frame(width: 520, height: 550)
@@ -50,55 +50,50 @@ struct RootView: View {
             BugReportSheet(model: report) { model.bugReport = nil }
         }
         .environment(\.reportBug) { model.reportBug($0) }
-        .environment(model.estimates)
-        .environment(model.steam.libraryArtwork)
+        .sheet(isPresented: Bindable(model.support).isPresented) {
+            SupportSheet(model: model.support) { model.support.isPresented = false }
+        }
+        .sheet(item: Bindable(model.ratings).browsing, onDismiss: model.ratings.presentNext) { list in
+            RatingListSheet(ratings: model.ratings, list: list)
+        }
+        .sheet(item: Bindable(model.ratings).draft, onDismiss: model.ratings.presentNext) { draft in
+            CompatibilitySheet(ratings: model.ratings, draft: draft)
+        }
+        .environment(model.ratings)
+        .environment(model)
         // A store belongs to the library it opened from.
         .onChange(of: model.selection) { model.presentedStore = nil }
-        .onChange(of: model.steam.isFriendsPresented, initial: true) { _, presented in
-            if presented { model.presentFriends(storeID: "steam") }
-            else { model.closeFriends(storeID: "steam") }
-        }
-        .onChange(of: model.epic.isFriendsPresented, initial: true) { _, presented in
-            if presented { model.presentFriends(storeID: "epic") }
-            else { model.closeFriends(storeID: "epic") }
-        }
-        .onChange(of: model.steam.friends?.account) { _, _ in model.validateFriendsAccount() }
-        .onChange(of: model.epic.friends?.account) { _, _ in model.validateFriendsAccount() }
         .onChange(of: model.presentedFriends?.account, initial: true) { _, account in
             friendsAvatars.activate(account: account)
             if let friends = model.presentedFriends { shownFriends = friends }
         }
         .sheet(isPresented: Binding(get: { model.presentedPrompt != nil }, set: { _ in })) {
-            prompt.interactiveDismissDisabled()
+            if let prompt = model.presentedPrompt {
+                // Each storefront's question is a view of its own, though two
+                // storefronts may ask with the same sheet.
+                model.promptSheet(for: prompt).id(prompt).interactiveDismissDisabled()
+            }
         }
     }
+}
 
-    @ViewBuilder private var prompt: some View {
-        switch model.presentedPrompt {
-        case .steamVoile:
-            voileUpdate(model.steam.gameSessions)
-        case .steamRosetta:
-            RosettaPromptView(model: model.steam.rosetta)
-        case .steamCloud:
-            CloudQuestionSheet(model: model.steam)
-        case .epicRosetta:
-            RosettaPromptView(model: model.epic.rosetta, storefront: "epic")
-        case .epicVoile:
-            voileUpdate(model.epic.gameSessions)
-        case .epicCloud:
-            CloudQuestionSheet(model: model.epic)
-        case .gogVoile:
-            voileUpdate(model.gog.gameSessions)
-        case .gogRosetta:
-            RosettaPromptView(model: model.gog.rosetta, storefront: "gog")
-        case nil:
+/// The library of the account of `slot`, or its sign-in.
+private struct AccountLibraryView: View {
+    let model: AppModel
+    let slot: AccountSlot
+
+    var body: some View {
+        switch slot.section {
+        case .steam:
+            if let account = model.steam[slot] { SteamView(model: account) }
+        case .epic:
+            if let account = model.epic[slot] { EpicView(model: account) }
+        case .gog:
+            if let account = model.gog[slot] { GogView(model: account) }
+        case .xbox:
+            if let account = model.xbox[slot] { XboxView(model: account) }
+        case .home, .other, .settings:
             EmptyView()
-        }
-    }
-
-    @ViewBuilder private func voileUpdate<Store>(_ sessions: GameSessions<Store>) -> some View {
-        if let offer = sessions.voileUpdate {
-            VoileUpdateSheet(offer: offer, answer: sessions.answerVoileUpdate)
         }
     }
 }

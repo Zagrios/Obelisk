@@ -2,13 +2,16 @@
 //! test drives. Steam stands in for every storefront: the records and their
 //! rules are the same for each, and `receipt/tests.rs` covers what differs
 //! per storefront.
+use super::receipt_book::{load, save};
 use super::*;
 use crate::{
+    games_folder,
     runtimes::{Runtimes, tests::FakeRuntimes},
     sessions::{Observation, Supervised},
     steam::{Product, Steam, Store},
-    supervisor::{FailureReason, Phase},
+    supervisor::{FailureReason, Phase, rosetta},
 };
+use obelisk_core::Version;
 use std::{
     collections::VecDeque,
     sync::{
@@ -28,9 +31,18 @@ struct Script {
     downloads: VecDeque<Result<(), Failure>>,
     launches: VecDeque<Launched>,
     archive: Option<Failure>,
+    /// The Cloud archive of a removal waits while the test holds it, until
+    /// `release_archive` or a cancellation.
+    archive_held: bool,
+    /// The Cloud record of a removal waits while the test holds it, the
+    /// files already gone, until `release_removed` or a cancellation.
+    removed_held: bool,
     prefix: Option<Result<(), String>>,
     /// What the next move's records report.
     relocated: Option<Result<(), String>>,
+    /// The next move's records wait while the test holds them, the files
+    /// already moved, until `release_relocation` or a cancellation.
+    relocation_held: bool,
     held: bool,
     calls: Vec<String>,
     /// Each Transfer, launches' verifications included.
@@ -53,6 +65,8 @@ struct Script {
     picked: Option<Platform>,
     /// The next Transfer fails as it begins.
     begin_failure: Option<Failure>,
+    /// The storefront keeps no Cloud saves for Obelisk.
+    without_cloud: bool,
 }
 
 struct Fake {
@@ -83,6 +97,27 @@ impl Fake {
     }
     fn release(&self) {
         self.with(|script| script.held = false);
+        self.released.notify_all();
+    }
+    fn hold_archive(&self) {
+        self.with(|script| script.archive_held = true);
+    }
+    fn release_archive(&self) {
+        self.with(|script| script.archive_held = false);
+        self.released.notify_all();
+    }
+    fn hold_removed(&self) {
+        self.with(|script| script.removed_held = true);
+    }
+    fn release_removed(&self) {
+        self.with(|script| script.removed_held = false);
+        self.released.notify_all();
+    }
+    fn hold_relocation(&self) {
+        self.with(|script| script.relocation_held = true);
+    }
+    fn release_relocation(&self) {
+        self.with(|script| script.relocation_held = false);
         self.released.notify_all();
     }
     fn release_checks(&self) {
@@ -124,7 +159,14 @@ impl super::Content<Steam> for Content {
                     return Err(failure);
                 }
                 let picked = script.picked.unwrap_or(Platform::Mac);
-                Ok(transfer.platform.unwrap_or(picked))
+                // As `Pick::of_choice`: a chosen build or none, never the other.
+                match (transfer.platform, transfer.chosen) {
+                    (Some(platform), _) => Ok(platform),
+                    (None, Some(Platform::Mac)) if picked == Platform::Windows => {
+                        Err(Failure::Failed(MAC_REFUSED.into()))
+                    }
+                    (None, chosen) => Ok(chosen.unwrap_or(picked)),
+                }
             })
         })
     }
@@ -166,6 +208,7 @@ impl super::Content<Steam> for Content {
                     .join(steam_kit::client::installation_directory_name(
                         transfer.game(),
                         platform,
+                        &transfer.version,
                     ));
             std::fs::create_dir_all(&directory).unwrap();
             self.0.with(|script| {
@@ -182,6 +225,7 @@ impl super::Content<Steam> for Content {
                 platform,
                 total_bytes: 100,
                 needs_verification: false,
+                version: transfer.version.clone(),
             })
         })
     }
@@ -250,33 +294,28 @@ impl super::Content<Steam> for Content {
             }
         })
     }
-    fn archive<'a>(&'a self, receipt: &'a Receipt<Steam>) -> BoxFuture<'a, Result<(), Failure>> {
-        Box::pin(async move {
-            self.0.with(|script| {
-                script.calls.push(format!("archive:{}", receipt.game()));
-                script.archive.take().map_or(Ok(()), Err)
-            })
-        })
-    }
-    fn removed<'a>(&'a self, receipt: &'a Receipt<Steam>) -> BoxFuture<'a, Result<(), Failure>> {
-        Box::pin(async move {
-            self.0
-                .with(|script| script.calls.push(format!("removed:{}", receipt.game())));
-            Ok(())
-        })
+    fn cloud(&self) -> Option<Box<dyn cloud::saves::Saves<Steam> + '_>> {
+        let without_cloud = self.0.with(|script| script.without_cloud);
+        (!without_cloud).then(|| Box::new(Content(self.0.clone())) as _)
     }
     fn directory_name(&self, receipt: &Receipt<Steam>) -> String {
-        steam_kit::client::installation_directory_name(receipt.game(), receipt.platform)
+        steam_kit::client::installation_directory_name(
+            receipt.game(),
+            receipt.platform,
+            &receipt.version,
+        )
     }
     fn relocated(&self, receipt: &Receipt<Steam>, from: &Path) -> Result<(), String> {
-        self.0.with(|script| {
-            script.calls.push(format!(
-                "relocated:{}:{}",
-                receipt.game(),
-                from.file_name().unwrap().to_string_lossy()
-            ));
-            script.relocated.take().unwrap_or(Ok(()))
-        })
+        let mut script = self.0.script.lock().unwrap();
+        script.calls.push(format!(
+            "relocated:{}:{}",
+            receipt.game(),
+            from.file_name().unwrap().to_string_lossy()
+        ));
+        while script.relocation_held && !self.0.cancelled.load(Ordering::Acquire) {
+            script = self.0.released.wait(script).unwrap();
+        }
+        script.relocated.take().unwrap_or(Ok(()))
     }
     fn remove_prefix(&self, receipt: &Receipt<Steam>) -> Option<Result<(), String>> {
         (receipt.platform == Platform::Windows).then(|| {
@@ -284,6 +323,35 @@ impl super::Content<Steam> for Content {
                 script.calls.push("prefix".into());
                 script.prefix.take().unwrap_or(Ok(()))
             })
+        })
+    }
+}
+
+/// The account's Cloud saves, as the test scripts them.
+impl cloud::saves::Saves<Steam> for Content {
+    fn archive<'a>(&'a self, receipt: &'a Receipt<Steam>) -> BoxFuture<'a, Result<(), Failure>> {
+        Box::pin(async move {
+            let held = self.0.with(|script| {
+                script.calls.push(format!("archive:{}", receipt.game()));
+                script.archive_held
+            });
+            if held {
+                self.0.wait_while(|script| script.archive_held).await;
+            }
+            self.0
+                .with(|script| script.archive.take().map_or(Ok(()), Err))
+        })
+    }
+    fn removed<'a>(&'a self, receipt: &'a Receipt<Steam>) -> BoxFuture<'a, Result<(), Failure>> {
+        Box::pin(async move {
+            let held = self.0.with(|script| {
+                script.calls.push(format!("removed:{}", receipt.game()));
+                script.removed_held
+            });
+            if held {
+                self.0.wait_while(|script| script.removed_held).await;
+            }
+            Ok(())
         })
     }
     /// Asks about a conflict, and ends with the player's answer.
@@ -322,6 +390,8 @@ impl super::Content<Steam> for Content {
                         state: cloud_status::SavedState::NeverSynced,
                         game_session: false,
                         synced_at: None,
+                        uploaded_at: None,
+                        failure_key: None,
                         pending_upload: false,
                         installation_removed: false,
                     },
@@ -413,6 +483,9 @@ impl Supervised<Steam> for Game {
     fn control(&self, _: &u64, _: crate::steam::Control) -> Result<(), String> {
         Ok(())
     }
+    fn set_status(&self, _: &u64, _: obelisk_core::OnlineStatus) -> Result<(), String> {
+        Ok(())
+    }
     fn choose(
         &self,
         _: &u64,
@@ -498,7 +571,9 @@ impl Fixture {
                 .iter()
                 .map(|platform| {
                     let installation = games.join(steam_kit::client::installation_directory_name(
-                        620, *platform,
+                        620,
+                        *platform,
+                        &obelisk_core::Version::current(),
                     ));
                     std::fs::create_dir_all(&installation).unwrap();
                     receipt(&installation, *platform)
@@ -511,9 +586,10 @@ impl Fixture {
         let runtimes = FakeRuntimes::new(present, move |runtime| {
             calls.with(|script| script.calls.push(runtime))
         });
-        let sessions = Arc::new(Sessions::new(
+        let sessions = Arc::new(Sessions::with(
             Box::new(|| Ok(None)),
             Runtimes::from_source(runtimes.clone()),
+            rosetta::Gate::installed(),
         ));
         eventually(|| !sessions.state().recovering).await;
         let queue = DownloadQueue::new();
@@ -544,13 +620,16 @@ impl Fixture {
             product: portal(),
             name: "Portal 2".into(),
             platform: Some(platform),
+            chosen: None,
             directory: self.root.join("Games/Steam"),
+            version: Default::default(),
         }
     }
     fn offer(&self) -> Offer<Steam> {
         Offer {
             product: portal(),
             name: "Portal 2".into(),
+            version: Default::default(),
         }
     }
     fn receipt(&self) -> Receipt<Steam> {
@@ -563,14 +642,23 @@ impl Fixture {
     }
     /// As `reload`, its storefront doing what `fake` scripts.
     fn reload_through(&self, file: PathBuf, fake: Arc<Fake>) -> Installations<Steam> {
+        self.open(42, file, fake)
+    }
+    /// The installations of `account` from `file`, in the fixture's games
+    /// folder, queue and Game sessions, its storefront doing what `fake`
+    /// scripts.
+    fn open(&self, account: u64, file: PathBuf, fake: Arc<Fake>) -> Installations<Steam> {
         Installations::new(
             Arc::new(Content(fake)),
             self.sessions.clone(),
-            42,
+            account,
             file,
             self.root.join("home"),
             self.folder.clone(),
-            queueing(&self.queue),
+            Queueing {
+                account: account.to_string(),
+                ..queueing(&self.queue)
+            },
         )
     }
     fn saved(&self) -> Vec<Receipt<Steam>> {
@@ -586,6 +674,26 @@ fn portal() -> Product {
     }
 }
 
+pub(crate) fn product(app_id: u32) -> Product {
+    Product {
+        app_id,
+        language: "french".into(),
+    }
+}
+
+/// `receipt` as the record of an installation whose Transfer is under way.
+pub(crate) fn half(receipt: Receipt<Steam>) -> Receipt<Steam> {
+    Receipt {
+        total_bytes: 0,
+        needs_verification: true,
+        ..receipt
+    }
+}
+
+pub(crate) fn ids(receipts: &[Receipt<Steam>]) -> Vec<String> {
+    receipts.iter().map(Receipt::id).collect()
+}
+
 fn receipt(directory: &Path, platform: Platform) -> Receipt<Steam> {
     Receipt {
         product: portal(),
@@ -594,6 +702,17 @@ fn receipt(directory: &Path, platform: Platform) -> Receipt<Steam> {
         platform,
         total_bytes: 100,
         needs_verification: false,
+        version: Default::default(),
+    }
+}
+
+/// The gate while nothing holds the installations.
+fn open_gate() -> Gate<u32> {
+    Gate {
+        modify: Opening::Open { except: vec![] },
+        uninstall: Opening::Open { except: vec![] },
+        launch: Opening::Open { except: vec![] },
+        maintain: Opening::Open { except: vec![] },
     }
 }
 
@@ -673,7 +792,7 @@ async fn an_offer_shows_its_transfer_at_once_and_keeps_the_build_steam_picked() 
     fixture.installations.install(fixture.offer());
     let state = fixture.installations.state();
     assert!(
-        state.queued == [620] || state.transfer_game == Some(620),
+        queued(&state) == [620] || state.transfer_game == Some(620),
         "the game waits on its Transfer at once"
     );
     eventually(|| fixture.installations.state().transfer_game == Some(620)).await;
@@ -914,6 +1033,16 @@ async fn a_transfer_over_an_installed_game_records_no_incomplete_installation() 
     assert!(fixture.installations.state().incomplete.is_empty());
 }
 
+/// Starts a Transfer over Portal 2's installed Mac build, and stops it.
+async fn stopped_update(fixture: &Fixture) {
+    fixture.fake.hold();
+    fixture.installations.update("620-macos");
+    eventually(|| fixture.fake.calls().len() == 1).await;
+    fixture.installations.cancel(&620);
+    idle(&fixture.installations).await;
+    fixture.fake.release();
+}
+
 #[tokio::test]
 async fn a_download_into_a_folder_already_there_leaves_nothing_to_delete() {
     // Another account of the storefront installed the game there: the
@@ -1126,7 +1255,12 @@ async fn an_update_check_names_each_installation_with_a_newer_build_until_its_tr
     );
     assert_eq!(fixture.fake.calls(), Vec::<String>::new());
 
+    fixture.fake.hold();
     fixture.installations.update("620-macos");
+    eventually(|| fixture.fake.calls() == ["download:620"]).await;
+    let running = fixture.queue.view().running.map(|item| item.kind);
+    assert_eq!(running, Some(queue::Kind::Update));
+    fixture.fake.release();
     idle(&fixture.installations).await;
     assert!(fixture.installations.state().updates.is_empty());
 }
@@ -1147,11 +1281,80 @@ async fn a_session_that_connects_again_is_asked_for_newer_builds_at_once_after_a
     fixture.fake.release_checks();
     eventually(|| fixture.installations.state().updates == ["620-macos"]).await;
     assert_eq!(checks(), [620, 620]);
+}
 
+#[tokio::test]
+async fn an_update_check_drops_its_answer_about_an_installation_a_transfer_began_over_meanwhile() {
+    let fixture = Fixture::with_both_builds().await;
+    fixture.fake.with(|script| {
+        script.newer.push(620);
+        script.checks_held = true;
+    });
     fixture.installations.check_updates();
-    assert_eq!(checks(), [620, 620], "a check just ran");
+    eventually(|| fixture.fake.with(|script| script.checks.len()) == 2).await;
+
+    // The Mac build's Transfer starts while the storefront is asked.
+    fixture.fake.hold();
+    fixture.installations.update("620-macos");
+    eventually(|| fixture.fake.calls() == ["download:620"]).await;
+    fixture.fake.release_checks();
+    eventually(|| !fixture.installations.state().updates.is_empty()).await;
+    assert_eq!(
+        fixture.installations.state().updates,
+        ["620-windows"],
+        "the answer about the Mac build is about the one its Transfer replaces"
+    );
+
+    fixture.fake.release();
+    idle(&fixture.installations).await;
+    assert_eq!(fixture.installations.state().updates, ["620-windows"]);
+}
+
+#[tokio::test]
+async fn a_signed_out_account_is_not_asked_for_newer_builds() {
+    let fixture = Fixture::new(true).await;
+    fixture.installations.signed_out();
+    fixture.installations.check_updates();
     fixture.fake.reconnects();
-    eventually(|| checks() == [620, 620, 620]).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(fixture.fake.with(|script| script.checks.is_empty()));
+}
+
+/// The storefront never answers: its update check gives up after its
+/// timeout, and not before. Time is paused, and moves as the test says.
+#[tokio::test]
+async fn an_update_check_that_gets_no_answer_in_time_cannot_tell() {
+    let fixture = Fixture::new(true).await;
+    fixture.fake.with(|script| {
+        script.newer.push(620);
+        script.checks_held = true;
+    });
+    let (shared, receipt) = (fixture.installations.shared.clone(), fixture.receipt());
+    tokio::time::pause();
+    let asked = tokio::spawn(async move { shared.ask_update(&receipt).await });
+    while fixture.fake.with(|script| script.checks.is_empty()) {
+        tokio::task::yield_now().await;
+    }
+
+    // A timer fires within a millisecond of its instant: a second either
+    // side of the timeout tells.
+    let second = Duration::from_secs(1);
+    tokio::time::advance(UPDATE_TIMEOUT - second).await;
+    let early = settled(&asked).await;
+    tokio::time::advance(2 * second).await;
+    let late = settled(&asked).await;
+    fixture.fake.release_checks();
+    assert!(!early, "it still waits for its answer");
+    assert!(late, "it gave up");
+    assert_eq!(asked.await.unwrap(), None);
+}
+
+/// Whether `task` ended, once the runtime ran what was ready.
+async fn settled<T>(task: &tokio::task::JoinHandle<T>) -> bool {
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    task.is_finished()
 }
 
 #[tokio::test]
@@ -1248,6 +1451,70 @@ async fn a_launch_that_needs_a_transfer_goes_first_and_pauses_the_one_under_way(
 }
 
 #[tokio::test]
+async fn a_launch_that_needs_a_transfer_keeps_the_queued_install_of_the_game_s_other_build() {
+    let fixture = Fixture::new(true).await;
+    let game = Game::running();
+    fixture.fake.with(|script| {
+        script
+            .launches
+            .push_back(Ok(Some(game.clone() as Arc<dyn Supervised<Steam>>)));
+        script.launches_free = true;
+        script.newer.push(620);
+    });
+    fixture.fake.hold();
+    fixture.installations.install(Offer {
+        product: Product {
+            app_id: 730,
+            ..portal()
+        },
+        ..fixture.offer()
+    });
+    eventually(|| fixture.fake.calls() == ["download:730"]).await;
+    fixture
+        .installations
+        .install_build(fixture.offer(), Platform::Windows);
+    assert_eq!(
+        fixture.installations.state().queued,
+        [QueuedTransfer {
+            game: 620,
+            build: Some(Platform::Windows),
+            version: Default::default(),
+        }]
+    );
+
+    fixture.installations.launch("620-macos");
+    eventually(|| fixture.fake.calls() == ["download:730", "download:620"]).await;
+    let waiting: Vec<_> = fixture
+        .queue
+        .view()
+        .waiting
+        .into_iter()
+        .map(|item| item.game)
+        .collect();
+    assert!(
+        waiting.contains(&"620".to_owned()),
+        "the Windows build's install keeps its place: {waiting:?}"
+    );
+
+    // The game running holds its other build's install until it ends.
+    fixture.fake.release();
+    eventually(|| fixture.fake.calls().contains(&"launch:620".to_owned())).await;
+    game.end(None);
+    eventually(|| !fixture.sessions.state().busy()).await;
+    idle(&fixture.installations).await;
+    let mut platforms: Vec<_> = fixture
+        .installations
+        .state()
+        .receipts
+        .iter()
+        .filter(|receipt| receipt.product.app_id == 620)
+        .map(|receipt| receipt.platform)
+        .collect();
+    platforms.sort_by_key(|platform| *platform == Platform::Windows);
+    assert_eq!(platforms, [Platform::Mac, Platform::Windows]);
+}
+
+#[tokio::test]
 async fn downloads_queue_behind_the_transfer_under_way_and_cancelling_one_takes_it_out() {
     let fixture = Fixture::new(false).await;
     fixture.fake.hold();
@@ -1259,11 +1526,11 @@ async fn downloads_queue_behind_the_transfer_under_way_and_cancelling_one_takes_
             ..fixture.offer()
         });
     }
-    assert_eq!(fixture.installations.state().queued, [730, 440]);
+    assert_eq!(queued(&fixture.installations.state()), [730, 440]);
     assert_eq!(fixture.queue.view().waiting.len(), 2);
 
     fixture.installations.cancel(&730);
-    eventually(|| fixture.installations.state().queued == [440]).await;
+    eventually(|| queued(&fixture.installations.state()) == [440]).await;
     fixture.fake.release();
     idle(&fixture.installations).await;
     assert_eq!(fixture.fake.calls(), ["download:620", "download:440"]);
@@ -1290,7 +1557,7 @@ async fn a_running_game_holds_the_queued_automatic_updates() {
     fixture.queue.hold(&other, true);
     fixture.installations.set_automatic_updates(true);
     fixture.installations.check_updates();
-    eventually(|| fixture.installations.state().queued == [620]).await;
+    eventually(|| queued(&fixture.installations.state()) == [620]).await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(fixture.fake.calls(), Vec::<String>::new());
     assert!(fixture.queue.view().waiting[0].automatic);
@@ -1342,22 +1609,6 @@ async fn an_automatic_update_pauses_while_they_are_off_then_resumes() {
     fixture.installations.set_automatic_updates(true);
     eventually(|| fixture.fake.calls() == ["download:620", "download:620"]).await;
     eventually(|| fixture.installations.state().updates.is_empty()).await;
-}
-
-#[tokio::test]
-async fn turning_automatic_updates_off_leaves_the_players_own_transfer_alone() {
-    let fixture = Fixture::new(true).await;
-    fixture.fake.hold();
-    fixture.installations.update("620-macos");
-    eventually(|| fixture.fake.calls() == ["download:620"]).await;
-    fixture.installations.set_automatic_updates(false);
-    assert!(fixture.installations.state().downloading);
-    fixture.fake.release();
-    idle(&fixture.installations).await;
-    assert_eq!(
-        fixture.installations.state().transfer.unwrap().state,
-        TransferState::Complete
-    );
 }
 
 #[tokio::test]
@@ -1717,14 +1968,27 @@ async fn cloud_indicators_come_from_the_storefronts_journals() {
 }
 
 #[tokio::test]
+async fn a_storefront_without_cloud_saves_uninstalls_without_an_archive_and_syncs_nothing() {
+    let fixture = Fixture::new(true).await;
+    let installations = &fixture.installations;
+    fixture.fake.with(|script| script.without_cloud = true);
+
+    assert!(installations.cloud_indicators(&[620]).unwrap().is_empty());
+    installations.maintain_cloud(620, Some("620-macos"));
+    eventually(|| installations.state().maintenance.is_none()).await;
+    installations.uninstall("620-macos");
+    eventually(|| installations.state().uninstall_game.is_none()).await;
+
+    let state = installations.state();
+    assert!(state.receipts.is_empty());
+    assert_eq!(state.report, None);
+    assert!(fixture.fake.calls().is_empty(), "nothing asks its Cloud");
+}
+
+#[tokio::test]
 async fn the_gate_shows_what_may_start_and_follows_every_game_session() {
     let fixture = Fixture::new(true).await;
-    let open = Gate {
-        modify: Opening::Open { except: vec![] },
-        uninstall: Opening::Open { except: vec![] },
-        launch: Opening::Open { except: vec![] },
-        maintain: Opening::Open { except: vec![] },
-    };
+    let open = open_gate();
     assert_eq!(fixture.installations.state().gate, open);
 
     // A Game session holds its own game's files and every Cloud operation.
@@ -1893,6 +2157,8 @@ async fn the_account_asks_one_cloud_question_whichever_sync_asks_it_until_it_is_
             .launches
             .push_back(Ok(Some(next.clone() as Arc<dyn Supervised<Steam>>)))
     });
+    // The sync goes before the launch that ran it: a launch started meanwhile is refused.
+    eventually(|| installations.state().gate.launch.allows(&620)).await;
     installations.launch("620-macos");
     next.reach(Phase::Finalizing, conflict(7));
     eventually(|| sync().is_some_and(|sync| sync.question.is_some())).await;
@@ -1940,6 +2206,272 @@ async fn a_transfer_without_a_platform_gets_the_runtimes_of_the_build_steam_pick
         [fixture.transfer(Platform::Windows)],
         "the game's files are the build Steam picked"
     );
+    assert_eq!(fixture.receipt().platform, Platform::Windows);
+}
+
+#[tokio::test]
+async fn an_install_of_the_windows_build_takes_it_where_steam_picks_the_mac_build() {
+    let fixture = Fixture::new(false).await;
+
+    fixture
+        .installations
+        .install_build(fixture.offer(), Platform::Windows);
+    idle(&fixture.installations).await;
+
+    assert_eq!(
+        fixture.fake.with(|script| script.transfers.clone()),
+        [fixture.transfer(Platform::Windows)],
+    );
+    assert_eq!(fixture.receipt().platform, Platform::Windows);
+}
+
+#[tokio::test]
+async fn an_install_of_the_other_build_leaves_the_installed_one_beside_it() {
+    let fixture = Fixture::new(false).await;
+    let platforms = || {
+        let receipts = fixture.installations.state().receipts;
+        receipts
+            .iter()
+            .map(|receipt| receipt.platform)
+            .collect::<Vec<_>>()
+    };
+    fixture.installations.install(fixture.offer());
+    idle(&fixture.installations).await;
+    assert_eq!(platforms(), [Platform::Mac]);
+
+    fixture
+        .installations
+        .install_build(fixture.offer(), Platform::Windows);
+    idle(&fixture.installations).await;
+    assert_eq!(platforms(), [Platform::Mac, Platform::Windows]);
+
+    // The Mac build asked again is the installed one, gone over in place.
+    fixture
+        .installations
+        .install_build(fixture.offer(), Platform::Mac);
+    idle(&fixture.installations).await;
+    assert_eq!(platforms(), [Platform::Windows, Platform::Mac]);
+    assert_eq!(
+        fixture.fake.with(|script| script.transfers.clone()),
+        [
+            fixture.transfer(Platform::Mac),
+            fixture.transfer(Platform::Windows),
+            fixture.transfer(Platform::Mac),
+        ],
+    );
+}
+
+#[tokio::test]
+async fn a_version_installs_beside_the_current_one_in_a_folder_of_its_own() {
+    let fixture = Fixture::new(true).await;
+    let beta = Offer {
+        version: Version::branch("beta"),
+        ..fixture.offer()
+    };
+    fixture.installations.install(beta.clone());
+    idle(&fixture.installations).await;
+    let receipts = fixture.installations.state().receipts;
+    assert_eq!(ids(&receipts), ["620-macos", "620-macos@beta"]);
+    assert!(receipts[1].directory.ends_with("steam-620-macos-beta"));
+    assert_eq!(receipts[1].version, Version::branch("beta"));
+    assert_eq!(fixture.saved()[1].version, Version::branch("beta"));
+    // The queue names the version beside its game.
+    assert_eq!(receipts[1].transfer().shown_name(), "Portal 2 (beta)");
+
+    // Asked again, the version goes over its own installation in place.
+    fixture.installations.install(beta);
+    idle(&fixture.installations).await;
+    assert_eq!(fixture.installations.state().receipts.len(), 2);
+    let transfers = fixture.fake.with(|script| script.transfers.clone());
+    assert_eq!(transfers.len(), 2);
+    assert_eq!(transfers[1].platform, Some(Platform::Mac));
+    assert_eq!(transfers[1].version, Version::branch("beta"));
+}
+
+#[tokio::test]
+async fn a_stopped_download_of_one_version_never_resumes_as_another() {
+    let fixture = Fixture::new(false).await;
+    fixture.fake.with(|script| {
+        script
+            .downloads
+            .push_back(Err(Failure::Failed("backend.steam.content.network".into())))
+    });
+    let beta = Offer {
+        version: Version::branch("beta"),
+        ..fixture.offer()
+    };
+    fixture.installations.install(beta);
+    idle(&fixture.installations).await;
+    let stopped = fixture.installations.state().last_download.unwrap();
+    assert_eq!(stopped.version, Version::branch("beta"));
+
+    fixture.installations.install(fixture.offer());
+    idle(&fixture.installations).await;
+    let receipts = fixture.installations.state().receipts;
+    assert_eq!(ids(&receipts), ["620-macos"]);
+    // The beta's files wait to be resumed or deleted.
+    let incomplete = fixture.installations.state().incomplete;
+    assert_eq!(ids(&incomplete), ["620-macos@beta"]);
+}
+
+/// A past build of Portal 2, which Steam never serves.
+fn past_build() -> Version {
+    Version {
+        branch: None,
+        build: Some(obelisk_core::version::PastBuild {
+            id: "17867434".into(),
+            name: "1.2".into(),
+        }),
+    }
+}
+
+#[tokio::test]
+async fn a_version_the_storefront_does_not_serve_fails_before_its_transfer_begins() {
+    let fixture = Fixture::new(false).await;
+    fixture.installations.install(Offer {
+        version: past_build(),
+        ..fixture.offer()
+    });
+    idle(&fixture.installations).await;
+    let state = fixture.installations.state();
+    assert!(state.receipts.is_empty());
+    assert_eq!(
+        state.report,
+        Some(Report::Storefront(
+            obelisk_core::version::VERSION_UNAVAILABLE.into()
+        ))
+    );
+    assert_eq!(state.transfer.unwrap().state, TransferState::Failed);
+    assert!(fixture.fake.with(|script| script.transfers.is_empty()));
+}
+
+#[tokio::test]
+async fn a_past_build_is_never_asked_for_a_newer_one() {
+    let fixture = Fixture::new(true).await;
+    let directory = fixture
+        .root
+        .join("Games/Steam/steam-620-macos-build-17867434");
+    std::fs::create_dir_all(&directory).unwrap();
+    let past = Receipt {
+        version: past_build(),
+        ..receipt(&directory, Platform::Mac)
+    };
+    let file = fixture.root.join("steam-installations-42.json");
+    save(&file, &[fixture.receipt(), past]).unwrap();
+    let installations = fixture.reload_through(file, fixture.fake.clone());
+    fixture.fake.with(|script| script.newer.push(620));
+    installations.check_updates();
+    eventually(|| fixture.fake.with(|script| !script.checks.is_empty())).await;
+    idle(&installations).await;
+    // Only the current version was asked about, and only it updates.
+    assert_eq!(fixture.fake.with(|script| script.checks.clone()), [620]);
+    eventually(|| installations.state().updates == ["620-macos"]).await;
+}
+
+#[tokio::test]
+async fn an_install_of_the_mac_build_beside_the_windows_one_is_steams_pick() {
+    let fixture = Fixture::new(false).await;
+    fixture
+        .installations
+        .install_build(fixture.offer(), Platform::Windows);
+    idle(&fixture.installations).await;
+
+    fixture
+        .installations
+        .install_build(fixture.offer(), Platform::Mac);
+    idle(&fixture.installations).await;
+
+    let receipts = fixture.installations.state().receipts;
+    assert_eq!(
+        receipts.len(),
+        2,
+        "Steam picked the Mac build, which runs natively"
+    );
+    assert!(
+        receipts.iter().all(|receipt| !receipt.needs_verification),
+        "the Windows build beside it stays verified"
+    );
+}
+
+#[tokio::test]
+async fn a_verification_of_one_build_leaves_the_other_builds_stopped_download() {
+    let fixture = Fixture::new(false).await;
+    fixture
+        .installations
+        .install_build(fixture.offer(), Platform::Windows);
+    idle(&fixture.installations).await;
+    fixture.fake.with(|script| {
+        script
+            .downloads
+            .push_back(Err(Failure::Failed("backend.steam.content.network".into())))
+    });
+    fixture
+        .installations
+        .install_build(fixture.offer(), Platform::Mac);
+    idle(&fixture.installations).await;
+    let state = fixture.installations.state();
+    assert_eq!(state.last_download, Some(fixture.transfer(Platform::Mac)));
+    assert!(!state.receipts[0].needs_verification);
+
+    fixture.installations.update(&fixture.receipt().id());
+    idle(&fixture.installations).await;
+
+    assert_eq!(
+        fixture.fake.with(|script| script.transfers.last().cloned()),
+        Some(fixture.transfer(Platform::Windows)),
+    );
+    let state = fixture.installations.state();
+    assert_eq!(state.receipts.len(), 1);
+    assert_eq!(state.last_download, None);
+}
+
+#[tokio::test]
+async fn a_mac_build_steam_refuses_beside_the_windows_one_fails_and_leaves_it_verified() {
+    let fixture = Fixture::new(false).await;
+    fixture
+        .installations
+        .install_build(fixture.offer(), Platform::Windows);
+    idle(&fixture.installations).await;
+    fixture
+        .fake
+        .with(|script| script.picked = Some(Platform::Windows));
+
+    fixture
+        .installations
+        .install_build(fixture.offer(), Platform::Mac);
+    idle(&fixture.installations).await;
+
+    let state = fixture.installations.state();
+    assert_eq!(state.receipts.len(), 1);
+    assert!(!state.receipts[0].needs_verification);
+    let transfer = state.transfer.unwrap();
+    assert_eq!(transfer.state, TransferState::Failed);
+    assert_eq!(transfer.message, MAC_REFUSED);
+    assert_eq!(state.report, Some(Report::Storefront(MAC_REFUSED.into())));
+}
+
+#[tokio::test]
+async fn a_mac_build_steam_refuses_of_a_game_not_installed_installs_nothing() {
+    let fixture = Fixture::new(false).await;
+    fixture
+        .fake
+        .with(|script| script.picked = Some(Platform::Windows));
+
+    fixture
+        .installations
+        .install_build(fixture.offer(), Platform::Mac);
+    idle(&fixture.installations).await;
+
+    let state = fixture.installations.state();
+    assert!(state.receipts.is_empty());
+    assert!(state.last_download.is_none(), "nothing left to resume");
+    assert_eq!(state.transfer.unwrap().message, MAC_REFUSED);
+
+    // Its Windows build, chosen next, installs.
+    fixture
+        .installations
+        .install_build(fixture.offer(), Platform::Windows);
+    idle(&fixture.installations).await;
     assert_eq!(fixture.receipt().platform, Platform::Windows);
 }
 
@@ -2077,6 +2609,7 @@ impl Fixture {
             .join(steam_kit::client::installation_directory_name(
                 620,
                 Platform::Mac,
+                &obelisk_core::Version::current(),
             ));
         (chosen, installation)
     }
@@ -2128,6 +2661,7 @@ async fn choosing_another_games_folder_moves_each_installation_there_through_the
             language: "french".into(),
         },
         name: "Dota 2".into(),
+        version: Default::default(),
     });
     idle(&fixture.installations).await;
     let receipts = fixture.installations.state().receipts;
@@ -2157,6 +2691,27 @@ async fn a_move_waits_behind_the_transfer_of_its_game_queued_before_it() {
     assert!(!modifiable(&fixture.installations, 620));
 
     fixture.fake.release();
+    eventually(|| fixture.receipt().directory == moved.to_string_lossy()).await;
+    assert!(moved.is_dir());
+}
+
+#[tokio::test]
+async fn a_move_waits_for_its_games_session_then_moves() {
+    let fixture = Fixture::new(true).await;
+    let old = fixture.receipt().directory;
+    let (chosen, moved) = fixture.elsewhere();
+    let admission = fixture.sessions.admit(620, 42).unwrap();
+    fixture.folder.choose(&chosen).unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let view = fixture.queue.view();
+    assert!(
+        view.running.is_none(),
+        "a Game session holds its game's move"
+    );
+    assert_eq!(fixture.moves().len(), 1);
+    assert_eq!(fixture.receipt().directory, old);
+
+    drop(admission);
     eventually(|| fixture.receipt().directory == moved.to_string_lossy()).await;
     assert!(moved.is_dir());
 }
@@ -2195,6 +2750,7 @@ async fn a_new_installation_still_waiting_goes_to_the_chosen_folder() {
             language: "french".into(),
         },
         name: "Dota 2".into(),
+        version: Default::default(),
     });
     eventually(|| fixture.installations.state().downloading).await;
     fixture.installations.install(fixture.offer());
@@ -2251,32 +2807,6 @@ async fn a_move_whose_records_did_not_follow_warns_but_keeps_the_new_place() {
 }
 
 #[tokio::test]
-async fn an_installation_on_a_disconnected_disk_is_kept_but_not_shown() {
-    let fixture = Fixture::new(true).await;
-    let file = fixture.root.join("steam-installations-42.json");
-    let away = receipt(
-        Path::new(
-            "/Volumes/Obelisk Test Disk That Is Not There/Obelisk Games/Steam/steam-620-windows",
-        ),
-        Platform::Windows,
-    );
-    let mut saved = fixture.saved();
-    saved.push(away.clone());
-    save(&file, &saved).unwrap();
-    let reloaded = fixture.reload(file);
-    let state = reloaded.state();
-    assert_eq!(state.receipts.len(), 1);
-    assert_eq!(state.receipts[0].platform, Platform::Mac);
-
-    // Saving the account's receipts keeps the one of the missing disk.
-    reloaded.uninstall("620-macos");
-    eventually(|| reloaded.state().receipts.is_empty()).await;
-    eventually(|| fixture.saved() == [away.clone()]).await;
-    fixture.folder.volumes_changed();
-    assert!(reloaded.state().receipts.is_empty());
-}
-
-#[tokio::test]
 async fn a_receipt_whose_installation_moved_into_the_games_folder_names_it_there() {
     let fixture = Fixture::new(false).await;
     let file = fixture.root.join("steam-installations-42.json");
@@ -2326,4 +2856,18 @@ async fn a_move_still_waiting_goes_to_the_folder_chosen_last() {
         .join(games_folder::CHOSEN_DIRECTORY)
         .join("Steam/steam-620-macos");
     eventually(|| fixture.receipt().directory == moved.to_string_lossy()).await;
+}
+
+// MARK: The receipts an account keeps
+
+mod receipt_book;
+
+// MARK: The accounts of a storefront signed in at once
+
+mod neighbours;
+mod recovery;
+
+/// The games whose Transfer waits in the download queue.
+fn queued(state: &State<Steam>) -> Vec<u32> {
+    state.queued.iter().map(|queued| queued.game).collect()
 }

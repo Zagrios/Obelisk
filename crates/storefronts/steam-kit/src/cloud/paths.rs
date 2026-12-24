@@ -1,5 +1,6 @@
 use super::{CloudError, CloudFile, CloudMetadata};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     fs,
     os::unix::fs::MetadataExt,
@@ -25,11 +26,23 @@ pub enum CloudPlatform {
 }
 
 impl CloudPlatform {
+    const WINDOWS: u32 = 1;
+
+    /// Only the local projection uses normalized Windows separators. A
+    /// download, upload or tombstone must retain Steam's exact remote key.
+    pub(super) fn local_name(mask: u32, name: &str) -> Cow<'_, str> {
+        if mask == Self::WINDOWS && name.contains('\\') {
+            Cow::Owned(name.replace('\\', "/"))
+        } else {
+            Cow::Borrowed(name)
+        }
+    }
+
     /// This platform's bit in a Cloud file's platform mask.
     pub fn mask(&self) -> u32 {
         match self {
             Self::Mac { .. } => 2,
-            Self::Windows { .. } => 1,
+            Self::Windows { .. } => Self::WINDOWS,
         }
     }
 
@@ -85,36 +98,136 @@ fn canonical_root(name: &str) -> &str {
     }
 }
 
+// Publishers vary the case of an override's OS, as "macos".
+fn canonical_os(name: &str) -> Option<&'static str> {
+    ["MacOS", "Windows", "Linux"]
+        .into_iter()
+        .find(|os| name.eq_ignore_ascii_case(os))
+}
+
 fn rule_suffix(
     name: &str,
     root: &str,
     source: &str,
     recursive: bool,
 ) -> Result<Option<String>, CloudError> {
+    Ok(rule_tail(name, root, source, recursive, false)?.map(|(_, suffix)| suffix))
+}
+
+/// Splits `name` under a rule into the rule's directory as `name` spells it and
+/// the path below. With `any_case`, `name` may spell the directory in another
+/// ASCII case.
+fn rule_tail<'a>(
+    name: &'a str,
+    root: &str,
+    source: &str,
+    recursive: bool,
+    any_case: bool,
+) -> Result<Option<(&'a str, String)>, CloudError> {
     let Some(after_root) = name.strip_prefix(&format!("%{root}%")) else {
         return Ok(None);
     };
     let path = after_root.strip_prefix('/').unwrap_or(after_root);
-    let suffix = if source.is_empty() {
-        path
+    let (spelled, rest) = if source.is_empty() {
+        ("", path)
     } else {
-        let Some(suffix) = path.strip_prefix(&format!("{source}/")) else {
+        let Some((spelled, rest)) = path.split_at_checked(source.len()) else {
             return Ok(None);
         };
-        suffix
+        let same = if any_case {
+            spelled.eq_ignore_ascii_case(source)
+        } else {
+            spelled == source
+        };
+        let Some(rest) = rest.strip_prefix('/') else {
+            return Ok(None);
+        };
+        if !same {
+            return Ok(None);
+        }
+        (spelled, rest)
     };
-    let suffix = relative(suffix, false)?;
-    Ok((recursive || !suffix.contains('/')).then_some(suffix))
+    let suffix = relative(rest, false)?;
+    Ok((recursive || !suffix.contains('/')).then_some((spelled, suffix)))
 }
 
 struct Rule {
     root: String,
     source: String,
     destination: PathBuf,
+    /// The root `destination` is under, kept only where a name may spell the
+    /// rule's directory in another case: see `case_alias_suffix`.
+    alias_base: Option<PathBuf>,
     recursive: bool,
     pattern: String,
+    /// Other extensions Steam takes beside each file the pattern matches, as
+    /// Portal's `tga` thumbnails.
+    siblings: Vec<String>,
     platforms: u32,
 }
+
+impl Rule {
+    /// Older remote names may differ in case from a Windows rule. Existing
+    /// spellings must identify one directory. For a fresh prefix, verify
+    /// that the volume folds case before using the rule's spelling.
+    fn case_alias_suffix(&self, name: &str) -> Result<Option<String>, CloudError> {
+        const UNPROVEN: CloudError = CloudError::Invalid("unproven Auto-Cloud directory alias");
+        let Some(base) = &self.alias_base else {
+            return Ok(None);
+        };
+        let Some((spelled, suffix)) =
+            rule_tail(name, &self.root, &self.source, self.recursive, true)?
+        else {
+            return Ok(None);
+        };
+        let alias = base.join(spelled);
+        plain_path(&alias)?;
+        plain_path(&self.destination)?;
+        // Both paths start at the same root and differ only in ASCII case.
+        // Compare the deepest existing pair, even when a child is missing.
+        for (alias, rule) in alias.ancestors().zip(self.destination.ancestors()) {
+            match (directory(alias)?, directory(rule)?) {
+                (None, None) => continue,
+                (Some(a), Some(b)) if a == b => {
+                    if alias != rule || folds_case(rule, b)? {
+                        return Ok(Some(suffix));
+                    }
+                    return Err(UNPROVEN);
+                }
+                (Some(_), Some(_)) => {
+                    return Err(CloudError::Invalid("ambiguous Auto-Cloud directory alias"));
+                }
+                _ => return Err(UNPROVEN),
+            }
+        }
+        Err(UNPROVEN)
+    }
+
+    /// The file at `path`, under this rule, as the storefront names it.
+    fn file(&self, path: &Path) -> Result<LocalCloudFile, CloudError> {
+        let suffix = path
+            .strip_prefix(&self.destination)
+            .map_err(|_| CloudError::Storage)?
+            .to_str()
+            .ok_or(CloudError::Invalid("Auto-Cloud filename encoding"))?;
+        let suffix = relative(suffix, false)?;
+        let separator = if self.source.is_empty() { "" } else { "/" };
+        Ok(LocalCloudFile {
+            name: format!("%{}%{}{separator}{suffix}", self.root, self.source),
+            path: path.to_owned(),
+            platforms: self.platforms,
+        })
+    }
+}
+
+/// The platforms of a rule, by Steam's bits (4 is PS3, not Linux), whose lookup
+/// of the name ignores case.
+const PLATFORMS: [(&str, u32); 4] = [
+    ("Windows", 1),
+    ("MacOS", 2),
+    ("Linux", 8),
+    ("all", u32::MAX),
+];
 
 fn platforms(save: &CloudMetadata) -> Result<u32, CloudError> {
     let Some(platforms) = save.field("platforms") else {
@@ -129,12 +242,15 @@ fn platforms(save: &CloudMetadata) -> Result<u32, CloudError> {
         if !keys.insert(key) {
             return Err(CloudError::Invalid("duplicate Auto-Cloud platform"));
         }
-        mask |= match value.text() {
-            Some("Windows") => 1,
-            Some("MacOS") => 2,
-            Some("Linux") => 4,
-            _ => return Err(CloudError::Invalid("unsupported Auto-Cloud platform")),
-        };
+        mask |= value
+            .text()
+            .and_then(|text| {
+                PLATFORMS
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(text))
+            })
+            .map(|&(_, bit)| bit)
+            .ok_or(CloudError::Invalid("unsupported Auto-Cloud platform"))?;
     }
     if mask == 0 {
         return Err(CloudError::Invalid("empty Auto-Cloud platforms"));
@@ -157,6 +273,105 @@ pub struct LocalCloudFile {
     pub name: String,
     pub path: PathBuf,
     pub platforms: u32,
+}
+
+/// A Windows game can replace slot.sav with Slot.sav on a case-insensitive
+/// volume. Prefer Steam's spelling only when both paths identify the same
+/// single-link file. Two remote keys must never be merged.
+pub(super) struct LocalFileIndex {
+    mask: u32,
+    files: Vec<LocalCloudFile>,
+    identities: BTreeMap<(u64, u64), usize>,
+}
+
+impl LocalFileIndex {
+    pub(super) fn build(
+        mask: u32,
+        candidates: impl IntoIterator<Item = LocalCloudFile>,
+        known: impl Fn(&LocalCloudFile) -> bool,
+    ) -> Result<Self, CloudError> {
+        let mut index = Self {
+            mask,
+            files: Vec::new(),
+            identities: BTreeMap::new(),
+        };
+        for file in candidates {
+            if plain_path(&file.path)? {
+                let metadata = fs::symlink_metadata(&file.path).map_err(|_| CloudError::Storage)?;
+                let identity = Self::identity(&metadata)?;
+                if let Some(&slot) = index.identities.get(&identity) {
+                    let previous = &index.files[slot];
+                    let from_steam = known(&file);
+                    if !index.matches(slot, &file.path) || known(previous) == from_steam {
+                        return Err(CloudError::Invalid("ambiguous Cloud file alias"));
+                    }
+                    if from_steam {
+                        index.files[slot] = file;
+                    }
+                    continue;
+                }
+                index.identities.insert(identity, index.files.len());
+            }
+            index.files.push(file);
+        }
+        Ok(index)
+    }
+
+    fn identity(metadata: &fs::Metadata) -> Result<(u64, u64), CloudError> {
+        if !metadata.is_file() || metadata.nlink() != 1 {
+            return Err(CloudError::Invalid("Cloud file alias"));
+        }
+        Ok((metadata.dev(), metadata.ino()))
+    }
+
+    fn matches(&self, slot: usize, path: &Path) -> bool {
+        let indexed = &self.files[slot].path;
+        indexed == path
+            || (self.mask == CloudPlatform::WINDOWS
+                && indexed.as_os_str().eq_ignore_ascii_case(path.as_os_str()))
+    }
+
+    pub(super) fn contains(
+        &self,
+        path: &Path,
+        metadata: &fs::Metadata,
+    ) -> Result<bool, CloudError> {
+        Ok(self
+            .identities
+            .get(&Self::identity(metadata)?)
+            .is_some_and(|&slot| self.matches(slot, path)))
+    }
+
+    pub(super) fn into_files(self) -> Vec<LocalCloudFile> {
+        self.files
+    }
+}
+
+/// Steam's `siblings` field lists other extensions of files to take beside a
+/// rule's own matches, separated by semicolons, as Quake 4's "txt;tga".
+fn sibling_extensions(save: &CloudMetadata) -> Result<Vec<String>, CloudError> {
+    let Some(field) = save.field("siblings") else {
+        return Ok(Vec::new());
+    };
+    let list = field
+        .text()
+        .ok_or(CloudError::Invalid("Auto-Cloud siblings"))?;
+    // An extension is bare: the probe builds the rest of the name, which
+    // `relative` then reads. A list that repeats one probes the same file
+    // twice, which costs nothing.
+    list.split(';')
+        .map(|extension| extension.trim().trim_start_matches('.'))
+        .filter(|extension| !extension.is_empty())
+        .map(|extension| {
+            if extension.len() > 16
+                || extension.contains(['.', '/', '\\', ':', '*', '?', '[', ']', '{', '}', '%'])
+                || extension.chars().any(char::is_control)
+            {
+                return Err(CloudError::Invalid("unsupported Auto-Cloud sibling"));
+            }
+            Ok(extension.to_owned())
+        })
+        .collect()
 }
 
 fn text<'a>(node: &'a CloudMetadata, key: &str) -> Result<&'a str, CloudError> {
@@ -201,10 +416,19 @@ pub(super) fn relative(value: &str, allow_empty: bool) -> Result<String, CloudEr
     Ok(value)
 }
 
+// Publishers vary the case of a placeholder, as {Steam3AccountId}.
 fn substitute(value: &str, steam_id: u64) -> String {
+    let mut value = value.to_owned();
+    for (placeholder, id) in [
+        ("{64bitsteamid}", steam_id.to_string()),
+        ("{steam3accountid}", (steam_id as u32).to_string()),
+    ] {
+        // ASCII lowercasing keeps byte offsets.
+        while let Some(start) = value.to_ascii_lowercase().find(placeholder) {
+            value.replace_range(start..start + placeholder.len(), &id);
+        }
+    }
     value
-        .replace("{64BitSteamID}", &steam_id.to_string())
-        .replace("{Steam3AccountID}", &(steam_id as u32).to_string())
 }
 
 impl AutoCloudPaths {
@@ -267,11 +491,22 @@ impl AutoCloudPaths {
         let mut rules = Vec::new();
         let mut foreign = Vec::new();
         for (_, save) in saves {
-            fields(save, &["root", "path", "pattern", "recursive", "platforms"])?;
+            fields(
+                save,
+                &[
+                    "root",
+                    "path",
+                    "pattern",
+                    "recursive",
+                    "siblings",
+                    "platforms",
+                ],
+            )?;
             let platforms = platforms(save)?;
             let source_root = text(save, "root")?;
             let source_path = text(save, "path")?;
             let pattern = text(save, "pattern")?;
+            let siblings = sibling_extensions(save)?;
             if pattern.is_empty()
                 || pattern.len() > 255
                 || pattern.contains(['/', '\\', '[', ']', ';', '{', '}'])
@@ -299,8 +534,11 @@ impl AutoCloudPaths {
                 if text(override_, "root")? != source_root {
                     continue;
                 }
-                let applies = match (text(override_, "os")?, text(override_, "oscompare")?) {
-                    (os @ ("MacOS" | "Windows" | "Linux"), "=") => os == platform.os(),
+                let applies = match (
+                    canonical_os(text(override_, "os")?),
+                    text(override_, "oscompare")?,
+                ) {
+                    (Some(os), "=") => os == platform.os(),
                     _ => return Err(CloudError::Invalid("unsupported Auto-Cloud OS comparison")),
                 };
                 if !applies {
@@ -372,12 +610,20 @@ impl AutoCloudPaths {
             // It is relative to the new root, never an absolute filesystem path.
             let source = publisher_path(source_path, steam_id)?;
             let local = publisher_path(&local_path, steam_id)?;
+            let base = platform.root(local_root, install)?;
+            // A server's older names can spell the directory of a rule in
+            // another case. Only a Windows build whose rule no override moved
+            // reads them as that directory, once the filesystem proves it.
+            let alias_base = (!matched && matches!(platform, CloudPlatform::Windows { .. }))
+                .then(|| base.clone());
             rules.push(Rule {
                 root: canonical_root(source_root).to_owned(),
                 source,
-                destination: platform.root(local_root, install)?.join(local),
+                destination: base.join(local),
+                alias_base,
                 recursive,
                 pattern: pattern.to_owned(),
+                siblings,
                 platforms,
             });
         }
@@ -411,35 +657,48 @@ impl AutoCloudPaths {
         if platforms & self.mask == 0 {
             return Ok(None);
         }
-        if let Some(path) = self.path_for_name(name)? {
+        let name = CloudPlatform::local_name(self.mask, name);
+        if let Some(path) = self.path_for_name(&name)? {
             return Ok(Some(path));
         }
         // Older files may carry an all-platform mask even though the current
         // publisher rule explicitly confines their namespace to another OS.
-        for (root, source, recursive) in &self.foreign {
-            if rule_suffix(name, root, source, *recursive)?.is_some() {
-                return Ok(None);
-            }
+        if self.is_foreign(&name)? {
+            return Ok(None);
         }
         Err(CloudError::Invalid("unmapped Auto-Cloud file"))
     }
 
-    fn path_for_name(&self, name: &str) -> Result<Option<PathBuf>, CloudError> {
-        let mut selected = None;
-        for rule in &self.rules {
-            let Some(suffix) = rule_suffix(name, &rule.root, &rule.source, rule.recursive)? else {
-                continue;
-            };
-            let destination = rule.destination.join(suffix);
-            if selected
-                .as_ref()
-                .is_some_and(|previous| previous != &destination)
-            {
-                return Err(CloudError::Invalid("ambiguous Auto-Cloud destination"));
+    /// Whether a rule for another platform spells `name`.
+    fn is_foreign(&self, name: &str) -> Result<bool, CloudError> {
+        for (root, source, recursive) in &self.foreign {
+            if rule_suffix(name, root, source, *recursive)?.is_some() {
+                return Ok(true);
             }
-            selected = Some(destination);
         }
-        Ok(selected)
+        Ok(false)
+    }
+
+    fn path_for_name(&self, name: &str) -> Result<Option<PathBuf>, CloudError> {
+        let mut found = BTreeSet::new();
+        for rule in &self.rules {
+            if let Some(suffix) = rule_suffix(name, &rule.root, &rule.source, rule.recursive)? {
+                found.insert(rule.destination.join(suffix));
+            }
+        }
+        // A name that a rule spells exactly, or that another platform's rule
+        // does, is never read as a case alias.
+        if found.is_empty() && !self.is_foreign(name)? {
+            for rule in &self.rules {
+                if let Some(suffix) = rule.case_alias_suffix(name)? {
+                    found.insert(rule.destination.join(suffix));
+                }
+            }
+        }
+        if found.len() > 1 {
+            return Err(CloudError::Invalid("ambiguous Auto-Cloud destination"));
+        }
+        Ok(found.pop_first())
     }
 
     /// Includes known files even after deletion or a publisher wildcard change.
@@ -452,7 +711,7 @@ impl AutoCloudPaths {
             let path = if file.persist_state != 0 && file.platforms & self.mask != 0 {
                 // A recreated save keeps its deleted remote identity, including
                 // its platform mask and historical wildcard exceptions.
-                self.path_for_name(&file.name)?
+                self.path_for_name(&CloudPlatform::local_name(self.mask, &file.name))?
             } else {
                 self.existing_file(file)?
             };
@@ -468,14 +727,24 @@ impl AutoCloudPaths {
                 {
                     return Err(CloudError::Invalid("aliased Auto-Cloud identity"));
                 }
-            } else if let Some(path) = self.path_for_name(&file.name)? {
+            } else if let Some(path) =
+                self.path_for_name(&CloudPlatform::local_name(self.mask, &file.name))?
+            {
                 // Foreign-platform identities are outside the managed set.
                 // Ignore matching local files instead of reclassifying them.
                 excluded.insert(path);
             }
         }
         let known_paths: BTreeSet<_> = selected.keys().cloned().collect();
+        let foreign = |path: &Path| excluded.contains(path) && !known_paths.contains(path);
         let mut visited = 0;
+        let mut visit = || {
+            visited += 1;
+            if visited > 100_000 {
+                return Err(CloudError::Invalid("Auto-Cloud scan size"));
+            }
+            Ok(())
+        };
         for rule in &self.rules {
             let mut pending = vec![(rule.destination.clone(), 0)];
             while let Some((directory, depth)) = pending.pop() {
@@ -492,13 +761,10 @@ impl AutoCloudPaths {
                     return Err(CloudError::Storage);
                 }
                 for entry in fs::read_dir(&directory).map_err(|_| CloudError::Storage)? {
-                    visited += 1;
-                    if visited > 100_000 {
-                        return Err(CloudError::Invalid("Auto-Cloud scan size"));
-                    }
+                    visit()?;
                     let entry = entry.map_err(|_| CloudError::Storage)?;
                     let path = entry.path();
-                    if excluded.contains(&path) && !known_paths.contains(&path) {
+                    if foreign(&path) {
                         continue;
                     }
                     let metadata = fs::symlink_metadata(&path).map_err(|_| CloudError::Storage)?;
@@ -526,53 +792,85 @@ impl AutoCloudPaths {
                     if !wildcard(&rule.pattern, &name) {
                         continue;
                     }
-                    if !metadata.is_file() || metadata.nlink() != 1 {
-                        return Err(CloudError::Invalid("Auto-Cloud file alias"));
-                    }
-                    let suffix = path
-                        .strip_prefix(&rule.destination)
-                        .map_err(|_| CloudError::Storage)?
-                        .to_str()
-                        .ok_or(CloudError::Invalid("Auto-Cloud filename encoding"))?;
-                    let suffix = relative(suffix, false)?;
-                    let separator = if rule.source.is_empty() { "" } else { "/" };
-                    let remote = format!("%{}%{}{separator}{suffix}", rule.root, rule.source);
-                    if let Some(previous) = selected.get(&path) {
-                        if !known_paths.contains(&path)
-                            && (previous.name != remote || previous.platforms != rule.platforms)
-                        {
-                            return Err(CloudError::Invalid("ambiguous Auto-Cloud source"));
+                    take(&mut selected, &known_paths, rule, &path, &metadata)?;
+                    // Steam takes a rule's siblings beside each match: the same
+                    // name with another extension, in the match's own folder. A
+                    // sibling is no match of the rule, so one that is missing,
+                    // or a symlink the scan does not refuse by itself, is
+                    // passed over rather than failing the game's whole sync.
+                    // Its probe counts towards the scan's size.
+                    for extension in &rule.siblings {
+                        let sibling = path.with_extension(extension);
+                        if foreign(&sibling) {
+                            continue;
                         }
-                        continue;
+                        visit()?;
+                        let metadata = match fs::symlink_metadata(&sibling) {
+                            Ok(metadata) if metadata.file_type().is_symlink() => continue,
+                            Ok(metadata) => metadata,
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                            Err(_) => return Err(CloudError::Storage),
+                        };
+                        take(&mut selected, &known_paths, rule, &sibling, &metadata)?;
                     }
-                    selected.insert(
-                        path.clone(),
-                        LocalCloudFile {
-                            name: remote,
-                            path,
-                            platforms: rule.platforms,
-                        },
-                    );
                 }
             }
         }
         let mut names = BTreeSet::new();
-        let mut identities = BTreeSet::new();
-        for file in selected.values() {
-            if !names.insert(&file.name) {
-                return Err(CloudError::Invalid("ambiguous Auto-Cloud remote name"));
-            }
-            if plain_path(&file.path)? {
-                let metadata = fs::symlink_metadata(&file.path).map_err(|_| CloudError::Storage)?;
-                if !metadata.is_file()
-                    || metadata.nlink() != 1
-                    || !identities.insert((metadata.dev(), metadata.ino()))
-                {
-                    return Err(CloudError::Invalid("Auto-Cloud file alias"));
-                }
-            }
+        if selected.values().any(|file| !names.insert(&file.name)) {
+            return Err(CloudError::Invalid("ambiguous Auto-Cloud remote name"));
         }
-        Ok(selected.into_values().collect())
+        let index = LocalFileIndex::build(self.mask, selected.into_values(), |file| {
+            known_paths.contains(&file.path)
+        })?;
+        Ok(index.into_files())
+    }
+}
+
+/// Adds the regular file at `path` to `selected`, as `rule` names it. One the
+/// set already holds stays as it is: a `known` file keeps the identity it
+/// synced with, and any other must be the same file to every rule.
+fn take(
+    selected: &mut BTreeMap<PathBuf, LocalCloudFile>,
+    known: &BTreeSet<PathBuf>,
+    rule: &Rule,
+    path: &Path,
+    metadata: &fs::Metadata,
+) -> Result<(), CloudError> {
+    if !metadata.is_file() || metadata.nlink() != 1 {
+        return Err(CloudError::Invalid("Auto-Cloud file alias"));
+    }
+    let file = rule.file(path)?;
+    match selected.get(path) {
+        None => {
+            selected.insert(path.to_owned(), file);
+        }
+        Some(previous) if known.contains(path) || *previous == file => {}
+        Some(_) => return Err(CloudError::Invalid("ambiguous Auto-Cloud source")),
+    }
+    Ok(())
+}
+
+/// Check the nearest existing folder without creating anything in it.
+/// A new directory accepted on a case-sensitive volume would be refused
+/// by the very next sync, once only the rule's spelling existed.
+fn folds_case(path: &Path, identity: (u64, u64)) -> Result<bool, CloudError> {
+    let Some(name) = path.file_name() else {
+        return Ok(false);
+    };
+    let mut other = name.to_ascii_lowercase();
+    if other == name {
+        other.make_ascii_uppercase();
+    }
+    Ok(other != name && directory(&path.with_file_name(other))? == Some(identity))
+}
+
+fn directory(path: &Path) -> Result<Option<(u64, u64)>, CloudError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => Ok(Some((metadata.dev(), metadata.ino()))),
+        Ok(_) => Err(CloudError::Invalid("ambiguous Auto-Cloud directory alias")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(CloudError::Storage),
     }
 }
 
@@ -617,6 +915,458 @@ fn wildcard(pattern: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Game-install rules of one Windows build: (path, pattern, platform).
+    fn windows_install_rules(rules: &[(&str, &str, &str)], install: &Path) -> AutoCloudPaths {
+        let entries = rules
+            .iter()
+            .enumerate()
+            .map(|(index, (path, pattern, platform))| {
+                let rule = object(vec![
+                    ("path", value(path)),
+                    ("pattern", value(pattern)),
+                    ("platforms", object(vec![("1", value(platform))])),
+                    ("root", value("gameinstall")),
+                ]);
+                (index.to_string(), rule)
+            })
+            .collect::<Vec<_>>();
+        let metadata = object(vec![("savefiles", CloudMetadata::Object(entries))]);
+        let platform = CloudPlatform::Windows {
+            profile: install.to_owned(),
+        };
+        AutoCloudPaths::new(&metadata, 0x011000010000002a, &platform, install).unwrap()
+    }
+    #[test]
+    fn a_case_alias_is_read_as_the_rules_directory_when_the_filesystem_shows_one_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        fs::create_dir(root.join("Id1")).unwrap();
+        fs::write(root.join("Id1/config.cfg"), b"fixture").unwrap();
+        // Only a case-insensitive volume, macOS's default, reaches `Id1` as `id1`.
+        if !root.join("id1").is_dir() {
+            return;
+        }
+        let resolver = windows_install_rules(&[("Id1", "config.cfg", "all")], &root);
+        let historical = file("%GameInstall%id1/config.cfg");
+        assert_eq!(
+            resolver.existing_file(&historical).unwrap(),
+            Some(root.join("Id1/config.cfg"))
+        );
+        let selected = resolver
+            .local_files(std::slice::from_ref(&historical))
+            .unwrap();
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].name, historical.name);
+        assert!(
+            resolver
+                .local_files(&[historical, file("%GameInstall%Id1/config.cfg")])
+                .is_err()
+        );
+        // A second key from Steam is never just a directory-scan spelling.
+        assert!(
+            resolver
+                .local_files(&[
+                    file("%GameInstall%Id1/config.cfg"),
+                    file("%GameInstall%Id1/Config.cfg"),
+                ])
+                .is_err()
+        );
+    }
+    // Tropico 4's rules (app 57690) and the names its files have on the
+    // server, which spell the rules' directory in lowercase.
+    fn tropico(profile: &Path) -> AutoCloudPaths {
+        let rule = |path, pattern, recursive| {
+            object(vec![
+                ("root", value("WinAppDataRoaming")),
+                ("path", value(path)),
+                ("pattern", value(pattern)),
+                ("platforms", object(vec![("1", value("Windows"))])),
+                ("recursive", value(recursive)),
+            ])
+        };
+        let metadata = object(vec![(
+            "savefiles",
+            object(vec![
+                ("1", rule("Tropico 4", "users.lua", "0")),
+                ("2", rule("Tropico 4/users", "*", "1")),
+            ]),
+        )]);
+        let platform = CloudPlatform::Windows {
+            profile: profile.to_owned(),
+        };
+        AutoCloudPaths::new(&metadata, 0x011000010000002a, &platform, profile).unwrap()
+    }
+    const TROPICO_NAMES: [(&str, &str); 2] = [
+        (
+            "%WinAppDataRoaming%tropico 4/users.lua",
+            "Tropico 4/users.lua",
+        ),
+        (
+            "%WinAppDataRoaming%tropico 4/users/user1/save.lua",
+            "Tropico 4/users/user1/save.lua",
+        ),
+    ];
+    fn tropico_destinations(profile: &Path) -> Result<Vec<PathBuf>, CloudError> {
+        let resolver = tropico(profile);
+        TROPICO_NAMES
+            .iter()
+            .map(|(name, _)| Ok(resolver.existing_file(&file(name))?.unwrap()))
+            .collect()
+    }
+    #[test]
+    fn a_case_alias_in_a_new_prefix_uses_the_rules_spelling_only_on_insensitive_volumes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().canonicalize().unwrap();
+        let roaming = profile.join("AppData/Roaming");
+        let expected = TROPICO_NAMES.map(|(_, path)| roaming.join(path));
+        // A new prefix: the game has made nothing under the root.
+        fs::create_dir_all(&roaming).unwrap();
+        if !profile.join("AppData/roaming").is_dir() {
+            assert!(tropico_destinations(&profile).is_err());
+            return;
+        }
+        assert_eq!(tropico_destinations(&profile).unwrap(), expected);
+        // The game's launcher has run: its directory is there, `users` is not.
+        fs::create_dir(roaming.join("Tropico 4")).unwrap();
+        assert_eq!(tropico_destinations(&profile).unwrap(), expected);
+        // The game has saved: both are there.
+        fs::create_dir(roaming.join("Tropico 4/users")).unwrap();
+        assert_eq!(tropico_destinations(&profile).unwrap(), expected);
+    }
+    #[test]
+    fn a_case_alias_there_in_one_spelling_only_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().canonicalize().unwrap();
+        let roaming = profile.join("AppData/Roaming");
+        fs::create_dir_all(roaming.join("tropico 4")).unwrap();
+        // Only a case-sensitive volume keeps the two spellings apart.
+        if roaming.join("Tropico 4").is_dir() {
+            return;
+        }
+        assert!(tropico_destinations(&profile).is_err());
+        fs::create_dir(roaming.join("Tropico 4")).unwrap();
+        assert!(tropico_destinations(&profile).is_err());
+    }
+    #[test]
+    fn a_case_alias_cannot_follow_a_symlink_above_a_missing_child() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().canonicalize().unwrap();
+        let roaming = profile.join("AppData/Roaming");
+        fs::create_dir_all(&roaming).unwrap();
+        std::os::unix::fs::symlink(&profile, roaming.join("Tropico 4")).unwrap();
+        assert!(
+            tropico(&profile)
+                .existing_file(&file(TROPICO_NAMES[1].0))
+                .is_err()
+        );
+    }
+    #[test]
+    fn a_case_alias_of_a_directory_that_is_a_file_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().canonicalize().unwrap();
+        let roaming = profile.join("AppData/Roaming");
+        fs::create_dir_all(&roaming).unwrap();
+        fs::write(roaming.join("Tropico 4"), b"fixture").unwrap();
+        assert!(tropico_destinations(&profile).is_err());
+    }
+    #[test]
+    fn a_case_alias_is_only_read_for_a_windows_rule_no_override_moved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        fs::create_dir(root.join("Id1")).unwrap();
+        let rules = object(vec![(
+            "0",
+            object(vec![
+                ("path", value("Id1")),
+                ("pattern", value("*.sav")),
+                ("root", value("gameinstall")),
+            ]),
+        )]);
+        let unmoved = object(vec![("savefiles", rules.clone())]);
+        let moved = object(vec![
+            ("savefiles", rules),
+            (
+                "rootoverrides",
+                object(vec![(
+                    "0",
+                    object(vec![
+                        ("root", value("gameinstall")),
+                        ("os", value("Windows")),
+                        ("oscompare", value("=")),
+                        ("useinstead", value("gameinstall")),
+                    ]),
+                )]),
+            ),
+        ]);
+        let windows = CloudPlatform::Windows {
+            profile: root.clone(),
+        };
+        let mac = AutoCloudPaths::mac(&unmoved, 0x011000010000002a, &root, &root).unwrap();
+        let overridden = AutoCloudPaths::new(&moved, 0x011000010000002a, &windows, &root).unwrap();
+        let historical = file("%GameInstall%id1/a.sav");
+        assert!(mac.existing_file(&historical).is_err());
+        assert!(overridden.existing_file(&historical).is_err());
+    }
+    #[test]
+    fn rules_that_differ_only_by_case_keep_the_names_each_spells() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        fs::create_dir(root.join("Id1")).unwrap();
+        let resolver = windows_install_rules(
+            &[("Id1", "*.sav", "Windows"), ("id1", "*.cfg", "Windows")],
+            &root,
+        );
+        assert_eq!(
+            resolver
+                .existing_file(&file("%GameInstall%Id1/a.sav"))
+                .unwrap(),
+            Some(root.join("Id1/a.sav"))
+        );
+        assert_eq!(
+            resolver
+                .existing_file(&file("%GameInstall%id1/config.cfg"))
+                .unwrap(),
+            Some(root.join("id1/config.cfg"))
+        );
+    }
+    #[test]
+    fn a_name_in_another_platforms_namespace_is_not_read_as_a_case_alias() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        fs::create_dir(root.join("Saves")).unwrap();
+        let resolver = windows_install_rules(
+            &[("Saves", "*.sav", "Windows"), ("saves", "*.sav", "Linux")],
+            &root,
+        );
+        assert_eq!(
+            resolver
+                .existing_file(&file("%GameInstall%saves/a.sav"))
+                .unwrap(),
+            None
+        );
+    }
+    #[test]
+    fn quake_all_platform_rules_discover_windows_files() {
+        // Public app 2310 UFS metadata, using synthetic paths and files only.
+        let metadata = object(vec![(
+            "savefiles",
+            object(vec![
+                (
+                    "1",
+                    object(vec![
+                        ("path", value("Id1")),
+                        ("pattern", value("*.sav")),
+                        ("platforms", object(vec![("1", value("all"))])),
+                        ("root", value("gameinstall")),
+                    ]),
+                ),
+                (
+                    "2",
+                    object(vec![
+                        ("path", value("Id1")),
+                        ("pattern", value("config.cfg")),
+                        ("platforms", object(vec![("1", value("all"))])),
+                        ("root", value("gameinstall")),
+                    ]),
+                ),
+                (
+                    "3",
+                    object(vec![
+                        ("path", value("Nightdive Studios/Quake")),
+                        ("pattern", value("*.sav")),
+                        ("recursive", value("1")),
+                        ("root", value("WinSavedGames")),
+                    ]),
+                ),
+            ]),
+        )]);
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let install = base.join("game");
+        let profile = base.join("profile");
+        fs::create_dir_all(install.join("Id1")).unwrap();
+        fs::create_dir_all(profile.join("Saved Games/Nightdive Studios/Quake/nested")).unwrap();
+        fs::write(install.join("Id1/config.cfg"), b"synthetic").unwrap();
+        fs::write(install.join("Id1/test.sav"), b"synthetic").unwrap();
+        fs::write(
+            profile.join("Saved Games/Nightdive Studios/Quake/nested/test.sav"),
+            b"synthetic",
+        )
+        .unwrap();
+        let resolver = AutoCloudPaths::new(
+            &metadata,
+            0x011000010000002a,
+            &CloudPlatform::Windows { profile },
+            &install,
+        )
+        .unwrap();
+        let files = resolver.local_files(&[]).unwrap();
+        let mut names = files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "%GameInstall%Id1/config.cfg",
+                "%GameInstall%Id1/test.sav",
+                "%WinSavedGames%Nightdive Studios/Quake/nested/test.sav",
+            ]
+        );
+        assert!(files.iter().all(|f| f.platforms == u32::MAX));
+    }
+    // Game-install rules of one Windows build, under Id1: (pattern, siblings,
+    // recursive).
+    fn sibling_rules(
+        rules: &[(&str, &str, &str)],
+        install: &Path,
+    ) -> Result<AutoCloudPaths, CloudError> {
+        let entries = rules
+            .iter()
+            .enumerate()
+            .map(|(index, (pattern, siblings, recursive))| {
+                let rule = object(vec![
+                    ("path", value("Id1")),
+                    ("pattern", value(pattern)),
+                    ("recursive", value(recursive)),
+                    ("root", value("gameinstall")),
+                    ("siblings", value(siblings)),
+                ]);
+                (index.to_string(), rule)
+            })
+            .collect::<Vec<_>>();
+        let metadata = object(vec![("savefiles", CloudMetadata::Object(entries))]);
+        let platform = CloudPlatform::Windows {
+            profile: install.to_owned(),
+        };
+        AutoCloudPaths::new(&metadata, 0x011000010000002a, &platform, install)
+    }
+
+    // An install folder whose Id1 holds `files`.
+    fn id1(files: &[&str]) -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        for name in files {
+            let path = root.join("Id1").join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"fixture").unwrap();
+        }
+        (tmp, root)
+    }
+
+    fn names(files: &[LocalCloudFile]) -> Vec<&str> {
+        let mut names = files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_rule_takes_the_siblings_it_names_beside_each_match() {
+        // Portal's rule: its saves, and the thumbnails beside them. c.tga has
+        // no save beside it, and so is not a sibling of one.
+        let (_tmp, root) = id1(&["a.sav", "a.tga", "b.sav", "c.tga"]);
+        let resolver = sibling_rules(&[("*.sav", "tga", "0")], &root).unwrap();
+        assert_eq!(
+            names(&resolver.local_files(&[]).unwrap()),
+            [
+                "%GameInstall%Id1/a.sav",
+                "%GameInstall%Id1/a.tga",
+                "%GameInstall%Id1/b.sav",
+            ]
+        );
+        // A sibling maps back to its own file, so a later sync finds it again.
+        assert_eq!(
+            resolver
+                .existing_file(&file("%GameInstall%Id1/a.tga"))
+                .unwrap(),
+            Some(root.join("Id1/a.tga"))
+        );
+    }
+
+    #[test]
+    fn a_sibling_list_is_split_on_semicolons_and_an_empty_one_adds_nothing() {
+        let (_tmp, root) = id1(&["a.sav", "a.txt", "a.tga"]);
+        // Quake 4's own field.
+        let resolver = sibling_rules(&[("*.sav", "txt;tga", "0")], &root).unwrap();
+        assert_eq!(
+            names(&resolver.local_files(&[]).unwrap()),
+            [
+                "%GameInstall%Id1/a.sav",
+                "%GameInstall%Id1/a.tga",
+                "%GameInstall%Id1/a.txt",
+            ]
+        );
+        let resolver = sibling_rules(&[("*.sav", "", "0")], &root).unwrap();
+        assert_eq!(
+            names(&resolver.local_files(&[]).unwrap()),
+            ["%GameInstall%Id1/a.sav"]
+        );
+    }
+
+    #[test]
+    fn a_sibling_another_rule_matches_is_taken_once() {
+        let (_tmp, root) = id1(&["a.sav", "a.tga"]);
+        // A sibling the rule's own pattern already takes adds nothing either.
+        let rules = [("*.sav", "sav;tga", "0"), ("*.tga", "", "0")];
+        let resolver = sibling_rules(&rules, &root).unwrap();
+        assert_eq!(
+            names(&resolver.local_files(&[]).unwrap()),
+            ["%GameInstall%Id1/a.sav", "%GameInstall%Id1/a.tga"]
+        );
+    }
+
+    #[test]
+    fn a_save_already_synced_brings_the_sibling_it_gets_later() {
+        let (_tmp, root) = id1(&["a.sav", "a.tga"]);
+        let resolver = sibling_rules(&[("*.sav", "tga", "0")], &root).unwrap();
+        let known = [file("%GameInstall%Id1/a.sav")];
+        assert_eq!(
+            names(&resolver.local_files(&known).unwrap()),
+            ["%GameInstall%Id1/a.sav", "%GameInstall%Id1/a.tga"]
+        );
+    }
+
+    #[test]
+    fn a_sibling_that_is_not_a_bare_extension_is_refused() {
+        let install = Path::new("/Games/example");
+        for extensions in ["../tga", "a/tga", "t?ga", "[tga]", "{tga}", "%tga%", "t:ga"] {
+            assert!(
+                sibling_rules(&[("*.sav", extensions, "0")], install).is_err(),
+                "{extensions} was accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sibling_symlink_is_passed_over_until_it_is_a_synced_file() {
+        let (_tmp, root) = id1(&["a.sav"]);
+        fs::write(root.join("elsewhere.tga"), b"fixture").unwrap();
+        std::os::unix::fs::symlink(root.join("elsewhere.tga"), root.join("Id1/a.tga")).unwrap();
+        let resolver = sibling_rules(&[("*.sav", "tga", "0")], &root).unwrap();
+        // The save syncs; the sibling it cannot take is left out, as Steam does.
+        assert_eq!(
+            names(&resolver.local_files(&[]).unwrap()),
+            ["%GameInstall%Id1/a.sav"]
+        );
+        // Once synced, a sibling is a managed file like any other: passing it
+        // over would read as a remote deletion, so a symlink there fails the
+        // sync rather than dropping the file from the set.
+        let known = [file("%GameInstall%Id1/a.tga")];
+        assert!(matches!(
+            resolver.local_files(&known),
+            Err(CloudError::Invalid("Auto-Cloud symlink"))
+        ));
+    }
+
+    #[test]
+    fn a_recursive_rule_takes_a_sibling_in_the_subfolder_of_its_match() {
+        // A sibling follows its match, so Id1/a.tga has no save beside it.
+        let (_tmp, root) = id1(&["sub/a.sav", "sub/a.tga", "a.tga"]);
+        let resolver = sibling_rules(&[("*.sav", "tga", "1")], &root).unwrap();
+        assert_eq!(
+            names(&resolver.local_files(&[]).unwrap()),
+            ["%GameInstall%Id1/sub/a.sav", "%GameInstall%Id1/sub/a.tga"]
+        );
+    }
+
     #[test]
     fn authenticated_publisher_fixtures_map_mac_paths() {
         for (json, remote, local) in [
@@ -668,6 +1418,38 @@ mod tests {
     }
 
     #[test]
+    fn authenticated_publisher_fixtures_map_windows_paths() {
+        for (json, remote, local) in [
+            (
+                include_str!("fixtures/239030.json"),
+                "%WinAppDataRoaming%3909/PapersPlease/slot.sav",
+                "AppData/Roaming/3909/PapersPlease/slot.sav",
+            ),
+            (
+                include_str!("fixtures/1888930.json"),
+                "%WinSavedGames%The Last of Us Part I/users/42/savedata/slot",
+                "Saved Games/The Last of Us Part I/users/42/savedata/slot",
+            ),
+        ] {
+            let metadata = serde_json::from_str(json).unwrap();
+            let profile = Path::new("/Prefix/drive_c/users/crossover");
+            let resolver = AutoCloudPaths::new(
+                &metadata,
+                0x011000010000002a,
+                &CloudPlatform::Windows {
+                    profile: profile.into(),
+                },
+                Path::new("/Games/fixture"),
+            )
+            .unwrap();
+            assert_eq!(
+                resolver.destination(remote, 1).unwrap(),
+                Some(profile.join(local))
+            );
+        }
+    }
+
+    #[test]
     fn lowercase_gameinstall_uses_canonical_remote_root_and_addpath() {
         for (json, remote, destination) in [
             (
@@ -679,6 +1461,11 @@ mod tests {
                 include_str!("fixtures/1585220.json"),
                 "%GameInstall%save.json",
                 "/Games/fixture/save.json",
+            ),
+            (
+                include_str!("fixtures/200710.json"),
+                "%WinMyDocuments%my games/runic games/torchlight 2/save/76561197960265770/slot.svb",
+                "/Games/fixture/my games/runic games/torchlight 2/save/76561197960265770/slot.svb",
             ),
         ] {
             let metadata = serde_json::from_str(json).unwrap();
@@ -860,6 +1647,29 @@ mod tests {
                 .is_err()
             );
         }
+    }
+    #[test]
+    fn platforms_are_steams_bits_whatever_the_case_of_their_names() {
+        let mask = |names: &[&str]| {
+            let list = CloudMetadata::Object(
+                names
+                    .iter()
+                    .enumerate()
+                    .map(|(index, name)| (index.to_string(), value(name)))
+                    .collect(),
+            );
+            platforms(&object(vec![("platforms", list)]))
+        };
+        assert_eq!(mask(&["Windows"]).unwrap(), 1);
+        assert_eq!(mask(&["MacOS"]).unwrap(), 2);
+        // 4 is PS3, which a rule's Linux must not claim.
+        assert_eq!(mask(&["Linux"]).unwrap(), 8);
+        assert_eq!(mask(&["Windows", "Linux"]).unwrap(), 9);
+        assert_eq!(mask(&["windows", "MACOS", "linux"]).unwrap(), 11);
+        assert_eq!(mask(&["all"]).unwrap(), u32::MAX);
+        assert_eq!(mask(&["All"]).unwrap(), u32::MAX);
+        assert_eq!(platforms(&object(vec![])).unwrap(), u32::MAX);
+        assert!(mask(&["PS3"]).is_err());
     }
     fn value(s: &str) -> CloudMetadata {
         CloudMetadata::Value(s.into())

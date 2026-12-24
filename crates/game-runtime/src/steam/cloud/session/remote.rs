@@ -1,4 +1,4 @@
-use super::super::paths::Paths;
+use super::super::paths::Projection;
 use super::*;
 use crate::cloud::view::{self, Listed};
 use cloud_vault::RemoteView;
@@ -150,15 +150,8 @@ pub(crate) struct SteamListing {
 }
 
 impl SteamListing {
-    /// `paths.existing_file` decides which files Obelisk manages; it also
-    /// leaves out persist-state files.
-    pub(super) fn managed(listing: CloudListing, paths: &Paths) -> Result<Self, Failure> {
-        let mut managed = Vec::new();
-        for (index, file) in listing.files.iter().enumerate() {
-            if paths.existing_file(file)?.is_some() {
-                managed.push(index);
-            }
-        }
+    fn managed(listing: CloudListing, projection: &Projection<'_>) -> Result<Self, Failure> {
+        let managed = projection.managed(&listing.files)?;
         Ok(Self { listing, managed })
     }
 
@@ -190,6 +183,7 @@ impl view::Listing for SteamListing {
 /// Steam Cloud for one app and account, over one CM connection: the game's
 /// Cloud record keeps the listing and view it adopts.
 pub(crate) struct SteamRemote<'a, C> {
+    pub(super) step: &'a mut Step,
     pub(super) cm: &'a mut C,
     pub(super) context: &'a mut Context,
     pub(super) config: &'a Config,
@@ -201,14 +195,17 @@ impl<C: CloudConnection> view::Remote for SteamRemote<'_, C> {
     type Listing = SteamListing;
     const JOURNAL: &'static str = "steam-cm-autocloud";
 
-    async fn list(&mut self) -> Result<SteamListing, Failure> {
+    async fn list(&mut self, local: Option<&Manifest>) -> Result<SteamListing, Failure> {
+        *self.step = Step::Listing;
         let listing = self.cm.listing().await?;
         if listing.steam_id != self.steam_id || listing.app_id != self.config.app_id {
             return Err(Failure::Authentication);
         }
-        SteamListing::managed(listing, &self.context.paths()?)
+        *self.step = Step::Paths;
+        SteamListing::managed(listing, &self.context.projection(local)?)
     }
     async fn unchanged(&mut self, listing: &SteamListing) -> Result<bool, Failure> {
+        *self.step = Step::Listing;
         Ok(self.cm.listing().await? == listing.listing)
     }
     async fn fetch(
@@ -223,6 +220,7 @@ impl<C: CloudConnection> view::Remote for SteamRemote<'_, C> {
             .filter(|file| names.contains(file.name.as_str()))
             .cloned()
             .collect();
+        *self.step = Step::Download;
         self.cm
             .download_files(&files, |file, bytes| {
                 receive(&file.name, bytes).map_err(|_| CloudError::Storage)
@@ -235,6 +233,7 @@ impl<C: CloudConnection> view::Remote for SteamRemote<'_, C> {
         view: &RemoteView,
         vault: &Vault,
     ) -> Result<(), Failure> {
+        *self.step = Step::Paths;
         self.context.listing = listing.listing;
         self.context.remote = view.clone();
         self.context.refresh_bindings(vault.local())?;
@@ -247,6 +246,7 @@ impl<C: CloudConnection> view::Remote for SteamRemote<'_, C> {
         &mut self,
         change: view::Change<'_, Failure>,
     ) -> Result<view::Committed<SteamListing>, Failure> {
+        *self.step = Step::Upload;
         let mut uploads = Vec::new();
         for (name, file) in change.uploads() {
             uploads.push(CloudUpload {
@@ -265,7 +265,7 @@ impl<C: CloudConnection> view::Remote for SteamRemote<'_, C> {
             uploads,
             deletes,
         )?;
-        let paths = self.context.paths()?;
+        let projection = self.context.projection(Some(change.local()))?;
         let directory = transaction.directory().to_path_buf();
         let (context, cm) = (&mut *self.context, &mut *self.cm);
         let committed = change
@@ -275,7 +275,7 @@ impl<C: CloudConnection> view::Remote for SteamRemote<'_, C> {
                     context.transaction = Some(directory);
                     context.save()
                 },
-                async || SteamListing::managed(cm.upload(&mut transaction).await?, &paths),
+                async || SteamListing::managed(cm.upload(&mut transaction).await?, &projection),
             )
             .await?;
         self.context.transaction = None;

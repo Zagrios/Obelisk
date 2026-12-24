@@ -17,12 +17,19 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
     @State private var appeared = false
     /// The launch settings sheet of the installed Windows build, while open.
     @State private var launchSettings: LaunchSettingsModel?
+    @State private var profilePrompt: LaunchProfilePrompt?
+    @State private var offerReport = false
+    @Environment(\.reportBug) private var reportBug
+    /// Browsing the Versions sheet leaves the page's selection in place.
+    @State private var versions: GameVersionsModel?
+    @State private var versionLayout: GameVersionLayout?
+    @Namespace private var versionCovers
     @State private var isCompact = false
     @Environment(\.gameTransition) private var transition
     @Environment(\.storefrontBar) private var bar
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(PerformanceEstimates.self) private var estimates: PerformanceEstimates?
+    @Environment(CompatibilityRatings.self) private var ratings: CompatibilityRatings?
 
     /// The artwork's height below the bar it reaches under, as a library hero's.
     private static var heroHeight: CGFloat { ObeliskStyle.libraryHeroHeight }
@@ -91,12 +98,62 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         .ignoresSafeArea(.container, edges: .top)
         .onAppear {
             appeared = true
-            estimates?.refresh()
+            ratings?.refresh()
         }
         .sheet(isPresented: $achievements.isPresented) {
             GameAchievementsView(model: achievements, gameName: name, retry: model.reloadAchievements)
         }
         .sheet(item: $launchSettings) { LaunchSettingsSheet(model: $0, gameName: name) }
+        .sheet(item: $versions) { GameVersionsSheet(model: $0, gameName: name) }
+        .sheet(item: $profilePrompt) { LaunchProfileSheet(prompt: $0, gameName: name) }
+        .alert(L10n.string("ui.launch_settings.no_alternative"), isPresented: $offerReport) {
+            if let id = Model.Store.storeGameID(game.id) {
+                Button(L10n.string("ui.game.report", name)) {
+                    reportBug?(.game(store: Model.Store.storefront, id: id, name: name))
+                }
+            }
+            Button(L10n.string("ui.common.cancel"), role: .cancel) {}
+        }
+        .task(id: failedSession) {
+            guard let session = failedSession, let ratings else {
+                profilePrompt = nil
+                offerReport = false
+                return
+            }
+            let recovery = await installations.recommendation(for: game.id, session: session, ratings: ratings)
+            guard !Task.isCancelled, session == failedSession else { return }
+            switch recovery {
+            case .profile(let prompt): profilePrompt = prompt
+            case .report: offerReport = reportBug != nil
+            case nil: break
+            }
+        }
+    }
+
+    /// The rating sheet can itself report the failure. Wait until it has closed.
+    private var failedSession: String? {
+        guard ratings?.draft == nil, ratings?.browsing == nil, launchSettings == nil, versions == nil,
+              !model.achievements.isPresented else { return nil }
+        return installations.failedLaunch(for: game.id, ratings: ratings)?.id
+    }
+
+    private func showVersions() {
+        versions = GameVersionsModel(store: model, game: game)
+    }
+
+    /// The game's other installations on either platform, beside the cover.
+    @ViewBuilder
+    private func versionShelf(_ versions: ShownVersions<Model.Store>?) -> some View {
+        if let versions, versions.showsShelf {
+            GameVersionShelf(others: versions.others, namespace: versionCovers,
+                             versionName: model.versionName,
+                             cover: context.cover, isLocked: installations.activeTransferGame == versions.game,
+                             choose: { installations.chooseVersion($0.version, platform: $0.platform) },
+                             addVersion: { showVersions() })
+                .padding(.bottom, 14)
+                .opacity(isRevealed ? 1 : 0)
+                .animation(reveal(0.1), value: isRevealed)
+        }
     }
 
     private var hero: some View {
@@ -114,13 +171,18 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
     /// The cover overlapping the artwork, then its launch row and metrics
     /// beside it, below the artwork.
     private var header: some View {
-        HStack(alignment: .top, spacing: isCompact ? 20 : 28) {
-            coverView
+        let versions = ShownVersions(installations, previous: versionLayout)
+        let switchesCover = versions?.layout.exchangesCover(with: versionLayout, reduceMotion: reduceMotion) == true
+        let versionsAction: (() -> Void)? = versions.map { _ in { showVersions() } }
+        return HStack(alignment: .top, spacing: isCompact ? 20 : 28) {
+            coverView(version: versions?.coverVersion, installation: versions?.layout.main)
+                .zIndex(1)
             VStack(alignment: .leading, spacing: 0) {
-                // The part of the cover over the artwork.
+                // Leave room for the game's other installations over the artwork.
                 Color.clear.frame(height: Self.coverOverlap)
+                    .overlay(alignment: .bottomLeading) { versionShelf(versions) }
                 GameLaunchRow(metrics: metrics, note: note) {
-                    GamePageAction(installations: installations, gameName: name)
+                    GamePageAction(model: model, game: game)
                     if let id = Model.Store.storeGameID(game.id) {
                         GameReportButton(subject: .game(store: Model.Store.storefront, id: id, name: name),
                                          gameName: name)
@@ -133,6 +195,7 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
                             verify: { installations.verify(receipt) },
                             remove: { installations.uninstall(receipt) },
                             directory: receipt.directory,
+                            versions: versionsAction,
                             launchSettings: receipt.platform == .mac ? nil : {
                                 launchSettings = LaunchSettingsModel(
                                     load: { [installations] in try await installations.launchSettings(receipt) },
@@ -154,21 +217,30 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
                             removal: .download
                         )
                         .id(incomplete.id + incomplete.directory)
+                    } else if versions?.hasOffer == true {
+                        StorefrontGlassButton(systemName: "gearshape.fill", size: 15,
+                                              label: L10n.string("ui.game.download_settings_named", name),
+                                              help: L10n.string("ui.game.download_settings"),
+                                              identifier: "game-download-settings") { showVersions() }
                     }
                 }
                 .padding(.top, 18)
+                .animation(nil, value: versions?.layout.main)
                 .opacity(isRevealed ? 1 : 0)
                 .offset(y: isRevealed || reduceMotion ? 0 : 24)
                 .animation(reveal(0.07), value: isRevealed)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .animation(switchesCover ? ObeliskStyle.selectionAnimation : nil, value: versions?.layout.main)
+        .onChange(of: versions?.layout, initial: true) { _, layout in versionLayout = layout }
         .padding(.horizontal, ObeliskStyle.contentPadding)
         .padding(.top, -Self.coverOverlap)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var coverView: some View {
+    /// The cover, naming `version` when the page shows several.
+    private func coverView(version coverVersion: GameVersion?, installation: String?) -> some View {
         let shape = RoundedRectangle(cornerRadius: ObeliskStyle.coverCornerRadius, style: .continuous)
         // A cover flown from the library shows whole all along; one opened
         // from the hero rises into place with the header.
@@ -182,6 +254,13 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
                 shape.strokeBorder(.white.opacity(colorScheme == .dark ? 0.12 : 0.3), lineWidth: 1)
                     .allowsHitTesting(false)
             }
+            .overlay(alignment: .bottom) {
+                if let coverVersion {
+                    GameVersionBadge(version: coverVersion)
+                        .padding(10)
+                }
+            }
+            .modifier(VersionCoverMatch(installation: installation, namespace: versionCovers))
             .modifier(GameCoverMatch(game: AnyHashable(game.id), isPage: true))
             .frame(width: isCompact ? 150 : 190)
             .shadow(color: .black.opacity(colorScheme == .dark ? 0.5 : 0.3), radius: 24, y: 14)
@@ -210,6 +289,14 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
         gameNote(storefront: Model.Store.storefront, id: Model.Store.name(game.id), language: L10n.languageCode)
     }
 
+    private var compatibility: GameCompatibilityButton? {
+        guard let ratings, let id = Model.Store.storeGameID(game.id),
+              let selection = installations.shownSelection() else { return nil }
+        let ratedGame = RatedGame(store: Model.Store.storefront, id: id, platform: selection.platform)
+        return GameCompatibilityButton(game: ratedGame, name: name, ratings: ratings,
+                                       installation: installations.ratingInstallation(for: game.id))
+    }
+
     private var metrics: GameMetrics {
         GameMetrics(
             isInstalled: installations.selectedReceipt != nil,
@@ -220,7 +307,7 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
                 CloudIndicatorButton(presentation: $0, canSync: installations.canSyncCloud, sync: model.syncCloud)
             },
             achievements: model.achievements,
-            estimate: Model.Store.storeGameID(game.id).flatMap { estimates?.estimate(store: Model.Store.storefront, id: $0) }
+            compatibility: compatibility
         )
     }
 
@@ -242,14 +329,32 @@ struct GameDetailPage<Model: LibraryStorefront, HeroArtwork: View, Cover: View, 
 
 /// The game's Game action. It reads the action in its own body, and its button
 /// the progress, so neither redraws the page.
-private struct GamePageAction<Store: InstallationStorefront>: View {
-    let installations: GameInstallations<Store>
-    let gameName: String
+struct GamePageAction<Model: LibraryStorefront>: View {
+    let model: Model
+    let game: Model.Game
+
+    private var installations: GameInstallations<Model.Store> { model.installations }
 
     var body: some View {
         if let action = installations.selectedAction {
-            GameActionButton(action: action, gameName: gameName)
+            GameActionButton(action: action, gameName: game.title, subtitle: subtitle(for: action),
+                             buildMenu: buildMenu(for: action))
         }
+    }
+
+    /// An installation on another platform or branch leaves Download's menu available.
+    func buildMenu(for action: GameAction) -> GameBuildMenu? {
+        guard action.build != nil, let choice = installations.downloadBuildChoice else { return nil }
+        return GameBuildMenu(choice: choice, choose: installations.chooseBuild, versionName: versionName)
+    }
+
+    private func versionName(for platform: GamePlatform) -> String? {
+        let version = installations.shownVersion(of: game.id, platform: platform)
+        return model.versionName(for: version, platform: platform)
+    }
+
+    func subtitle(for action: GameAction) -> String? {
+        action.build.map { $0.label(detail: versionName(for: $0)) }
     }
 }
 

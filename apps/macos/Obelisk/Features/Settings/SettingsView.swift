@@ -1,12 +1,13 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 import UniformTypeIdentifiers
 
 /// Obelisk's settings: a hero drawn from Obelisk's icon, its prism and the
-/// stores' beams, reaching under the title bar band; then the appearance, the
-/// language, the games, the storage, the storefronts and help, each a card of rows
-/// as a game page's. The
-/// bar's backdrop and the page's title show once the hero scrolled under it.
+/// stores' beams, reaching under the title bar band; then the ways to support
+/// Obelisk, the appearance, the language, the games, the storage, the
+/// storefronts and help, each a card of rows as a game page's. The bar's
+/// backdrop and the page's title show once the hero scrolled under it.
 struct SettingsView: View {
     @Bindable var model: AppModel
     @State private var showsBackdrop = false
@@ -24,6 +25,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 0) {
                 SettingsHero(height: Self.heroHeight)
                 VStack(alignment: .leading, spacing: 34) {
+                    ObeliskCard { support }
                     GamePageSection(title: L10n.string("ui.settings.appearance")) {
                         ObeliskCard {
                             AppearancePicker(selection: $model.appearance)
@@ -46,9 +48,11 @@ struct SettingsView: View {
                         ObeliskCard {
                             automaticUpdates
                             ObeliskCardDivider()
+                            downloadSettings
+                            ObeliskCardDivider()
                             overlay
                             ObeliskCardDivider()
-                            sharePerformance
+                            ratingPrompts
                         }
                     }
                     GamePageSection(title: L10n.string("ui.settings.storage")) {
@@ -56,10 +60,11 @@ struct SettingsView: View {
                     }
                     GamePageSection(title: L10n.string("ui.settings.stores")) {
                         ObeliskCard {
-                            ForEach(LibrarySection.storefronts) { section in
-                                if section != LibrarySection.storefronts.first { ObeliskCardDivider() }
-                                SettingsStoreRow(section: section, status: status(of: section)) {
-                                    model.selection = section
+                            let slots = model.accounts.map(\.slot)
+                            ForEach(slots) { slot in
+                                if slot != slots.first { ObeliskCardDivider() }
+                                SettingsStoreRow(slot: slot, status: model.standing(of: slot)) {
+                                    model.selection = .account(slot)
                                 }
                             }
                         }
@@ -68,8 +73,23 @@ struct SettingsView: View {
                         ObeliskCard {
                             installUpdates
                             ObeliskCardDivider()
+                            betaReleases
+                            switch model.updates.returnStanding {
+                            case .ready(let release):
+                                ObeliskCardDivider()
+                                releaseReturn(release.displayVersion)
+                                    .transition(.opacity)
+                            case .unreachable(let release):
+                                ObeliskCardDivider()
+                                releaseUnreachable(release)
+                                    .transition(.opacity)
+                            case nil:
+                                EmptyView()
+                            }
+                            ObeliskCardDivider()
                             version
                         }
+                        .animation(.easeInOut(duration: 0.2), value: model.updates.returnStanding)
                     }
                     GamePageSection(title: L10n.string("ui.settings.help")) {
                         ObeliskCard {
@@ -115,6 +135,18 @@ struct SettingsView: View {
         .errorAlert(L10n.string("ui.settings.games_folder_failed"), message: Bindable(model.gamesFolder).failure)
     }
 
+    /// Opens the ways to support Obelisk, which it showed by itself once.
+    private var support: some View {
+        ObeliskRow(title: L10n.string("ui.support.title", AppIdentity.name)) {
+            SymbolTile(name: "heart.fill", colors: TileColors.red)
+        } detail: {
+            Text(L10n.string("ui.support.message", AppIdentity.name))
+        } accessory: {
+            GlassCapsuleButton(title: L10n.string("ui.support.open"), systemImage: "heart",
+                               identifier: "settings-support", action: model.support.present)
+        }
+    }
+
     /// Asks for the restart a newly chosen language waits for.
     private var languageRestart: some View {
         let language = model.language.resolved(system: AppLanguage.systemLanguages)
@@ -122,7 +154,7 @@ struct SettingsView: View {
             SymbolTile(name: "arrow.clockwise", colors: TileColors.violet)
         } detail: {
             Text(L10n.string("ui.settings.language_restart", AppIdentity.name,
-                             L10n.locale.localizedString(forLanguageCode: language) ?? AppLanguage.name(of: language)))
+                             L10n.locale.localizedString(forIdentifier: language) ?? AppLanguage.name(of: language)))
         } accessory: {
             AccentCapsuleButton(title: L10n.string("ui.settings.restart"), identifier: "settings-restart",
                                  action: { model.restart() })
@@ -143,17 +175,55 @@ struct SettingsView: View {
         }
     }
 
-    private var sharePerformance: some View {
-        ObeliskRow(title: L10n.string("ui.settings.share_performance")) {
-            SymbolTile(name: "chart.bar.fill", colors: TileColors.violet)
+    /// The downloads' own settings, in one row: the speed every store may
+    /// download at, and the unit speeds read in, which the limit follows.
+    private var downloadSettings: some View {
+        let limit = downloadSpeedLimitLabel
+        return ObeliskRow(title: L10n.string("ui.settings.downloads")) {
+            SymbolTile(name: "speedometer", colors: TileColors.blue)
         } detail: {
-            Text(L10n.string("ui.settings.share_performance_description"))
+            Text(L10n.string("ui.settings.downloads_description"))
         } accessory: {
-            Toggle(L10n.string("ui.settings.share_performance"), isOn: $model.sharesGamePerformance)
+            HStack(spacing: 10) {
+                Slider(value: Binding(
+                    get: { Double(model.downloads.speedLimitChoice) },
+                    set: { model.downloads.speedLimitChoice = Int($0.rounded()) }
+                ), in: 0...Double(model.downloads.speedUnit.speedLimits.count - 1), step: 1)
+                    .frame(width: 150)
+                    .accessibilityLabel(L10n.string("ui.settings.download_speed_limit"))
+                    .accessibilityValue(limit)
+                    .accessibilityIdentifier("settings-download-speed-limit")
+                Text(limit)
+                    .monospacedDigit()
+                    .frame(width: 90, alignment: .leading)
+                Picker(L10n.string("ui.settings.download_speed_unit"), selection: Bindable(model.downloads).speedUnit) {
+                    ForEach(DownloadSpeedUnit.allCases) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+                .accessibilityIdentifier("settings-download-speed-unit")
+            }
+        }
+    }
+
+    private var downloadSpeedLimitLabel: String {
+        let downloads = model.downloads
+        return downloads.speedLimit == 0 ? L10n.string("ui.settings.download_speed_limit_unlimited")
+            : DownloadFormatting.speed(Double(downloads.speedLimit), in: downloads.speedUnit)
+    }
+
+    private var ratingPrompts: some View {
+        ObeliskRow(title: L10n.string("ui.settings.rating_prompts")) {
+            SymbolTile(name: "star.fill", colors: TileColors.gold)
+        } detail: {
+            Text(L10n.string("ui.settings.rating_prompts_description"))
+        } accessory: {
+            Toggle(L10n.string("ui.settings.rating_prompts"), isOn: Bindable(model.ratings).promptsEnabled)
                 .toggleStyle(.switch)
                 .labelsHidden()
                 .pointerCursor()
-                .accessibilityIdentifier("settings-share-performance")
+                .accessibilityIdentifier("settings-rating-prompts")
         }
     }
 
@@ -163,12 +233,7 @@ struct SettingsView: View {
         } detail: {
             Text(L10n.string("ui.settings.overlay_description", AppIdentity.name))
         } accessory: {
-            HStack(spacing: 5) {
-                KeyCap(text: L10n.string("ui.settings.key_shift"))
-                KeyCap(text: L10n.string("ui.settings.key_tab"))
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(L10n.string("ui.settings.overlay_shortcut"))
+            OverlayShortcutRecorder(shortcut: Bindable(model.overlay).shortcut)
         }
     }
 
@@ -184,6 +249,48 @@ struct SettingsView: View {
                 .labelsHidden()
                 .pointerCursor()
                 .accessibilityIdentifier("settings-install-updates")
+        }
+    }
+
+    private var betaReleases: some View {
+        ObeliskRow(title: L10n.string("ui.settings.beta_releases")) {
+            SymbolTile(name: "flask.fill", colors: TileColors.gold)
+        } detail: {
+            Text(L10n.string("ui.settings.beta_releases_description", AppIdentity.name))
+        } accessory: {
+            Toggle(L10n.string("ui.settings.beta_releases"), isOn: Bindable(model.updates).takesBetaReleases)
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .pointerCursor()
+                .accessibilityIdentifier("settings-beta-releases")
+        }
+    }
+
+    /// The latest release Obelisk goes back to when it quits, which a restart
+    /// puts in place now.
+    private func releaseReturn(_ release: String) -> some View {
+        ObeliskRow(title: L10n.string("ui.settings.release_return_title", AppIdentity.name, release)) {
+            SymbolTile(name: "arrow.uturn.backward", colors: TileColors.gold)
+        } detail: {
+            Text(L10n.string("ui.settings.release_return", AppIdentity.name))
+        } accessory: {
+            AccentCapsuleButton(title: L10n.string("ui.settings.restart"), identifier: "settings-release-return",
+                                 action: { model.restart() })
+        }
+    }
+
+    /// The latest release Obelisk cannot put back by itself where it is,
+    /// which the player downloads and installs.
+    private func releaseUnreachable(_ release: FeedRelease) -> some View {
+        ObeliskRow(title: L10n.string("ui.settings.release_return_title", AppIdentity.name, release.displayVersion)) {
+            SymbolTile(name: "exclamationmark.triangle.fill", colors: TileColors.gold)
+        } detail: {
+            Text(L10n.string("ui.settings.release_return_unwritable", AppIdentity.name, release.displayVersion))
+        } accessory: {
+            GlassCapsuleButton(title: L10n.string("model.game.download"), systemImage: "arrow.down",
+                                identifier: "settings-release-download") {
+                NSWorkspace.shared.open(release.url)
+            }
         }
     }
 
@@ -312,38 +419,6 @@ struct SettingsView: View {
                                 identifier: "settings-show-library-folder") {
                 NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: model.libraryDirectory)
             }
-        }
-    }
-
-    /// What a storefront's row tells of its account, as Home's tile does.
-    private func status(of section: LibrarySection) -> LibraryTile.Status {
-        switch section {
-        case .steam:
-            status(of: model.steam, in: section, showsLibrary: model.steam.showsLibrary,
-                   isRestoring: model.steam.isRestoring, account: model.steam.displayName,
-                   avatarURL: model.steam.avatarURL)
-        case .epic:
-            status(of: model.epic, in: section, showsLibrary: model.epic.showsLibrary,
-                   isRestoring: model.epic.isRestoring, account: model.epic.accountName,
-                   avatarURL: model.epic.avatarURL)
-        default:
-            status(of: model.gog, in: section, showsLibrary: model.gog.showsLibrary,
-                   isRestoring: model.gog.isRestoring, account: model.gog.accountName,
-                   avatarURL: model.gog.avatarURL)
-        }
-    }
-
-    private func status<Store: LibraryStorefront>(
-        of store: Store, in section: LibrarySection, showsLibrary: Bool, isRestoring: Bool, account: String?,
-        avatarURL: URL?
-    ) -> LibraryTile.Status {
-        if showsLibrary {
-            .signedIn(account: account, avatarURL: avatarURL, games: store.library.games.count,
-                      installed: Set(store.installations.receipts.map(\.gameID)).count)
-        } else if isRestoring || model.restoringStorefronts.contains(section) {
-            .restoring
-        } else {
-            .signedOut
         }
     }
 }
@@ -580,6 +655,70 @@ private struct KeyCap: View {
     }
 }
 
+/// The overlay's shortcut as key caps. A click on them waits for the next
+/// key press, which becomes the shortcut: Escape or a click leaves it as it
+/// was, as does leaving the window; Delete brings Shift-Tab back, and a key
+/// that cannot be it only beeps.
+private struct OverlayShortcutRecorder: View {
+    @Binding var shortcut: OverlayShortcut
+    @State private var monitor: Any?
+
+    var body: some View {
+        Button {
+            if monitor == nil { record() }
+        } label: {
+            HStack(spacing: 5) {
+                if monitor == nil {
+                    ForEach(shortcut.caps, id: \.self) { KeyCap(text: $0) }
+                } else {
+                    KeyCap(text: L10n.string("ui.settings.overlay_shortcut_recording"))
+                }
+            }
+        }
+        .obeliskButtonStyle(.plain)
+        .pointerCursor()
+        .help(L10n.string("ui.settings.overlay_shortcut_help"))
+        .accessibilityLabel(L10n.string("ui.settings.overlay"))
+        .accessibilityValue(shortcut == .shiftTab ? L10n.string("ui.settings.overlay_shortcut") : shortcut.name)
+        .accessibilityHint(L10n.string("ui.settings.overlay_shortcut_help"))
+        .accessibilityIdentifier("settings-overlay-shortcut")
+        .onDisappear(perform: stop)
+        // A wait its player walked away from ends: a later key press in Obelisk is not the shortcut. Leaving
+        // Obelisk resigns its key window too.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in stop() }
+    }
+
+    private func record() {
+        let events: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown]
+        monitor = NSEvent.addLocalMonitorForEvents(matching: events) { event in
+            MainActor.assumeIsolated {
+                if event.type == .keyDown { take(event) } else { stop() }
+            }
+            // The key press, or the click that ends the wait, is the recorder's alone.
+            return nil
+        }
+    }
+
+    /// Escape and Delete alone are no shortcut, so they end the wait.
+    private func take(_ event: NSEvent) {
+        if let chosen = OverlayShortcut(event) {
+            shortcut = chosen
+        } else if [kVK_Delete, kVK_ForwardDelete].contains(Int(event.keyCode)) {
+            shortcut = .shiftTab
+        } else if Int(event.keyCode) != kVK_Escape {
+            NSSound.beep()
+            return
+        }
+        stop()
+    }
+
+    private func stop() {
+        guard let monitor else { return }
+        NSEvent.removeMonitor(monitor)
+        self.monitor = nil
+    }
+}
+
 /// The three appearances as small windows of Obelisk, the chosen one ringed in
 /// the accent color; the ring slides to a new choice.
 private struct AppearancePicker: View {
@@ -589,7 +728,7 @@ private struct AppearancePicker: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 20) {
+        BalancedRows(spacing: 20, rowSpacing: 16) {
             ForEach(AppAppearance.allCases) { option($0) }
         }
         .accessibilityElement(children: .contain)
@@ -621,7 +760,7 @@ private struct AppearancePicker: View {
                     .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? .primary : .secondary)
             }
-            // The choices share the card's width.
+            // The choices share their row's width.
             .frame(maxWidth: .infinity)
             .contentShape(.rect)
         }
@@ -644,7 +783,8 @@ private struct LanguagePicker: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 20) {
+        // One row of every flag is wider than the card.
+        BalancedRows(spacing: 20, rowSpacing: 16) {
             ForEach(AppLanguage.choices) { option($0) }
         }
         .accessibilityElement(children: .contain)
@@ -674,7 +814,7 @@ private struct LanguagePicker: View {
                     .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? .primary : .secondary)
             }
-            // The choices share the card's width, as the appearances do.
+            // The choices share their row's width, as the appearances do.
             .frame(maxWidth: .infinity)
             .contentShape(.rect)
         }
@@ -684,6 +824,57 @@ private struct LanguagePicker: View {
         .accessibilityLabel(title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("settings-language-\(language.id)")
+    }
+}
+
+/// Its views in as few rows as the width allows, the rows as even as can be:
+/// nine views that fit seven to a row make rows of five and four, not seven
+/// and two. Every column is as wide, a shorter row is centered, and views
+/// hang from the top of their row, so a name on two lines, as "Português
+/// (Brasil)", keeps its flag level with the others.
+private struct BalancedRows: Layout {
+    var spacing: CGFloat
+    var rowSpacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let available = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+        let rows = rows(width: available, subviews: subviews)
+        let width = CGFloat(rows.columns) * rows.columnWidth + CGFloat(max(rows.columns - 1, 0)) * spacing
+        let height = rows.heights.reduce(0, +) + CGFloat(max(rows.heights.count - 1, 0)) * rowSpacing
+        return CGSize(width: available ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let rows = rows(width: bounds.width, subviews: subviews)
+        var top = bounds.minY
+        for (row, height) in rows.heights.enumerated() {
+            let views = subviews[(row * rows.columns)..<min((row + 1) * rows.columns, subviews.count)]
+            let width = CGFloat(views.count) * rows.columnWidth + CGFloat(views.count - 1) * spacing
+            var leading = bounds.minX + (bounds.width - width) / 2
+            for view in views {
+                view.place(at: CGPoint(x: leading, y: top), proposal: ProposedViewSize(width: rows.columnWidth, height: height))
+                leading += rows.columnWidth + spacing
+            }
+            top += height + rowSpacing
+        }
+    }
+
+    /// How many columns, how wide, and each row's height, for this width
+    /// (none: every view in one row, each column at its minimum).
+    private func rows(width: CGFloat?, subviews: Subviews) -> (columns: Int, columnWidth: CGFloat, heights: [CGFloat]) {
+        guard !subviews.isEmpty else { return (0, 0, []) }
+        // A column is at least as wide as the widest view can shrink to.
+        let minimum = subviews.map { $0.sizeThatFits(ProposedViewSize(width: 0, height: nil)).width }.max() ?? 0
+        let fitting = width.map { max(1, Int(($0 + spacing) / (minimum + spacing))) } ?? subviews.count
+        let rowCount = (subviews.count + fitting - 1) / fitting
+        let columns = (subviews.count + rowCount - 1) / rowCount
+        let columnWidth = width.map { max(minimum, ($0 - CGFloat(columns - 1) * spacing) / CGFloat(columns)) } ?? minimum
+        let heights = stride(from: 0, to: subviews.count, by: columns).map { start in
+            subviews[start..<min(start + columns, subviews.count)]
+                .map { $0.sizeThatFits(ProposedViewSize(width: columnWidth, height: nil)).height }
+                .max() ?? 0
+        }
+        return (columns, columnWidth, heights)
     }
 }
 
@@ -832,11 +1023,13 @@ private struct DiagonalEdge: Shape {
 /// A storefront and its account, as Home's tile tells it, opening its library
 /// or its sign-in.
 private struct SettingsStoreRow: View {
-    let section: LibrarySection
-    let status: LibraryTile.Status
+    /// The account's slot, which names the row among every account's.
+    let slot: AccountSlot
+    let status: AccountStanding
     let open: () -> Void
 
-    private var name: String { section.storeName ?? section.title }
+    private var section: LibrarySection { slot.section }
+    private var name: String { section.storeTitle }
 
     var body: some View {
         ObeliskRow(title: name) {
@@ -847,7 +1040,7 @@ private struct SettingsStoreRow: View {
             accessory
         }
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("settings-store-\(section.rawValue)")
+        .accessibilityIdentifier("settings-store-\(slot.id)")
     }
 
     @ViewBuilder private var detail: some View {
@@ -861,7 +1054,7 @@ private struct SettingsStoreRow: View {
                         .foregroundStyle(.primary)
                     Text(verbatim: "·")
                 }
-                Text([L10n.string("ui.library.game_count", Int64(games)),
+                Text([section.gameCount(games),
                       installed > 0 ? L10n.string("ui.home.installed_count", Int64(installed)) : nil]
                     .compactMap { $0 }
                     .joined(separator: " · "))
@@ -883,13 +1076,13 @@ private struct SettingsStoreRow: View {
         case .signedIn:
             GlassCapsuleButton(title: L10n.string("ui.settings.open"),
                                 accessibilityLabel: L10n.string("ui.settings.open_store", name),
-                                identifier: "settings-open-\(section.rawValue)", action: open)
+                                identifier: "settings-open-\(slot.id)", action: open)
         case .restoring:
             EmptyView()
         case .signedOut:
             AccentCapsuleButton(title: L10n.string("ui.account.sign_in"),
                                  accessibilityLabel: L10n.string("ui.home.sign_in_store", name),
-                                 identifier: "settings-sign-in-\(section.rawValue)", action: open)
+                                 identifier: "settings-sign-in-\(slot.id)", action: open)
         }
     }
 }

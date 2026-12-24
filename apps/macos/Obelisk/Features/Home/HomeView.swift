@@ -19,59 +19,75 @@ struct HomeView: View {
     @State private var shelfMemory = ShelfScrollMemory()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// A storefront's game whose page Home opened.
+    /// An account's game whose page Home opened.
     private enum OpenGame {
-        case steam(SteamGame), epic(EpicGame), gog(GogGame)
+        case steam(SteamModel, SteamGame), epic(EpicModel, EpicGame), gog(GogModel, GogGame)
+        case xbox(XboxModel, XboxGame), added(AddedProgramsModel, AddedProgram)
 
         var title: String {
             switch self {
-            case let .steam(game): game.name
-            case let .epic(game): game.title
-            case let .gog(game): game.title
+            case let .steam(_, game): game.name
+            case let .epic(_, game): game.title
+            case let .gog(_, game): game.title
+            case let .xbox(_, game): game.title
+            case let .added(_, program): program.title
             }
         }
 
-        var section: LibrarySection {
+        var slot: AccountSlot {
             switch self {
-            case .steam: .steam
-            case .epic: .epic
-            case .gog: .gog
+            case let .steam(account, _): account.slot
+            case let .epic(account, _): account.slot
+            case let .gog(account, _): account.slot
+            case let .xbox(account, _): account.slot
+            case .added: AddedProgramsModel.slot
             }
         }
     }
 
-    /// The game Home opened, while its storefront still shows its page.
+    /// The game Home opened, while its account still shows its page.
     private var openGame: OpenGame? {
         guard let id = model.homeGame else { return nil }
         func opened<Game: Identifiable>(_ game: Game?) -> Game? {
             game.flatMap { "\($0.id)" == id.game ? $0 : nil }
         }
         switch id.section {
-        case .steam: return opened(model.steam.selectedGame).map(OpenGame.steam)
-        case .epic: return opened(model.epic.selectedGame).map(OpenGame.epic)
-        case .gog: return opened(model.gog.selectedGame).map(OpenGame.gog)
+        case .steam: return model.steam[id.slot].flatMap { account in opened(account.selectedGame).map { .steam(account, $0) } }
+        case .epic: return model.epic[id.slot].flatMap { account in opened(account.selectedGame).map { .epic(account, $0) } }
+        case .gog: return model.gog[id.slot].flatMap { account in opened(account.selectedGame).map { .gog(account, $0) } }
+        case .xbox: return model.xbox[id.slot].flatMap { account in opened(account.selectedGame).map { .xbox(account, $0) } }
+        case .other: return opened(model.added.selectedProgram).map { .added(model.added, $0) }
         default: return nil
         }
     }
 
-    private var showsLibrary: Bool {
-        model.steam.showsLibrary || model.epic.showsLibrary || model.gog.showsLibrary
-    }
-
     var body: some View {
         Group {
-            if showsLibrary {
+            switch model.homeContent {
+            case .libraries:
                 libraries
-            } else if model.restoringStorefronts.isEmpty {
+            case .signIn:
                 HomeSignIn(model: model)
-            } else {
+            case .restoring:
                 // Saved sessions are restoring: their libraries are on their way.
                 Color.clear
             }
         }
-        .errorAlert(L10n.string("ui.store.steam"), message: Bindable(model.steam).errorMessage)
-        .errorAlert(L10n.string("ui.store.epic"), message: Bindable(model.epic).errorMessage)
-        .errorAlert(L10n.string("ui.store.gog"), message: Bindable(model.gog).errorMessage)
+        .errorAlert(L10n.string("ui.store.steam"), message: errorMessage(of: .steam))
+        .errorAlert(L10n.string("ui.store.epic"), message: errorMessage(of: .epic))
+        .errorAlert(L10n.string("ui.store.gog"), message: errorMessage(of: .gog))
+        .errorAlert(L10n.string("ui.store.xbox"), message: errorMessage(of: .xbox))
+        .errorAlert(LibrarySection.other.title, message: Bindable(model.added).errorMessage)
+    }
+
+    /// What an account of a storefront failed with, which its alert
+    /// dismisses: the first that failed, then the next.
+    private func errorMessage(of section: LibrarySection) -> Binding<String?> {
+        Binding(get: { failed(in: section)?.errorMessage }, set: { failed(in: section)?.errorMessage = $0 })
+    }
+
+    private func failed(in section: LibrarySection) -> (any StorefrontAccount)? {
+        model.accounts(of: section)?.accounts.first { $0.errorMessage != nil }
     }
 
     private var libraries: some View {
@@ -90,8 +106,8 @@ struct HomeView: View {
         }
         // An overlay rather than a safe area bar, as a library's.
         .overlay(alignment: .top) {
-            HomeBar(model: model, bar: bar, game: openGame.map { ($0.title, $0.section) }, back: back,
-                    openLibrary: openLibrary)
+            HomeBar(model: model, bar: bar, game: openGame.map { ($0.title, $0.slot) }, back: back,
+                    openLibrary: { model.show(model.libraryTab(of: $0)) })
         }
         .environment(\.storefrontBar, bar)
         .environment(\.gameTransition, GameTransition(namespace: namespace, source: source, card: card))
@@ -100,21 +116,29 @@ struct HomeView: View {
 
     @ViewBuilder private func gamePage(_ game: OpenGame) -> some View {
         switch game {
-        case let .steam(game):
-            SteamGameDetailView(model: model.steam, game: game, context: GamePageContext(
-                heroArtwork: SteamView.heroArtwork(game), cover: SteamView.cover(game)
+        case let .steam(account, game):
+            SteamGameDetailView(model: account, game: game, context: GamePageContext(
+                heroArtwork: account.heroArtwork(game), cover: account.cover(game)
             ))
             .id(game.id)
-        case let .epic(game):
-            EpicGameDetailView(model: model.epic, game: game, context: GamePageContext(
+        case let .epic(account, game):
+            EpicGameDetailView(model: account, game: game, context: GamePageContext(
                 heroArtwork: EpicView.heroArtwork(game), cover: EpicView.cover(game)
             ))
             .id(game.id)
-        case let .gog(game):
-            GogGameDetailView(model: model.gog, game: game, context: GamePageContext(
+        case let .gog(account, game):
+            GogGameDetailView(model: account, game: game, context: GamePageContext(
                 heroArtwork: GogView.heroArtwork(game), cover: GogView.cover(game)
             ))
             .id(game.id)
+        case let .xbox(account, game):
+            XboxGameDetailView(model: account, game: game, context: GamePageContext(
+                heroArtwork: XboxView.heroArtwork(game), cover: XboxView.cover(game)
+            ))
+            .id(game.id)
+        case let .added(model, program):
+            AddedProgramPage(model: model, program: program)
+                .id(program.id)
         }
     }
 
@@ -128,23 +152,7 @@ struct HomeView: View {
     }
 
     private func back() {
-        withAnimation(ObeliskStyle.pageAnimation(reduceMotion: reduceMotion)) { closeGame() }
-    }
-
-    /// Leaves the game's page for its storefront's library.
-    private func openLibrary(_ section: LibrarySection) {
-        closeGame()
-        model.selection = section
-    }
-
-    private func closeGame() {
-        switch model.homeGame?.section {
-        case .steam: model.steam.closeGame()
-        case .epic: model.epic.closeGame()
-        case .gog: model.gog.closeGame()
-        default: break
-        }
-        model.homeGame = nil
+        withAnimation(ObeliskStyle.pageAnimation(reduceMotion: reduceMotion)) { model.closeHomeGame() }
     }
 }
 
@@ -154,10 +162,10 @@ struct HomeView: View {
 private struct HomeBar: View {
     @Bindable var model: AppModel
     let bar: StorefrontBarState
-    /// The title and storefront of the game whose page shows.
-    let game: (title: String, section: LibrarySection)?
+    /// The title and account of the game whose page shows.
+    let game: (title: String, slot: AccountSlot)?
     let back: () -> Void
-    let openLibrary: (LibrarySection) -> Void
+    let openLibrary: (AccountSlot) -> Void
 
     var body: some View {
         LibraryGlassBar(
@@ -170,24 +178,18 @@ private struct HomeBar: View {
             }
         ) {
             if let game {
-                storeButton(game.section)
+                storeButton(game.slot)
             }
         }
     }
 
-    /// The game's storefront, opening its library.
-    private func storeButton(_ section: LibrarySection) -> some View {
-        let name = section.storeName ?? section.title
+    /// The game's storefront, opening its account's library.
+    private func storeButton(_ slot: AccountSlot) -> some View {
+        let name = model.storeTitle(of: slot)
         let label = L10n.string("ui.library.store_accessibility", name)
-        return Button { openLibrary(section) } label: {
+        return Button { openLibrary(slot) } label: {
             HStack(spacing: 8) {
-                if let logo = section.logoAssetName {
-                    Image(logo)
-                        .renderingMode(.template)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 16, height: 16)
-                }
+                LibrarySectionMark(section: slot.section, size: 16)
                 Text(name)
                     .font(.system(size: 13, weight: .semibold))
             }
@@ -227,7 +229,7 @@ private struct HomePage: View {
         [GridItem(.adaptive(minimum: 160, maximum: 220), spacing: 16, alignment: .top)]
     }
 
-    /// Whether the library tiles fit in one row.
+    /// Whether the library tiles have room for three to a row.
     private static func tilesInOneRow(width: CGFloat) -> Bool {
         width >= 3 * 280 + 2 * 16
     }
@@ -242,42 +244,64 @@ private struct HomePage: View {
         _position = State(initialValue: offset > 0 ? ScrollPosition(y: offset) : ScrollPosition())
     }
 
-    /// Every library as Home shows it, in Home's order.
-    private struct Libraries {
-        let steam: HomeLibrary
-        let epic: HomeLibrary
-        let gog: HomeLibrary
-
-        var all: [HomeLibrary] { [steam, epic, gog] }
+    /// An account's library as Home shows it.
+    private struct AccountHome: Identifiable {
+        let slot: AccountSlot
+        let library: HomeLibrary
+        var id: AccountSlot { slot }
     }
 
-    private var homeLibraries: Libraries {
-        Libraries(
-            steam: model.steam.homeLibrary(in: .steam, cover: SteamView.cover, heroArtwork: SteamView.heroArtwork,
-                                           heroLogo: SteamView.heroLogo),
-            epic: model.epic.homeLibrary(in: .epic, cover: EpicView.cover, heroArtwork: EpicView.heroArtwork,
-                                         heroLogo: EpicView.heroLogo),
-            gog: model.gog.homeLibrary(in: .gog, cover: GogView.cover, heroArtwork: GogView.heroArtwork,
-                                       heroLogo: GogView.heroLogo)
-        )
+    /// Every account's library, in Home's order: the sidebar's.
+    private var homeLibraries: [AccountHome] {
+        let steam = model.steam.accounts.map { account in
+            AccountHome(slot: account.slot, library: account.homeLibrary(
+                cover: account.cover, heroArtwork: account.heroArtwork, heroLogo: account.heroLogo))
+        }
+        let epic = model.epic.accounts.map { account in
+            AccountHome(slot: account.slot, library: account.homeLibrary(
+                cover: EpicView.cover, heroArtwork: EpicView.heroArtwork, heroLogo: EpicView.heroLogo))
+        }
+        let gog = model.gog.accounts.map { account in
+            AccountHome(slot: account.slot, library: account.homeLibrary(
+                cover: GogView.cover, heroArtwork: GogView.heroArtwork, heroLogo: GogView.heroLogo))
+        }
+        let xbox = model.xbox.accounts.map { account in
+            AccountHome(slot: account.slot, library: account.homeLibrary(
+                cover: XboxView.cover, heroArtwork: XboxView.heroArtwork, heroLogo: XboxView.heroLogo))
+        }
+        // The Added programs, as the sidebar lists them, once there are any.
+        let added = model.added.programs.isEmpty ? []
+            : [AccountHome(slot: AddedProgramsModel.slot, library: model.added.homeLibrary())]
+        return steam + epic + gog + xbox + added
     }
 
     /// What every library finds for `query`, by name.
     private func homeResults(matching query: String) -> [HomeGame] {
-        LibraryOrder.merge([
-            model.steam.homeResults(matching: query, in: .steam, cover: SteamView.cover,
-                                    heroArtwork: SteamView.heroArtwork, heroLogo: SteamView.heroLogo),
-            model.epic.homeResults(matching: query, in: .epic, cover: EpicView.cover,
-                                   heroArtwork: EpicView.heroArtwork, heroLogo: EpicView.heroLogo),
-            model.gog.homeResults(matching: query, in: .gog, cover: GogView.cover,
-                                  heroArtwork: GogView.heroArtwork, heroLogo: GogView.heroLogo),
-        ], title: \.title, rank: { _ in nil })
+        let steam = model.steam.accounts.map { account in
+            account.homeResults(matching: query, cover: account.cover, heroArtwork: account.heroArtwork,
+                                heroLogo: account.heroLogo)
+        }
+        let epic = model.epic.accounts.map { account in
+            account.homeResults(matching: query, cover: EpicView.cover, heroArtwork: EpicView.heroArtwork,
+                                heroLogo: EpicView.heroLogo)
+        }
+        let gog = model.gog.accounts.map { account in
+            account.homeResults(matching: query, cover: GogView.cover, heroArtwork: GogView.heroArtwork,
+                                heroLogo: GogView.heroLogo)
+        }
+        let xbox = model.xbox.accounts.map { account in
+            account.homeResults(matching: query, cover: XboxView.cover, heroArtwork: XboxView.heroArtwork,
+                                heroLogo: XboxView.heroLogo)
+        }
+        let added = model.added.homeResults(matching: query)
+        return LibraryOrder.merge(steam + epic + gog + xbox + [added], title: \.title, rank: { _ in nil })
+            .oncePerStorefront
     }
 
     var body: some View {
         let query = model.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let libraries = query.isEmpty ? homeLibraries : nil
-        let shelves = libraries.map { HomeShelves($0.all) }
+        let shelves = libraries.map { HomeShelves($0.map(\.library)) }
         let heroGame = shelves?.hero
         let backdropOffset = heroGame == nil ? 0 : ObeliskStyle.libraryHeroHeight
         return StorefrontScrollView {
@@ -326,30 +350,27 @@ private struct HomePage: View {
     }
 
     private var hasNotices: Bool {
-        model.steam.storageWarning != nil || model.epic.storageWarning != nil || model.gog.storageWarning != nil
+        model.accounts.contains { $0.storageWarning != nil }
     }
 
     @ViewBuilder private var notices: some View {
         if hasNotices {
             VStack(alignment: .leading, spacing: 22) {
-                notice(model.steam)
-                notice(model.epic)
-                notice(model.gog)
+                ForEach(model.accounts, id: \.slot) { notice($0) }
             }
             .padding(.horizontal, ObeliskStyle.contentPadding)
         }
     }
 
-    private func notice<Model: LibraryStorefront>(_ storefront: Model) -> some View {
-        StorefrontWarningBanner(message: Bindable(storefront).storageWarning)
+    private func notice(_ account: any StorefrontAccount) -> StorefrontWarningBanner {
+        StorefrontWarningBanner(message: Binding(get: { account.storageWarning }, set: { account.storageWarning = $0 }))
     }
 
     private func hero(_ game: HomeGame) -> some View {
-        let section = game.id.section
-        return LibraryHero(
+        LibraryHero(
             title: game.title,
             details: [
-                section.logoAssetName.map { LibraryHeroDetail(logo: $0, text: section.storeName ?? section.title) },
+                storeDetail(game.id.slot),
                 game.lastPlayed.map { LibraryHeroDetail(symbol: "calendar", text: GameFormatting.lastPlayed($0)) },
                 game.playtime.map { LibraryHeroDetail(symbol: "clock", text: GameFormatting.playtime($0)) },
             ].compactMap { $0 },
@@ -362,13 +383,21 @@ private struct HomePage: View {
         }
     }
 
+    /// The game's library in the hero's details: its storefront's logo, or
+    /// the symbol of the Added programs' section.
+    private func storeDetail(_ slot: AccountSlot) -> LibraryHeroDetail {
+        let text = model.storeTitle(of: slot)
+        return slot.section.logoAssetName.map { LibraryHeroDetail(logo: $0, text: text) }
+            ?? LibraryHeroDetail(symbol: slot.section.symbol, text: text)
+    }
+
     private func card(_ game: HomeGame, on shelf: String) -> some View {
         let card = AnyHashable(Card(shelf: shelf, game: game.id))
         return LibraryCoverCard(
             title: game.title,
             accessibilityLabel: L10n.string("ui.library.game_accessibility", game.title,
                                             GameFormatting.lastPlayed(game.lastPlayed)),
-            help: [game.title, game.id.section.storeName, game.playtime.map(GameFormatting.playtime)]
+            help: [game.title, model.storeTitle(of: game.id.slot), game.playtime.map(GameFormatting.playtime)]
                 .compactMap { $0 }
                 .joined(separator: " · "),
             store: game.id.section,
@@ -380,66 +409,42 @@ private struct HomePage: View {
         }
     }
 
-    private func libraries(_ libraries: Libraries) -> some View {
+    private func libraries(_ libraries: [AccountHome]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(L10n.string("ui.library.your_libraries"))
                 .font(.system(size: 22, weight: .bold))
                 .frame(height: 36)
                 .accessibilityAddTraits(.isHeader)
-            StorefrontRows(inOneRow: tilesInOneRow) { section, _ in
-                switch section {
-                case .steam:
-                    tile(.steam, library: libraries.steam, showsLibrary: model.steam.showsLibrary,
-                         isRestoring: model.steam.isRestoring, account: model.steam.displayName,
-                         avatarURL: model.steam.avatarURL)
-                case .epic:
-                    tile(.epic, library: libraries.epic, showsLibrary: model.epic.showsLibrary,
-                         isRestoring: model.epic.isRestoring, account: model.epic.accountName,
-                         avatarURL: model.epic.avatarURL)
-                default:
-                    tile(.gog, library: libraries.gog, showsLibrary: model.gog.showsLibrary,
-                         isRestoring: model.gog.isRestoring, account: model.gog.accountName,
-                         avatarURL: model.gog.avatarURL)
-                }
+            StorefrontRows(items: libraries, inOneRow: tilesInOneRow) { account, _ in
+                LibraryTile(
+                    slot: account.slot,
+                    title: account.slot.section.storeTitle,
+                    status: model.standing(of: account.slot),
+                    covers: account.library.covers.map { $0.cover() },
+                    open: { model.selection = model.libraryTab(of: account.slot) }
+                )
             }
             .onGeometryChange(for: Bool.self, of: { Self.tilesInOneRow(width: $0.size.width) }) { tilesInOneRow = $0 }
         }
         .padding(.horizontal, ObeliskStyle.contentPadding)
     }
 
-    private func tile(_ section: LibrarySection, library: HomeLibrary, showsLibrary: Bool, isRestoring: Bool,
-                      account: String?, avatarURL: URL?) -> some View {
-        let status: LibraryTile.Status = if showsLibrary {
-            .signedIn(account: account, avatarURL: avatarURL, games: library.count, installed: library.installed.count)
-        } else if isRestoring || model.restoringStorefronts.contains(section) {
-            .restoring
-        } else {
-            .signedOut
-        }
-        return LibraryTile(
-            section: section,
-            title: section.storeName ?? section.title,
-            status: status,
-            covers: library.covers.map { $0.cover() },
-            open: { model.selection = section }
-        )
-    }
-
     /// The stores whose search Home offers for a game no library holds: those
-    /// of the storefronts signed in.
+    /// of the storefronts signed in, each as its first account signed in.
     private var stores: [StoreSearch] {
-        let steam = StoreSearch(storeID: "steam", storeTitle: L10n.string("ui.store.steam"), page: model.steam.storeSearch)
-        let epic = StoreSearch(storeID: "epic", storeTitle: L10n.string("ui.store.epic"), page: model.epic.storeSearch)
-        return [model.steam.isConnected ? steam : nil, model.epic.isConnected ? epic : nil].compactMap { $0 }
+        let steam = model.steam.accounts.first(where: \.isConnected).map {
+            StoreSearch(section: .steam, page: $0.storeSearch)
+        }
+        let epic = model.epic.accounts.first(where: \.isConnected).map {
+            StoreSearch(section: .epic, page: $0.storeSearch)
+        }
+        return [steam, epic].compactMap { $0 }
     }
 
     /// A signed-in library is still fetching its first games, so a search
     /// that finds nothing cannot tell yet.
     private var isFetching: Bool {
-        func fetching(_ storefront: some LibraryStorefront) -> Bool {
-            storefront.isLoadingGames && storefront.library.games.isEmpty
-        }
-        return fetching(model.steam) || fetching(model.epic) || fetching(model.gog)
+        model.accounts.contains { $0.isFetchingFirstGames }
     }
 
     private func results(_ games: [HomeGame]) -> some View {
@@ -468,28 +473,22 @@ private struct HomePage: View {
 }
 
 /// Home while no storefront is signed in: a sign-in page whose cards lead to
-/// each storefront's own sign-in, Steam and Epic side by side over GOG.
+/// each storefront's own sign-in, two to a row.
 private struct HomeSignIn: View {
     @Bindable var model: AppModel
 
     var body: some View {
         SignInPage(section: .home, title: L10n.string("ui.home.welcome_title", AppIdentity.name),
                    subtitle: L10n.string("ui.home.welcome_subtitle")) {
-            StorefrontRows { section, spansRow in
-                StorefrontSignInCard(section: section, isConnecting: isConnecting(section), spansRow: spansRow) {
-                    model.selection = section
+            // Signed in nowhere, each storefront's first slot takes its sign-in.
+            StorefrontRows(items: LibrarySection.storefronts.compactMap { model.accounts(of: $0)?.accounts.first?.slot }) {
+                slot, spansRow in
+                StorefrontSignInCard(section: slot.section, isConnecting: model.standing(of: slot).isBusy,
+                                     spansRow: spansRow) {
+                    model.selection = .account(slot)
                 }
             }
             .frame(maxWidth: 640)
-        }
-    }
-
-    private func isConnecting(_ section: LibrarySection) -> Bool {
-        switch section {
-        case .steam: model.steam.isRestoring || model.steam.isConnecting
-        case .epic: model.epic.isRestoring || model.epic.isConnecting
-        case .gog: model.gog.isRestoring || model.gog.isConnecting
-        default: false
         }
     }
 }

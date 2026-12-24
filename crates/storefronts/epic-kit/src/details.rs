@@ -14,7 +14,7 @@ use std::{
 use crate::{
     EpicError,
     auth::{self, Api, credential_free},
-    client::{PLATFORM, validate_identity},
+    client::{GameDetails, PLATFORM, validate_identity},
     content_manifest::Manifest,
     manifest,
 };
@@ -69,29 +69,39 @@ fn build_key(identity: [&str; 4], asset: &Asset) -> Option<BuildKey> {
 /// its download starts from.
 pub(crate) type BuildChoice = obelisk_core::build_choice::BuildChoice<BuildKey, FetchedManifest>;
 
-/// The build a game's page shows before any download, and its size: the
-/// Mac build, unless a download found that its game does not run natively
-/// and Epic has a Windows build of it. None of the build's files is read.
+/// What a game's page shows before any download: the Mac build, unless a
+/// download found that its game does not run natively and Epic has a
+/// Windows build of it, whether Epic offers both, and the size of the one
+/// shown. None of the build's files is read.
 pub(crate) async fn shown_build(
-    api: &Api,
-    access_token: &str,
-    namespace: &str,
-    catalog_item_id: &str,
-    app_name: &str,
+    game: &LiveBuilds<'_>,
     choice: &BuildChoice,
     sizes: &InstallationSizes,
-) -> Result<(Platform, Option<u64>), EpicError> {
+) -> Result<GameDetails, EpicError> {
+    let (api, namespace, catalog_item_id, app_name) = (
+        game.api,
+        game.namespace,
+        game.catalog_item_id,
+        game.app_name,
+    );
     let identity = |platform| [namespace, catalog_item_id, app_name, platform];
-    let game = LiveBuilds::new(api, access_token, namespace, catalog_item_id, app_name);
     let offered = game.builds().await?;
+    let both_builds = offered.both();
+    let versions = offered.version_names(|asset| asset.build_version.as_deref());
     let (platform, asset) = choice
-        .shown(&game, offered)
+        .shown(game, offered)
         .await
         .ok_or(EpicError::Protocol)?;
     let label = PLATFORM.name(platform);
     let mut trace = trace(namespace, catalog_item_id, app_name, label);
     let size = asset_size(api, &asset, identity(label), sizes, &mut trace).await;
-    Ok((platform, reported(&mut trace, size).ok()))
+    Ok(GameDetails {
+        platform: Some(platform),
+        both_builds,
+        installation_bytes: reported(&mut trace, size).ok(),
+        macos_version: versions.mac,
+        windows_version: versions.windows,
+    })
 }
 
 /// The size of the build `asset` describes, from its manifest, read once
@@ -243,13 +253,18 @@ fn reported<T>(
     trace: &mut diagnostic::Trace,
     result: Result<T, EpicError>,
 ) -> Result<T, EpicError> {
-    if let Err(error) = &result
-        && !matches!(error, EpicError::Cancelled | EpicError::Network)
-    {
+    if let Err(error) = &result {
+        report(trace, error);
+    }
+    result
+}
+
+/// Writes `trace` for `error`, unless it is the network's or a cancellation.
+fn report(trace: &mut diagnostic::Trace, error: &EpicError) {
+    if !matches!(error, EpicError::Cancelled | EpicError::Network) {
         trace.error = format!("{error:?}");
         diagnostic::write(trace);
     }
-    result
 }
 
 /// The game's live Mac and Windows builds; none for a platform Epic has no

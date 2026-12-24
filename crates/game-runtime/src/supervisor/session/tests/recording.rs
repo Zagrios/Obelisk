@@ -158,6 +158,7 @@ impl<const BEGIN: bool> Launch for Recorder<BEGIN> {
                     name: "fixture".into(),
                 },
                 helpers: directory.clone(),
+                status: obelisk_core::OnlineStatus::default(),
             },
             Self { directory, script },
         ))
@@ -181,31 +182,40 @@ impl<const BEGIN: bool> Launch for Recorder<BEGIN> {
         _: &Arc<Session<Recording>>,
     ) -> Result<(Target, Option<Architecture>), Failure> {
         record(&self.directory, "target");
-        Ok((
-            target(&self.directory, &self.script),
-            self.script.intel.then_some(Architecture::Intel),
-        ))
+        let mut game = target(&self.directory, &self.script);
+        let updater = self.directory.join("updater");
+        if updater.is_dir() {
+            game.installation = Some(updater);
+        }
+        Ok((game, self.script.intel.then_some(Architecture::Intel)))
     }
 
     async fn prepare_host(
         &mut self,
         _: &Arc<Session<Recording>>,
         target: &Target,
-        _: Option<Architecture>,
         _: Option<&Cloud>,
     ) -> Result<Prepared<()>, Failure> {
         record(&self.directory, "host.prepare");
         Ok(Prepared {
             host: (),
             helper: self.directory.join("helper"),
-            subcommand: "game-exec",
             environment: target.environment.clone(),
         })
     }
 
-    fn running(&self, _: &Arc<()>, _: u32) -> Box<dyn Fn(bool) + Send + Sync> {
+    fn running(&self, _: &Arc<()>, _: u32) -> crate::supervisor::session::Publish {
         let directory = self.directory.clone();
-        Box::new(move |active| record(&directory, &format!("presence:{active}")))
+        Box::new(move |shown| {
+            record(
+                &directory,
+                &crate::supervisor::session::presence_event(shown),
+            )
+        })
+    }
+
+    fn relaunch_requested(&self, _: &()) -> bool {
+        self.directory.join("requested").is_file()
     }
 
     fn stopped(&self, _: &(), _: Option<i32>) {}
@@ -273,4 +283,58 @@ impl LaunchCloud<Failure> for Cloud {
 #[test]
 fn force_quitting_ends_what_the_game_left_running_apart_from_it() {
     super::force_quitting_ends_what_the_game_left_running_apart_from_it::<Recording>();
+}
+
+#[test]
+fn one_handoff_refreshes_the_plan_without_reopening_cloud_or_presence() {
+    let run = launch::<Recording>(script("touch requested\nexit 0\n"));
+    let finished = run.until(Record::finished);
+    assert_eq!(finished.exit_code, Some(0));
+    assert_eq!(
+        run.events(),
+        [
+            "cloud.prepare",
+            "target",
+            "cloud.started",
+            "presence:online",
+            "target",
+            "presence:offline",
+            "cloud.finished:true"
+        ]
+    );
+}
+
+#[test]
+fn a_failed_updater_never_relaunches() {
+    let run = launch::<Recording>(script("touch requested\nexit 2\n"));
+    let finished = run.until(Record::finished);
+    assert_eq!(finished.exit_code, Some(2));
+    assert_eq!(run.events().iter().filter(|e| *e == "target").count(), 1);
+}
+
+#[test]
+fn quitting_an_updater_prevents_a_handoff_even_when_it_exits_successfully() {
+    let run = launch::<Recording>(script(&format!(
+        "if [ -f requested ]; then exit 7; fi\ntrap 'exit 0' TERM\ntouch requested\n{HELD}"
+    )));
+    run.until(|record| record.phase == Phase::Running);
+    run.wait_for("ran");
+    run.client.quit().expect("ask the updater to quit");
+    let finished = run.until(Record::finished);
+    assert_eq!(finished.exit_code, Some(0));
+    assert!(
+        finished
+            .played
+            .is_some_and(|played| played.ended_by_obelisk)
+    );
+    assert_eq!(run.events().iter().filter(|e| *e == "target").count(), 1);
+}
+
+#[test]
+fn force_quit_after_a_handoff_sweeps_the_games_installation() {
+    let update = "if rmdir updater 2>/dev/null; then touch requested; exit 0; fi";
+    let run = launch_without_begin::<Gated>(script(&format!("{update}\n{STRAY}")));
+    fs::create_dir(run.directory.join("updater")).expect("create the updater installation");
+    run.client.begin().expect("begin the updater");
+    force_quit_and_check_stray(&run);
 }

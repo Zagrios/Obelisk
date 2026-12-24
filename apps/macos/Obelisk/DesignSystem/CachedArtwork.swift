@@ -122,6 +122,13 @@ final class ArtworkCache {
     }()
 
     nonisolated static func download(_ request: Request) async -> CGImage? {
+        // An Added program's artwork is a file of Obelisk's library.
+        if request.url.isFileURL {
+            guard let data = try? Data(contentsOf: request.url, options: .mappedIfSafe),
+                  data.count <= 32 * 1024 * 1024
+            else { return nil }
+            return ImageDecoding.thumbnail(from: data, maxPixelSize: request.maxPixelSize)
+        }
         do {
             let (data, response) = try await session.data(for: URLRequest(url: request.url, timeoutInterval: 20))
             guard let response = response as? HTTPURLResponse,

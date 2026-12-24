@@ -5,10 +5,16 @@ import SwiftUI
 /// show, and what its buttons do.
 @MainActor
 struct HomeGame: Identifiable {
-    /// The game within its storefront's library.
+    /// The game within its account's library.
     struct ID: Hashable, Sendable {
-        let section: LibrarySection
+        let slot: AccountSlot
         let game: String
+
+        /// Its storefront's section.
+        var section: LibrarySection { slot.section }
+
+        /// The game on its storefront, whichever of its accounts lists it.
+        var onStorefront: ID { ID(slot: AccountSlot(section), game: game) }
     }
 
     /// A storefront game's wide artwork and what names the game over it.
@@ -42,14 +48,13 @@ struct HomeLibrary {
     let verified: [HomeGame]
     /// The first games of its last played order, as its tile shows them.
     let covers: [HomeGame]
-    let count: Int
 }
 
 extension HomeGame {
     /// `game` of `library`, named, dated and timed as the library knows it.
-    init<Store, Game>(_ game: Game, of library: AccountLibrary<Store, Game>, in section: LibrarySection,
+    init<Store, Game>(_ game: Game, of library: AccountLibrary<Store, Game>, in slot: AccountSlot,
                       action: GameAction, cover: @escaping () -> AnyView, hero: Hero, open: @escaping () -> Void) {
-        self.init(id: ID(section: section, game: "\(game.id)"), title: game.title,
+        self.init(id: ID(slot: slot, game: "\(game.id)"), title: game.title,
                   lastPlayed: library.lastPlayed(of: game), playtime: library.playtime(of: game),
                   action: action, cover: cover, hero: hero, open: open)
     }
@@ -66,8 +71,7 @@ extension HomeLibrary {
             recent: order.prefix { library.lastPlayed(of: $0) != nil }.prefix(HomeShelves.shelfLimit + 1).map(home),
             installed: library.games(by: .lastPlayed, filter: .installed).map(home),
             verified: order.lazy.filter { verified.contains($0.id) }.prefix(HomeShelves.shelfLimit).map(home),
-            covers: order.prefix(3).map(home),
-            count: library.games.count
+            covers: order.prefix(3).map(home)
         )
     }
 }
@@ -75,45 +79,74 @@ extension HomeLibrary {
 extension LibraryStorefront {
     /// The account's library as Home shows it, in the storefront's own artwork.
     func homeLibrary<Cover: View, Artwork: View, Logo: View>(
-        in section: LibrarySection,
         cover: @escaping (Game) -> Cover,
         heroArtwork: @escaping (Game) -> Artwork,
         heroLogo: @escaping (Game) -> Logo
     ) -> HomeLibrary {
         let actions = GameActions(installations, in: .library)
         return HomeLibrary(library) { game in
-            homeGame(game, in: section, actions: actions, cover: cover, heroArtwork: heroArtwork, heroLogo: heroLogo)
+            homeGame(game, actions: actions, cover: cover, heroArtwork: heroArtwork, heroLogo: heroLogo)
         }
     }
 
     /// The account's games whose title matches `query`, by name.
     func homeResults<Cover: View, Artwork: View, Logo: View>(
         matching query: String,
-        in section: LibrarySection,
         cover: @escaping (Game) -> Cover,
         heroArtwork: @escaping (Game) -> Artwork,
         heroLogo: @escaping (Game) -> Logo
     ) -> [HomeGame] {
         let actions = GameActions(installations, in: .library)
         return library.games(by: .name, matching: query).map { game in
-            homeGame(game, in: section, actions: actions, cover: cover, heroArtwork: heroArtwork, heroLogo: heroLogo)
+            homeGame(game, actions: actions, cover: cover, heroArtwork: heroArtwork, heroLogo: heroLogo)
         }
     }
 
     private func homeGame<Cover: View, Artwork: View, Logo: View>(
         _ game: Game,
-        in section: LibrarySection,
         actions: GameActions<Store>,
         cover: @escaping (Game) -> Cover,
         heroArtwork: @escaping (Game) -> Artwork,
         heroLogo: @escaping (Game) -> Logo
     ) -> HomeGame {
         HomeGame(
-            game, of: library, in: section,
+            game, of: library, in: slot,
             action: actions(librarySelection(game)),
             cover: { AnyView(cover(game)) },
             hero: HomeGame.Hero(artwork: { AnyView(heroArtwork(game)) }, logo: { AnyView(heroLogo(game)) }),
             open: { self.open(game) }
+        )
+    }
+}
+
+extension AddedProgramsModel {
+    /// The Added programs as Home shows them, as one more library: all of
+    /// them are on the Mac, but for an installer that installed nothing yet.
+    func homeLibrary() -> HomeLibrary {
+        let order = programs(by: .lastPlayed)
+        return HomeLibrary(
+            featured: featured.map(homeGame),
+            recent: order.prefix { $0.lastPlayed != nil }.prefix(HomeShelves.shelfLimit + 1).map(homeGame),
+            installed: order.filter(StorefrontLibraryFilter.installed.keeps).map(homeGame),
+            verified: [],
+            covers: order.prefix(3).map(homeGame)
+        )
+    }
+
+    /// The programs whose title matches `query`, by name.
+    func homeResults(matching query: String) -> [HomeGame] {
+        programs(by: .name, matching: query).map(homeGame)
+    }
+
+    private func homeGame(_ program: AddedProgram) -> HomeGame {
+        HomeGame(
+            id: HomeGame.ID(slot: Self.slot, game: program.id), title: program.title,
+            lastPlayed: program.lastPlayedDate, playtime: program.playtimeDuration,
+            action: action(for: program, in: .library),
+            cover: { AnyView(AddedCover(program: program)) },
+            hero: HomeGame.Hero(artwork: { AnyView(AddedHeroArtwork(program: program)) },
+                                logo: { AnyView(AddedHeroLogo(program: program)) }),
+            open: { [weak self] in self?.open(program) }
         )
     }
 }
@@ -147,13 +180,35 @@ struct HomeShelves {
 
     /// Merges each library's games, each in its last played order.
     private static func lastPlayedFirst(_ games: [[HomeGame]]) -> [HomeGame] {
-        LibraryOrder.merge(games, title: \.title, rank: { $0.lastPlayed?.timeIntervalSince1970 })
+        LibraryOrder.merge(games, title: \.title, rank: { $0.lastPlayed?.timeIntervalSince1970 }).oncePerStorefront
+    }
+}
+
+extension [HomeGame] {
+    /// Each game once: one that several accounts of a storefront own is
+    /// installed once for all of them, and shows for the account that played
+    /// it last, where the first of them stood.
+    var oncePerStorefront: [HomeGame] {
+        var places: [HomeGame.ID: Int] = [:]
+        var games: [HomeGame] = []
+        for game in self {
+            guard let place = places[game.id.onStorefront] else {
+                places[game.id.onStorefront] = games.count
+                games.append(game)
+                continue
+            }
+            if let played = game.lastPlayed, games[place].lastPlayed.map({ $0 < played }) ?? true {
+                games[place] = game
+            }
+        }
+        return games
     }
 }
 
 /// The games Obelisk was set up to run, as its profile table names them by
-/// their storefronts' ids: Home's Obelisk Verified shelf. Read as launches
-/// read the table, so a table a launch read again shows on the next pass.
+/// their storefronts' ids: Home's Obelisk Verified shelf. Read as Obelisk
+/// reads the table, as it starts and as a Windows game launches, so a table
+/// read again shows on the next pass.
 enum ObeliskVerified {
     /// `Store`'s games of the table.
     static func games<Store: InstallationStorefront>(of store: Store.Type) -> Set<Store.GameID> {

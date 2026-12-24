@@ -179,6 +179,12 @@ pub(crate) struct RichPresence {
 pub(crate) struct ChangeStatus {
     #[prost(uint32, optional, tag = "1")]
     pub persona_state: Option<u32>,
+    #[prost(bool, optional, tag = "5")]
+    pub persona_set_by_user: Option<bool>,
+    #[prost(bool, optional, tag = "7")]
+    pub need_persona_response: Option<bool>,
+    #[prost(bool, optional, tag = "8")]
+    pub is_client_idle: Option<bool>,
 }
 
 /// CMsgClientMMSInviteToLobby, steammessages_clientserver_mms.proto. Its
@@ -494,6 +500,9 @@ pub(crate) struct ManifestCodeRequest {
     pub depot_id: u32,
     #[prost(uint64, tag = "3")]
     pub manifest_id: u64,
+    /// The branch whose manifest it is, other than `public`.
+    #[prost(string, optional, tag = "4")]
+    pub app_branch: Option<String>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

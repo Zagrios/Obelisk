@@ -6,8 +6,9 @@ final class CloudIndicatorTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_790_000_000)
 
     private func saved(_ state: CloudSavedState, syncedAt: UInt64? = nil, gameSession: Bool = false,
-                       pendingUpload: Bool = false) -> CloudIndicator {
+                       pendingUpload: Bool = false, uploadedAt: UInt64? = nil, failure: String? = nil) -> CloudIndicator {
         CloudIndicator(state: state, gameSession: gameSession, syncedAt: syncedAt,
+                       uploadedAt: uploadedAt, failureKey: failure,
                        pendingUpload: pendingUpload, installationRemoved: false)
     }
 
@@ -23,13 +24,13 @@ final class CloudIndicatorTests: XCTestCase {
         let pending = L10n.string("ui.cloud.indicator.pending")
         let cases: [(CloudIndicator, String?, String, CloudIndicatorPresentation.Tone)] = [
             (saved(.recoveryNeeded), "exclamationmark.icloud", pending, .warning),
-            (saved(.uploadUncertain), "exclamationmark.icloud", pending, .warning),
+            (saved(.uploadUncertain), "exclamationmark.icloud", L10n.string("ui.cloud.indicator.unconfirmed"), .warning),
             (saved(.conflict), "exclamationmark.icloud", L10n.string("ui.cloud.indicator.conflict"), .warning),
             (saved(.pending, syncedAt: twoHoursAgo), "exclamationmark.icloud",
              L10n.string("ui.cloud.indicator.pending_since", lastSync), .warning),
-            (saved(.pending), "exclamationmark.icloud", pending, .warning),
+            (saved(.pending), "exclamationmark.icloud", L10n.string("ui.cloud.indicator.local"), .warning),
             (saved(.unavailable), "icloud.slash", L10n.string("ui.cloud.indicator.unavailable"), .normal),
-            (saved(.localChanges), "exclamationmark.icloud", pending, .warning),
+            (saved(.localChanges), "exclamationmark.icloud", L10n.string("ui.cloud.indicator.local"), .warning),
             (saved(.lastFailed), "exclamationmark.icloud", L10n.string("ui.cloud.indicator.failed"), .warning),
             (saved(.synced, syncedAt: twoHoursAgo), "icloud",
              L10n.string("ui.cloud.indicator.synced_at", lastSync), .normal),
@@ -43,6 +44,18 @@ final class CloudIndicatorTests: XCTestCase {
             XCTAssertEqual(presentation?.tone, tone, "case \(index)")
         }
         XCTAssertEqual(shown(nil)?.value, L10n.string("ui.cloud.indicator.never"), "No journal yet means never synced")
+    }
+
+    func testOnlyAConfirmedUploadGetsAnUploadDateAndPendingWorkKeepsItsCause() {
+        let recent = UInt64(now.timeIntervalSince1970) - 30
+        let earlier = recent - 7_200
+        let reason = "backend.steam.cloud.paths"
+        let status = shown(saved(.pending, syncedAt: recent, pendingUpload: true, uploadedAt: earlier, failure: reason))
+        let date = CloudSyncDate.text(Date(timeIntervalSince1970: TimeInterval(earlier)), now: now)
+        XCTAssertEqual(status?.details, [L10n.message(reason), L10n.string("ui.cloud.indicator.uploaded_at", date)])
+        XCTAssertEqual(shown(saved(.synced, syncedAt: recent))?.details, [])
+        XCTAssertEqual(shown(saved(.synced, syncedAt: recent, failure: reason))?.details, [])
+        XCTAssertEqual(shown(saved(.uploadUncertain, failure: reason), syncing: true)?.details, [])
     }
 
     func testLiveStatesComeFirst() {
@@ -62,6 +75,14 @@ final class CloudIndicatorTests: XCTestCase {
 
         let withoutGuard = shown(saved(.unavailable), playing: true)
         XCTAssertEqual(withoutGuard?.value, L10n.string("ui.cloud.indicator.unavailable"))
+    }
+
+    func testAGameWithoutCloudShowsNoIndicator() {
+        XCTAssertNil(shown(saved(.noCloud)))
+        XCTAssertNil(shown(saved(.noCloud), syncing: true), "Not even its launch check")
+        XCTAssertNil(shown(saved(.noCloud, gameSession: true), playing: true))
+        XCTAssertEqual(shown(saved(.noCloud, gameSession: true))?.tone, .warning,
+                       "A guard its game left behind still asks for recovery")
     }
 
     func testUninstalledGamesShowTheIndicatorOnlyWhileAnUploadIsPending() {

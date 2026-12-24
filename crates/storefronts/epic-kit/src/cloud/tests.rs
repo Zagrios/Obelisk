@@ -66,6 +66,27 @@ fn mac_rules_require_explicit_metadata_and_preserve_both_platforms() {
 }
 
 #[test]
+fn a_catalog_without_cloud_for_the_build_still_tells_what_it_says_of_one() {
+    use serde_json::json;
+    let attrs = BTreeMap::from([
+        ("CloudSaveFolder_MAC".into(), json!({"value":"{Home}/Game"})),
+        ("cloudIncludeList".into(), json!({"value":"x".repeat(500)})),
+        ("CloudEnabled".into(), json!({"value":true})),
+        ("CanRunOffline".into(), json!({"value":"true"})),
+    ]);
+    let catalog = CloudCatalog::from_attributes(&attrs, Platform::Windows).unwrap();
+    assert_eq!(catalog.rules, None);
+    assert_eq!(
+        catalog.attributes,
+        BTreeMap::from([
+            ("CloudEnabled".into(), "true".into()),
+            ("CloudSaveFolder_MAC".into(), "{Home}/Game".into()),
+            ("cloudIncludeList".into(), "x".repeat(400)),
+        ])
+    );
+}
+
+#[test]
 fn resolver_confines_roots_and_keeps_missing_installation_recoverable() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("home");
@@ -100,6 +121,67 @@ fn resolver_confines_roots_and_keeps_missing_installation_recoverable() {
         .unwrap();
     assert!(resolved.directory.ends_with("deleted/game/saves"));
     assert!(resolved.check_directory().is_ok());
+}
+
+#[test]
+fn cave_story_cloud_uses_one_literal_installation_file_on_both_sides() {
+    let temp = tempfile::tempdir().unwrap();
+    let install = temp.path().canonicalize().unwrap().join("game");
+    let windows = CloudPlatform::Windows {
+        profile: temp.path().join("prefix"),
+    };
+    let app = "1dea8a6ddb544842a58e4b5c8675ff58";
+    let rules = CloudRules::from_attributes(
+        &BTreeMap::from([
+            (
+                "CloudSaveFolder".into(),
+                serde_json::json!({"value":"{InstallDir}/"}),
+            ),
+            (
+                "CloudIncludeList".into(),
+                serde_json::json!({"value":"Profile.dat"}),
+            ),
+        ]),
+        Platform::Windows,
+    )
+    .unwrap()
+    .unwrap();
+    let resolved = rules.resolve(&windows, &install, "account", app).unwrap();
+    assert_eq!(resolved.directory, install);
+    for (name, selected) in [
+        ("Profile.dat", true),
+        ("otherProfile.dat", false),
+        ("assets/Profile.dat", false),
+        ("CaveStory+.exe", false),
+        (".obelisk-content/Profile.dat", false),
+    ] {
+        assert_eq!(resolved.accepts(name).unwrap(), selected, "{name}");
+        assert_eq!(rules.accepts(name).unwrap(), selected, "{name}");
+    }
+    assert!(
+        rules
+            .resolve(&windows, &install, "account", "other")
+            .is_err()
+    );
+    for include in [
+        vec![],
+        vec!["*.dat"],
+        vec!["Game.exe"],
+        vec!["Profile.dat", "*.dll"],
+    ] {
+        let other = CloudRules {
+            include: include.into_iter().map(str::to_owned).collect(),
+            ..rules.clone()
+        };
+        assert!(other.resolve(&windows, &install, "account", app).is_err());
+    }
+    for path in ["{InstallDir}/assets/..", "{UserDir}/", "{UserProfile}/"] {
+        let other = CloudRules {
+            cloud_save_folder: Some(path.into()),
+            ..rules.clone()
+        };
+        assert!(other.resolve(&windows, &install, "account", app).is_err());
+    }
 }
 
 #[test]

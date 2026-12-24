@@ -32,7 +32,7 @@ fn the_current_build_is_the_newest_of_the_default_branch() {
         {"build_id": "1", "branch": null, "generation": 2, "version_name": "1.1", "link": "https://a/1"},
     ]}))
     .unwrap();
-    let current = builds.current().unwrap();
+    let current = builds.of(&Version::current()).unwrap();
     assert_eq!(current.version_name, "1.2");
     assert_eq!(
         current.build_id, "2",
@@ -43,9 +43,46 @@ fn the_current_build_is_the_newest_of_the_default_branch() {
     ]}))
     .unwrap();
     assert!(
-        legacy.current().is_none(),
+        legacy.of(&Version::current()).is_none(),
         "a generation 1 build is not installed"
     );
+}
+
+#[test]
+fn a_version_names_the_newest_build_of_its_branch_or_one_past_build() {
+    let builds = || -> Builds {
+        serde_json::from_value(json!({"items": [
+            {"build_id": "5", "branch": "Next-gen", "generation": 2, "version_name": "4.04b", "link": "https://a/5",
+             "date_published": "2024-05-27T07:44:27+0000"},
+            {"build_id": "4", "branch": null, "generation": 2, "version_name": "2.31a", "link": "https://a/4"},
+            {"build_id": "3", "branch": "Next-gen", "generation": 2, "version_name": "4.03", "link": "https://a/3"},
+            {"build_id": "2", "branch": null, "generation": 2, "version_name": "2.3", "link": "https://a/2"},
+            {"build_id": "1", "branch": null, "generation": 1, "version_name": "", "link": "https://a/1"},
+        ]}))
+        .unwrap()
+    };
+    let past = |id: &str| Version {
+        branch: None,
+        build: Some(obelisk_core::version::PastBuild {
+            id: id.into(),
+            name: String::new(),
+        }),
+    };
+    assert_eq!(builds().of(&Version::current()).unwrap().build_id, "4");
+    let branch = builds().of(&Version::branch("Next-gen")).unwrap();
+    assert_eq!(branch.build_id, "5");
+    assert_eq!(
+        branch.date_published.as_deref(),
+        Some("2024-05-27T07:44:27+0000")
+    );
+    assert_eq!(builds().of(&past("2")).unwrap().version_name, "2.3");
+    assert_eq!(builds().of(&past("3")).unwrap().version_name, "4.03");
+    assert!(builds().of(&past("1")).is_none(), "a generation 1 build");
+    assert!(
+        builds().of(&past("9")).is_none(),
+        "a build GOG no longer lists"
+    );
+    assert!(builds().of(&Version::branch("beta")).is_none());
 }
 
 #[test]

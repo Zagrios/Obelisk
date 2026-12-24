@@ -1,7 +1,7 @@
 //! Asynchronous, account-scoped Steam API for Swift. Secrets cross this seam only
 //! for authentication and the macOS Keychain; they are never part of a catalog.
 use crate::{
-    GamePlatform, LibraryCache,
+    GamePlatform, LibraryCache, OfferedVersion,
     installations::Named,
     library_cache::{self, GameAchievements, LibraryAchievement, SteamLibrary},
 };
@@ -244,6 +244,27 @@ pub struct SteamGameArtwork {
     /// as Rust's for its staging branch.
     #[uniffi(default = None)]
     pub parent: Option<u32>,
+    /// What the app is when not a full game, which its cover says.
+    #[uniffi(default = None)]
+    pub kind: Option<SteamAppKind>,
+}
+/// What the library lists beside full games, as Steam types it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum SteamAppKind {
+    Demo,
+    /// A beta its name calls a playtest, as Steam's playtests are named.
+    Playtest,
+    /// Any other beta, such as an open beta or a game's beta branch.
+    Beta,
+}
+impl From<artwork::AppKind> for SteamAppKind {
+    fn from(kind: artwork::AppKind) -> Self {
+        match kind {
+            artwork::AppKind::Demo => Self::Demo,
+            artwork::AppKind::Playtest => Self::Playtest,
+            artwork::AppKind::Beta => Self::Beta,
+        }
+    }
 }
 impl From<artwork::LibraryArtwork> for SteamGameArtwork {
     fn from(
@@ -253,6 +274,7 @@ impl From<artwork::LibraryArtwork> for SteamGameArtwork {
             logo,
             header,
             parent,
+            kind,
         }: artwork::LibraryArtwork,
     ) -> Self {
         Self {
@@ -261,6 +283,7 @@ impl From<artwork::LibraryArtwork> for SteamGameArtwork {
             logo,
             header,
             parent,
+            kind: kind.map(Into::into),
         }
     }
 }
@@ -271,8 +294,15 @@ pub struct SteamGameDetails {
     /// The build the game's page shows; none when the account can install
     /// neither.
     pub platform: Option<GamePlatform>,
+    /// Whether the account can install both builds: its player then chooses
+    /// between them on the game's page.
+    #[uniffi(default = false)]
+    pub both_builds: bool,
     pub windows_bytes: u64,
     pub macos_bytes: u64,
+    /// Steam's build number for the public branch, shared by both platforms.
+    #[uniffi(default = None)]
+    pub build_id: Option<u64>,
 }
 #[derive(uniffi::Object)]
 pub struct SteamSession {
@@ -324,11 +354,13 @@ pub struct SteamProfile {
 
 #[uniffi::export(async_runtime = "tokio")]
 impl SteamSession {
-    /// Keeps every library it loads in `library`.
+    /// Keeps every library it loads in `library`, and shows the account to
+    /// its friends as `status` says.
     #[uniffi::constructor]
     pub async fn connect(
         credentials: SteamCredentials,
         library: Option<Arc<LibraryCache>>,
+        status: crate::OnlineStatus,
     ) -> Result<Arc<Self>, SteamError> {
         // Decode the routing identity before sending the token, then let Steam
         // validate its signature, expiry, revocation and account ownership.
@@ -337,11 +369,14 @@ impl SteamSession {
             return Err(auth::AuthError::Protocol.into());
         }
         let library = library.map(|library| library.steam(token.steam_id));
-        let account = AccountSession::connect(Credentials {
-            steam_id: token.steam_id,
-            account_name: token.account_name,
-            refresh_token: token.refresh_token,
-        })
+        let account = AccountSession::connect(
+            Credentials {
+                steam_id: token.steam_id,
+                account_name: token.account_name,
+                refresh_token: token.refresh_token,
+            },
+            status.into(),
+        )
         .await?;
         Ok(Arc::new(Self { account, library }))
     }
@@ -486,9 +521,46 @@ impl SteamSession {
             app_id: details.app_id,
             name: details.name,
             platform: details.platform.map(Into::into),
+            both_builds: details.both_builds,
             windows_bytes: details.windows_bytes,
             macos_bytes: details.macos_bytes,
+            build_id: details.build_id,
         })
+    }
+
+    /// The versions of the game's `platform` build the account may install
+    /// with the depots of `language`: the current one, `public`, first,
+    /// then each branch its publisher opened without a password, the last
+    /// updated first. Steam serves each branch's newest build alone.
+    pub async fn versions(
+        &self,
+        app_id: u32,
+        language: String,
+        platform: GamePlatform,
+    ) -> Result<Vec<OfferedVersion>, SteamError> {
+        let branches = self.client().branches(app_id, &language).await?;
+        let platform = obelisk_core::Platform::from(platform);
+        Ok(branches
+            .into_iter()
+            .filter_map(|offered| {
+                let size_bytes = match platform {
+                    obelisk_core::Platform::Mac => offered.macos_bytes,
+                    obelisk_core::Platform::Windows => offered.windows_bytes,
+                }?;
+                let branch = offered.branch;
+                Some(OfferedVersion {
+                    version: branch.version().into(),
+                    // Its branch names it: Steam calls its build by a number.
+                    build_name: String::new(),
+                    description: branch.description,
+                    build_id: branch.build_id.map(|id| id.to_string()),
+                    updated_at: branch
+                        .updated_at
+                        .and_then(|seconds| u64::try_from(seconds).ok()),
+                    size_bytes: Some(size_bytes),
+                })
+            })
+            .collect())
     }
 }
 

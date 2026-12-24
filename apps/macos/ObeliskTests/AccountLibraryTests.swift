@@ -123,6 +123,26 @@ final class AccountLibraryTests: XCTestCase {
         try await eventually { library.shown.map(\.appName) == ["absent", "large", "small"] }
     }
 
+    func testTheInstalledCountIsWhatTheInstalledFilterKeeps() async throws {
+        let root = try temporaryDirectory()
+        let both = epicGame("both", title: "Both", macOS: true), one = epicGame("one", title: "One")
+        let absent = epicGame("absent", title: "Absent"), delisted = epicGame("delisted", title: "Delisted")
+        let fake = FakeInstallations<EpicGames>(receipts: [
+            epicReceipt(both, platform: .windows, root: root), epicReceipt(both, platform: .mac, root: root),
+            epicReceipt(delisted, platform: .windows, root: root),
+        ])
+        let library = epicLibrary(root: root, installations: fake)
+        XCTAssertEqual(library.installedCount, 0, "No game is listed yet")
+
+        library.show([both, one, absent])
+        XCTAssertEqual(library.installedCount, 1, "A game installed for two platforms counts once, an unlisted one never")
+        XCTAssertEqual(library.installedCount, library.games(by: .lastPlayed, filter: .installed).count)
+
+        fake.publish { $0.receipts.append(self.epicReceipt(one, platform: .windows, root: root)) }
+        try await eventually { library.installedCount == 2 }
+        XCTAssertEqual(library.installedCount, library.games(by: .lastPlayed, filter: .installed).count)
+    }
+
     // MARK: Facts
 
     func testLastPlayedIsTheLaterOfTheStorefrontAndThisAccountsLaunch() throws {
@@ -231,6 +251,25 @@ final class AccountLibraryTests: XCTestCase {
         XCTAssertFalse(dropped.isCached)
         XCTAssertTrue(dropped.games.isEmpty)
         XCTAssertFalse(dropped.dropCache())
+    }
+
+    func testTheInstallationsAreToldTheGamesTheLibraryLists() throws {
+        let root = try temporaryDirectory()
+        let fake = FakeInstallations<SteamGames>()
+        let library = steamLibrary(root: root, installations: fake)
+        let told = {
+            fake.calls.compactMap { call -> [UInt32]? in
+                if case let .lists(games) = call { games } else { nil }
+            }
+        }
+        XCTAssertEqual(told(), [[]])
+
+        library.showCache(of: 42) { _ in [CachedLibraryGame(game: self.steamGame(1, "Older"), values: [:])] }
+        library.connect(42)
+        library.show([steamGame(1, "Older"), steamGame(2, "Newer")])
+        library.show([steamGame(1, "Older"), steamGame(2, "Newer")])
+        XCTAssertEqual(told(), [[], [1], [1, 2]],
+                       "A game another account of the storefront installed shows installed once the library lists it")
     }
 
     func testForgetClearsGamesFactsSearchAndFilterButKeepsTheSort() throws {
@@ -382,7 +421,7 @@ final class AccountLibraryTests: XCTestCase {
         library.sort = .name
         library.filter = .played
         XCTAssertNotNil(library.pendingMetadata)
-        await failing.fail(EpicError.Network)
+        await failing.fail(WebAccountError.Network)
         try await eventually { library.missingMetadata != nil }
         XCTAssertNil(library.pendingMetadata)
         XCTAssertEqual(ended.loads, ["failing"], "A failed load still ends")
@@ -418,7 +457,7 @@ final class AccountLibraryTests: XCTestCase {
         let count = await reads.count
         XCTAssertEqual(count, 1, "A load already running is not asked again")
 
-        library.load(.dateAdded) { await reads.add(); throw EpicError.Network }
+        library.load(.dateAdded) { await reads.add(); throw WebAccountError.Network }
         try await eventually { await reads.count == 2 }
         await drainMainQueue(times: 3)
         XCTAssertEqual(library.value(of: portal, for: .dateAdded), 1_300_000_000, "A failure keeps what showed")

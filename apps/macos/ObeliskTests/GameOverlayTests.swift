@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
+import notify
 @testable import Obelisk
 
 final class GameOverlayTests: XCTestCase {
@@ -9,6 +10,123 @@ final class GameOverlayTests: XCTestCase {
                                                    executable: URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder"))
     private static let obelisk = OverlayApplication(pid: ProcessInfo.processInfo.processIdentifier,
                                                     bundleIdentifier: "com.zagrios.obelisk")
+
+    @MainActor
+    func testAKeyPressChoosesTheShortcutUnlessItsGameWouldLoseAKeyAlone() throws {
+        func pressed(_ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags, _ characters: String) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
+                context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false,
+                keyCode: keyCode
+            ))
+        }
+        XCTAssertNil(OverlayShortcut(try pressed(48, [], "\t")), "Tab alone")
+        XCTAssertNil(OverlayShortcut(try pressed(46, [], "m")), "A letter alone")
+        XCTAssertEqual(OverlayShortcut(try pressed(48, .shift, "\t")), .shiftTab)
+        XCTAssertEqual(OverlayShortcut(try pressed(48, .option, "\t"))?.name, "⌥⇥")
+        XCTAssertEqual(OverlayShortcut(try pressed(100, [], "\u{F70B}"))?.name, "F8", "A function key alone")
+        let controlShiftReturn = try XCTUnwrap(OverlayShortcut(try pressed(36, [.control, .shift], "\r")))
+        XCTAssertEqual(controlShiftReturn.name, "⌃⇧↩")
+        XCTAssertEqual(controlShiftReturn.caps, ["⌃", L10n.string("ui.settings.key_shift"), "↩"])
+        // A letter reads as its key cap on the Mac's own layout: M on QWERTY, a comma on AZERTY.
+        let controlM = try pressed(46, .control, "m")
+        XCTAssertEqual(OverlayShortcut(controlM)?.key, controlM.characters(byApplyingModifiers: [])?.uppercased())
+
+        // The open overlay tells its own shortcut among the keys it gets.
+        XCTAssertTrue(OverlayShortcut.shiftTab.isPressed(by: try pressed(48, .shift, "\t")))
+        XCTAssertFalse(OverlayShortcut.shiftTab.isPressed(by: try pressed(48, [], "\t")), "Tab alone")
+        XCTAssertFalse(OverlayShortcut.shiftTab.isPressed(by: try pressed(48, [.shift, .option], "\t")))
+        XCTAssertTrue(controlShiftReturn.isPressed(by: try pressed(36, [.control, .shift], "\r")))
+    }
+
+    @MainActor
+    func testTheCoverTellsVoilesDriversWhichGameTheOverlayIsOver() async throws {
+        let name = "com.zagrios.obelisk.tests.overlay.\(UUID().uuidString)"
+        var token: Int32 = NOTIFY_TOKEN_INVALID
+        XCTAssertEqual(notify_register_check(name, &token), UInt32(NOTIFY_STATUS_OK))
+        defer { notify_cancel(token) }
+        func state() -> UInt64 {
+            var value: UInt64 = 0
+            notify_get_state(token, &value)
+            return value
+        }
+        // A check tells of the posts since the one before it.
+        var heard = false
+        func posted() -> Bool {
+            var check: Int32 = 0
+            notify_check(token, &check)
+            heard = heard || check != 0
+            return heard
+        }
+        let obelisk = UInt64(ProcessInfo.processInfo.processIdentifier) << 32
+
+        var cover: OverlayCover? = OverlayCover(name: name)
+        XCTAssertEqual(state(), obelisk, "Obelisk runs, its overlay over no game")
+        cover?.cover(4_242)
+        XCTAssertEqual(state(), obelisk | 4_242)
+        _ = posted() // The first check always tells of one.
+        heard = false
+        cover?.cover(nil)
+        XCTAssertEqual(state(), obelisk)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertFalse(posted(), "A game that comes back in front is told nothing")
+
+        cover?.cover(4_242)
+        cover?.leaveBehind()
+        XCTAssertEqual(state(), obelisk)
+        try await eventually { posted() }
+        cover = nil
+        XCTAssertEqual(state(), 0, "No Obelisk to show an overlay")
+    }
+
+    @MainActor
+    func testThePanelTakesTheKeyboardWithoutObeliskBeingTheActiveApp() {
+        // macOS keeps a game that captured the displays in front: only a
+        // panel of this kind gets the keys over it.
+        let panel = GameOverlayPanel(overlay: OverlayFixture().overlay)
+        XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
+        XCTAssertTrue(panel.canBecomeKey)
+    }
+
+    @MainActor
+    func testThePlayersShortcutReplacesShiftTabAndIsKept() async throws {
+        let fixture = OverlayFixture()
+        let overlay = fixture.overlay
+        XCTAssertEqual(overlay.shortcut, .shiftTab)
+        XCTAssertEqual(overlay.hint("ui.overlay.closeHint", chosen: "ui.overlay.closeHint_keys"),
+                       L10n.string("ui.overlay.closeHint"))
+        fixture.frontmost = Self.game
+        fixture.steamSessions.fake.show(.steam(appID: 620, id: "portal"))
+        try await eventually { overlay.session != nil && fixture.hotKey.isRegistered }
+        XCTAssertEqual(fixture.hotKey.shortcut, .shiftTab)
+
+        // Chosen while the game is in front, the new keys take the hot key at once.
+        let optionTab = OverlayShortcut(keyCode: 48, modifiers: 0x0800, key: "⇥")
+        overlay.shortcut = optionTab
+        XCTAssertEqual(fixture.hotKey.shortcut, optionTab)
+        XCTAssertEqual(OverlayShortcut(defaults: fixture.defaults), optionTab)
+        XCTAssertEqual(overlay.hint("ui.overlay.closeHint", chosen: "ui.overlay.closeHint_keys"),
+                       L10n.string("ui.overlay.closeHint_keys", "⌥⇥"))
+        fixture.hotKey.press()
+        XCTAssertTrue(overlay.isPresented)
+        fixture.hotKey.press()
+        XCTAssertFalse(overlay.isPresented)
+
+        // Voile's Wine only tells of Shift-Tab, which no longer opens the overlay.
+        overlay.overlayKeyPressed(in: Self.game)
+        XCTAssertFalse(overlay.isPresented)
+    }
+
+    @MainActor
+    func testTheShortcutIsKeptFromOneLaunchToTheNextAndShiftTabAsNoChoice() {
+        let defaults = isolatedDefaults()
+        XCTAssertEqual(OverlayShortcut(defaults: defaults), .shiftTab)
+        let controlF8 = OverlayShortcut(keyCode: 100, modifiers: 0x1000, key: "F8")
+        controlF8.save(in: defaults)
+        XCTAssertEqual(OverlayShortcut(defaults: defaults), controlF8)
+        OverlayShortcut.shiftTab.save(in: defaults)
+        XCTAssertNil(defaults.object(forKey: "overlay.shortcut"))
+    }
 
     @MainActor
     func testTheOverlayShowsOnlyOverARunningGameAndGivesItsFocusBack() async throws {
@@ -148,6 +266,34 @@ final class GameOverlayTests: XCTestCase {
         XCTAssertFalse(fixture.hotKey.isRegistered)
     }
 
+    /// An Xbox game runs in Voile's Wine, as every Windows game does: the
+    /// overlay is its own while it runs.
+    @MainActor
+    func testAnXboxGameInVoilesWineTakesTheOverlay() async throws {
+        let fixture = OverlayFixture()
+        let overlay = fixture.overlay
+        let wine = OverlayApplication(pid: 4_444, executable: fixture.voile.appending(path: "current/bin/wine"))
+        fixture.frontmost = wine
+        fixture.xboxSessions.fake.show(GameSessionState(
+            id: "xbox", game: .xbox(accountId: "2535428504476914", productId: "BQVQTL3PCH05"), phase: .running,
+            reconnecting: false, cloud: .idle, host: nil, observed: true, runtimeInstall: nil))
+        try await eventually { overlay.session?.game == .xbox("BQVQTL3PCH05") }
+        XCTAssertTrue(fixture.hotKey.isRegistered)
+        XCTAssertNil(overlay.friends, "Xbox shows no friends yet")
+        XCTAssertNil(overlay.chat)
+
+        fixture.hotKey.press()
+        XCTAssertTrue(overlay.isPresented)
+        XCTAssertEqual(fixture.presenter.shown, [wine], "Over the game's screen")
+        XCTAssertTrue(overlay.present(.achievements))
+        XCTAssertEqual(overlay.achievements?.storeID, "xbox")
+
+        fixture.xboxSessions.fake.show(nil)
+        try await eventually { overlay.session == nil }
+        XCTAssertFalse(overlay.isPresented)
+        XCTAssertFalse(fixture.hotKey.isRegistered)
+    }
+
     @MainActor
     func testEachEnginesGameIsToldApartFromOtherApps() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "ObeliskOverlay-\(UUID().uuidString)")
@@ -166,6 +312,11 @@ final class GameOverlayTests: XCTestCase {
 
         XCTAssertTrue(match.contains(app(nil, bundle: "com.zagrios.obelisk.game.thronefall")), "The Linux engine's wsd")
         XCTAssertTrue(match.contains(app(voile.appending(path: "26.3.0-12/bin/wine"))), "Rosetta Wine")
+        let bundle = root.appending(path: "Prefixes/steam-620-windows/obelisk-game.app/Contents/MacOS/wine")
+        XCTAssertTrue(match.contains(app(bundle, bundle: "com.zagrios.obelisk.rosetta.steam-620-windows")),
+                      "Rosetta Wine's game bundle, its loader copied into the prefix")
+        XCTAssertFalse(match.contains(app(bundle, bundle: "com.zagrios.obelisk.rosetta-helper")),
+                       "A similar bundle name is not a game")
         XCTAssertTrue(match.contains(app(development.appending(path: "bin/wine"))), "A linked development runtime")
         XCTAssertTrue(match.contains(app(game.appending(path: "Thronefall.app/Contents/MacOS/Thronefall"))), "A Mac game")
         XCTAssertFalse(match.contains(app(nil, bundle: "com.zagrios.obelisk")), "Obelisk itself")
@@ -266,7 +417,10 @@ final class OverlayFixture {
     let steamSessions: SteamGameSessions
     let epicSessions = EpicGameSessions()
     let gogSessions = GogGameSessions()
+    let xboxSessions = XboxGameSessions()
     let voile: URL
+    /// The test's own, where the overlay keeps its shortcut.
+    let defaults = isolatedDefaults()
     /// The application in front, as the overlay asks.
     var frontmost: OverlayApplication? {
         get { front.application }
@@ -290,9 +444,11 @@ final class OverlayFixture {
         self.front = front
         presenter.showsPanel = showsPanel
         app = AppModel(
-            directory: directory, steam: steam,
-            epic: EpicModel(directory: directory, keychain: MemoryStore<EpicCredentials>(nil), gameSessions: epicSessions),
-            gog: GogModel(directory: directory, keychain: MemoryStore<GogCredentials>(nil), gameSessions: gogSessions),
+            directory: directory, defaults: defaults, steam: steam,
+            epic: EpicModel(directory: directory, keychain: MemoryStore<WebAccountCredentials>(nil), gameSessions: epicSessions),
+            gog: GogModel(directory: directory, keychain: MemoryStore<WebAccountCredentials>(nil), gameSessions: gogSessions),
+            xbox: XboxModel(directory: directory, keychain: MemoryStore<WebAccountCredentials>(nil),
+                            gameSessions: xboxSessions),
             overlay: GameOverlayEnvironment(hotKey: hotKey, presenter: presenter, toaster: toaster,
                                             frontmost: { front.application }, voile: voile.path,
                                             observesActivations: false)
@@ -303,16 +459,20 @@ final class OverlayFixture {
 @MainActor
 final class RecordingOverlayHotKey: OverlayHotKey {
     private(set) var isRegistered = false
+    /// The keys it holds while it is registered.
+    private(set) var shortcut: OverlayShortcut?
     private var action: (@MainActor () -> Void)?
 
-    func register(_ action: @escaping @MainActor () -> Void) {
+    func register(_ shortcut: OverlayShortcut, _ action: @escaping @MainActor () -> Void) {
         guard !isRegistered else { return }
         isRegistered = true
+        self.shortcut = shortcut
         self.action = action
     }
 
     func unregister() {
         isRegistered = false
+        shortcut = nil
         action = nil
     }
 

@@ -5,12 +5,15 @@ use super::fake::{Call, FakeCloud};
 use super::remote::EpicListing;
 use super::store::Pending;
 use super::*;
-use crate::cloud::record::tests::record_suite;
+use crate::Locations;
+use crate::cloud::saves::{self, tests::saves_suite};
 use crate::cloud::sync::{
     Work,
-    tests::{Harness, cloud_suite, synced},
+    tests::{self as cloud_tests, Harness, cloud_suite, synced},
 };
 use crate::cloud::view::{Listing as _, Views};
+use crate::epic::content::Content;
+use crate::installations::Receipt;
 use crate::supervisor::client::no_other_session;
 use cloud_vault::{AccountIdentity, StoreScope};
 use std::{
@@ -35,11 +38,14 @@ pub(crate) struct EpicGame {
     pub config: Configuration,
     pub cloud: Arc<FakeCloud>,
     pub control: Arc<Control>,
+    /// The account's installations, as they reach the same Epic Cloud.
+    saves: Content<FakeCloud>,
 }
 
 impl Harness for EpicGame {
     type Store = Adapter<FakeCloud>;
-    const NO_RULES: UnavailableReason = UnavailableReason::Unsupported;
+    type Saves = Content<FakeCloud>;
+    const NO_RULES: UnavailableReason = UnavailableReason::NoCloud;
 
     fn game() -> Self {
         let temporary = tempfile::tempdir().unwrap();
@@ -66,9 +72,24 @@ impl Harness for EpicGame {
         ] {
             fs::create_dir_all(directory).unwrap();
         }
+        let cloud = FakeCloud::new(ACCOUNT, Some(rules()));
+        let bundle = Path::new("/Applications/Obelisk.app");
+        let locations = Locations {
+            cloud_archive: config.root.clone(),
+            epic_sessions: config.session_directory.clone(),
+            helper: config.helper.clone(),
+            ..Locations::new(&root, bundle, &config.home)
+        };
         Self {
+            saves: Content::new(
+                Arc::clone(&cloud),
+                Arc::new(|| {}),
+                ACCOUNT.into(),
+                config.language.clone(),
+                locations,
+            ),
             control: Arc::new(Control::new(|_| {})),
-            cloud: FakeCloud::new(ACCOUNT, Some(rules())),
+            cloud,
             config,
             _temporary: temporary,
         }
@@ -128,12 +149,37 @@ impl Harness for EpicGame {
         self.config.prefix = Some(prefix.to_owned());
         fs::create_dir_all(Harness::save(self).parent().unwrap()).unwrap();
     }
-    async fn archive(&self) -> Result<()> {
-        archive_with(self.config.clone(), self.cloud.as_ref()).await
+    /// Rules with a folder in the Windows profile only: Epic keeps nothing
+    /// of a Mac build.
+    fn set_rules_of_another_build(&self) {
+        self.cloud.set_rules(Some(CloudRules {
+            cloud_save_folder_mac: None,
+            ..rules()
+        }));
     }
-    async fn maintain(&self, alive: &SessionAlive<'_>) -> Result<()> {
-        let control = Arc::clone(&self.control);
-        maintain_with(self.config.clone(), Arc::clone(&self.cloud), control, alive).await
+    fn saves(&self) -> &Content<FakeCloud> {
+        &self.saves
+    }
+    fn library_game(&self) -> Store {
+        Store {
+            namespace: self.config.namespace.clone(),
+            app_name: self.config.app_name.clone(),
+        }
+    }
+    fn receipt(&self) -> Receipt<Epic> {
+        Receipt {
+            product: Product {
+                namespace: self.config.namespace.clone(),
+                catalog_item_id: self.config.catalog_item_id.clone(),
+                app_name: self.config.app_name.clone(),
+            },
+            name: self.config.title.clone(),
+            directory: self.config.install.to_string_lossy().into_owned(),
+            platform: self.config.platform,
+            total_bytes: 100,
+            needs_verification: false,
+            version: Default::default(),
+        }
     }
     fn configuration(&self) -> Configuration {
         self.config.clone()
@@ -154,7 +200,7 @@ impl Harness for EpicGame {
 
 mod suite {
     super::cloud_suite!(super::EpicGame);
-    super::record_suite!(super::EpicGame);
+    super::saves_suite!(super::EpicGame);
 }
 
 fn fixture() -> (tempfile::TempDir, Vault, Context) {
@@ -281,6 +327,81 @@ async fn a_cloud_that_changes_during_a_read_refuses_the_view_as_a_conflict() {
 }
 
 #[tokio::test]
+async fn cave_story_cloud_restores_and_publishes_only_the_profile_at_the_root() {
+    let mut game = EpicGame::game();
+    game.config.app_name = "1dea8a6ddb544842a58e4b5c8675ff58".into();
+    game.run_in(&game.config.home.join("prefix"));
+    game.cloud.set_rules(Some(CloudRules {
+        cloud_save_folder: Some("{InstallDir}/".into()),
+        cloud_save_folder_mac: None,
+        include: vec!["Profile.dat".into()],
+        exclude: Vec::new(),
+    }));
+    let install = &game.config.install;
+    let save = install.join("Profile.dat");
+    fs::create_dir(install.join("assets")).unwrap();
+    fs::write(install.join("assets/Profile.dat"), b"local data").unwrap();
+    fs::write(install.join("Game.exe"), b"program").unwrap();
+    std::os::unix::fs::symlink(&game.config.home, install.join("other")).unwrap();
+    game.cloud.publish(&[
+        ("Profile.dat", b"save"),
+        ("assets/Profile.dat", b"other platform"),
+    ]);
+    let mut sync = game.open();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        sync.prepare(&no_other_session),
+    )
+    .await
+    .expect("no unsupported Cloud prompt")
+    .unwrap();
+    assert_eq!(fs::read(&save).unwrap(), b"save");
+    assert_eq!(
+        fs::read(install.join("assets/Profile.dat")).unwrap(),
+        b"local data"
+    );
+    sync.started().unwrap();
+    fs::write(&save, b"played").unwrap();
+    sync.finished(true).await;
+    assert_eq!(
+        game.cloud.files(),
+        BTreeMap::from([
+            ("Profile.dat".into(), b"played".to_vec()),
+            ("assets/Profile.dat".into(), b"other platform".to_vec()),
+        ])
+    );
+    assert_eq!(fs::read(install.join("Game.exe")).unwrap(), b"program");
+}
+
+#[test]
+fn cave_story_cloud_rejects_a_link_or_an_archived_name_outside_its_selection() {
+    let (_temporary, vault, mut context) = fixture();
+    context.config.app_name = "1dea8a6ddb544842a58e4b5c8675ff58".into();
+    context.config.platform = Platform::Windows;
+    context.config.prefix = Some(context.config.home.join("prefix"));
+    context.rules = CloudRules {
+        cloud_save_folder: Some("{InstallDir}/".into()),
+        cloud_save_folder_mac: None,
+        include: vec!["Profile.dat".into()],
+        exclude: Vec::new(),
+    };
+    let extra = staged(&vault, "Game.exe", b"foreign");
+    assert!(store::bindings(&context, &vault, Some(&extra), true).is_err());
+    let outside = context.config.home.join("unrelated");
+    fs::write(&outside, "unchanged").unwrap();
+    let save = context.config.install.join("Profile.dat");
+    for link in [
+        std::os::unix::fs::symlink::<&PathBuf, &PathBuf>,
+        fs::hard_link,
+    ] {
+        link(&outside, &save).unwrap();
+        assert!(store::bindings(&context, &vault, None, true).is_err());
+        fs::remove_file(&save).unwrap();
+    }
+    assert_eq!(fs::read(&outside).unwrap(), b"unchanged");
+}
+
+#[tokio::test]
 async fn unmanaged_cloud_files_are_read_with_the_view_and_republished() {
     let game = EpicGame::game();
     fs::write(Harness::save(&game), b"progress").unwrap();
@@ -304,6 +425,30 @@ async fn unmanaged_cloud_files_are_read_with_the_view_and_republished() {
     );
     // The exit sync read them again under its own listing.
     assert_eq!(game.cloud.fetched()[first.len()..], ["settings.ini"]);
+}
+
+#[tokio::test]
+async fn a_game_without_cloud_notes_why_in_its_diagnostics_until_it_has_one() {
+    let game = EpicGame::game();
+    let note = cloud_note(&game.config);
+    game.cloud.set_rules(None);
+    let _ = game.open().prepare(&no_other_session).await;
+    let written = fs::read_to_string(&note).unwrap();
+    assert!(
+        written.starts_with(
+            "Epic Cloud is unavailable for game (namespace): the catalog names no Cloud save \
+             folder for this build.\n"
+        ),
+        "{written}"
+    );
+    assert!(
+        written.ends_with("Catalog attributes naming a Cloud:\n  none\n"),
+        "{written}"
+    );
+
+    game.cloud.set_rules(Some(rules()));
+    game.open().prepare(&no_other_session).await.unwrap();
+    assert!(!note.exists());
 }
 
 #[tokio::test]
@@ -419,8 +564,128 @@ fn an_epic_cloud_record_keeps_epic_s_spelling() {
     assert_eq!(written["config"]["platform"], "Windows");
 }
 
+#[tokio::test]
+async fn maintenance_of_an_uninstalled_game_without_a_record_cannot_sync() {
+    let game = EpicGame::game();
+    fs::remove_dir_all(&game.config.install).unwrap();
+
+    let refused = cloud_tests::maintain(&game).await;
+
+    assert_eq!(
+        refused,
+        Err(cloud_tests::player_sees::<EpicGame>(Error::Failed))
+    );
+}
+
+#[tokio::test]
+async fn an_uninstall_archives_under_the_rules_its_record_saved_whatever_epic_gives_now() {
+    // Since the build last synced, Epic dropped the game's Cloud rules, or
+    // left a folder for its other build only.
+    let other_build = CloudRules {
+        cloud_save_folder_mac: None,
+        ..rules()
+    };
+    for now in [None, Some(other_build)] {
+        let game = EpicGame::game();
+        synced(&game, b"progress").await;
+        fs::write(Harness::save(&game), b"played since").unwrap();
+        game.cloud.set_rules(now);
+
+        cloud_tests::archive(&game).await.unwrap();
+
+        let vault = cloud_tests::vault(&game);
+        let archived = vault.local().unwrap();
+        assert_eq!(
+            vault.read_content(&archived.0["slot.sav"]).unwrap(),
+            b"played since"
+        );
+        assert!(cloud_tests::work(&game).unwrap().installation_removed);
+    }
+}
+
+#[tokio::test]
+async fn an_uninstall_of_a_build_its_saved_rules_name_no_folder_of_fences_what_the_other_build_archived()
+ {
+    let mut game = EpicGame::game();
+    game.set_rules_of_another_build();
+    let prefix = game.config.root.with_file_name("Prefixes/game");
+    game.run_in(&prefix);
+    synced(&game, b"progress").await;
+    // The same game's Mac build, whose saves Epic keeps none of: the rules
+    // its record saved name a folder in the Windows profile only.
+    game.config.platform = Platform::Mac;
+    game.config.prefix = None;
+
+    cloud_tests::archive(&game).await.unwrap();
+    assert!(
+        cloud_tests::work(&game).unwrap().installation_removed,
+        "the fence goes up before any file goes"
+    );
+    fs::remove_dir_all(&game.config.install).unwrap();
+    cloud_tests::record_removal(&game).await.unwrap();
+
+    let saved = Context::load(&game.config, ACCOUNT).unwrap().unwrap();
+    assert_eq!(saved.config.prefix.as_deref(), Some(prefix.as_path()));
+    assert_eq!(
+        cloud_tests::work(&game),
+        Some(Work {
+            pending: None,
+            installation_removed: true,
+        })
+    );
+    // A save the Windows build misses afterwards is restored from the
+    // archive, never sent as deleted.
+    game.run_in(&prefix);
+    fs::create_dir_all(&game.config.install).unwrap();
+    fs::remove_file(Harness::save(&game)).unwrap();
+
+    game.open().prepare(&no_other_session).await.unwrap();
+
+    assert_eq!(fs::read(Harness::save(&game)).unwrap(), b"progress");
+    assert_eq!(Harness::cloud(&game).unwrap(), b"progress");
+    assert_eq!(game.cloud.uploads(), 0);
+    assert!(!cloud_tests::work(&game).unwrap().installation_removed);
+}
+
+#[tokio::test]
+async fn an_uninstall_is_refused_when_obelisk_holds_saves_of_a_game_without_cloud_rules_or_a_record()
+ {
+    let game = EpicGame::game();
+    synced(&game, b"progress").await;
+    // The archive still holds the game's saves, and their record is gone.
+    fs::remove_file(Context::path(&game.config, ACCOUNT).unwrap()).unwrap();
+    game.cloud.set_rules(None);
+
+    let refused = cloud_tests::archive(&game).await.unwrap_err();
+
+    assert_eq!(
+        refused,
+        cloud_tests::player_sees::<EpicGame>(Error::Unsupported)
+    );
+    assert_eq!(cloud_tests::work(&game), None, "no record is made");
+    assert_eq!(fs::read(Harness::save(&game)).unwrap(), b"progress");
+}
+
+#[tokio::test]
+async fn cloud_still_asks_to_reconnect_when_the_account_changed() {
+    let mut game = EpicGame::game();
+    game.cloud = FakeCloud::new("fedcba9876543210fedcba9876543210", Some(rules()));
+    let failure = game.open().maintain(&no_other_session).await.unwrap_err();
+    assert_eq!(failure.to_string(), "backend.epic.cloud.session");
+    assert_eq!(game.cloud.uploads(), 0);
+}
+
 #[test]
-fn a_game_without_a_cloud_record_records_its_removal_even_behind_a_symbolic_link() {
+fn a_lost_archive_capture_reports_a_cloud_failure() {
+    use crate::cloud::saves::Storefront as _;
+    assert_eq!(
+        Content::<FakeCloud>::capture_lost(),
+        "backend.epic.cloud.failed"
+    );
+}
+
+#[tokio::test]
+async fn a_game_without_a_cloud_record_records_its_removal_even_behind_a_symbolic_link() {
     let game = EpicGame::game();
     // The Cloud archive refuses a path through a symbolic link, but this
     // game never gave it saves to keep.
@@ -432,7 +697,7 @@ fn a_game_without_a_cloud_record_records_its_removal_even_behind_a_symbolic_link
     };
     fs::remove_dir_all(&game.config.install).unwrap();
 
-    record::removed::<Context>(&config, ACCOUNT).unwrap();
+    saves::removed(game.saves(), config.clone()).await.unwrap();
 
     assert!(Context::load(&config, ACCOUNT).unwrap().is_none());
 }

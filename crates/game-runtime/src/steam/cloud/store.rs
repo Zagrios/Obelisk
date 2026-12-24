@@ -1,11 +1,9 @@
-use super::paths::Paths;
 use super::*;
 use crate::cloud::record;
+use crate::cloud::saves::{Archive, Rules};
 use crate::cloud::sync::{Pending, Work};
 use crate::files::safe_storage_path;
-use cloud_vault::{
-    AccountIdentity, Bindings, Manifest, RemoteView, SelectedFile, StoreScope, Vault,
-};
+use cloud_vault::{AccountIdentity, Bindings, Manifest, RemoteView, StoreScope, Vault};
 use serde::de::DeserializeOwned;
 use std::{fs, path::Path};
 use steam_kit::cloud::{AutoCloudPaths, CloudListing, CloudMetadata};
@@ -116,77 +114,6 @@ impl Context {
         }
         Ok(())
     }
-    pub(super) fn paths(&self) -> Result<Paths, Failure> {
-        // RemoteStorage files live in the macOS Steam engine's storage, whatever
-        // the game's platform: a Windows game reaches it through lsteamclient.
-        if self.metadata.field("savefiles").is_none() {
-            return Ok(Paths::Sdk(self.sdk_paths()?));
-        }
-        let auto = AutoCloudPaths::new(
-            &self.metadata,
-            self.account_id,
-            &self.config.platform(),
-            &self.config.install,
-        )?;
-        if self.metadata.field("quota").is_some() {
-            Ok(Paths::Mixed(auto, self.sdk_paths()?))
-        } else {
-            Ok(Paths::Auto(auto))
-        }
-    }
-    pub fn refresh_bindings(&mut self, local: Option<&Manifest>) -> Result<(), Failure> {
-        let paths = self.paths()?;
-        let selected = paths.local_files(&self.listing.files)?;
-        let mut foreign_paths = std::collections::BTreeSet::new();
-        let mask = self.config.platform().mask();
-        for file in &self.listing.files {
-            if file.platforms & mask == 0
-                && let Some(path) = paths.destination(&file.name, mask)?
-            {
-                foreign_paths.insert(path);
-            }
-        }
-        let mut bindings: Bindings = selected
-            .into_iter()
-            .map(|f| {
-                (
-                    f.name,
-                    SelectedFile {
-                        path: f.path,
-                        platforms: f.platforms,
-                    },
-                )
-            })
-            .collect();
-        // Keep destinations from the account snapshot so switching back can
-        // project the complete local set without guessing filesystem paths.
-        if let Some(local) = local {
-            for (name, file) in &local.0 {
-                if bindings.contains_key(name) {
-                    continue;
-                }
-                if let Some(path) = paths.destination(name, file.platforms)? {
-                    // A newer listing can exclude a previously managed name.
-                    // The archived platform mask cannot override that decision.
-                    if foreign_paths.contains(&path) {
-                        continue;
-                    }
-                    bindings.insert(
-                        name.clone(),
-                        SelectedFile {
-                            path,
-                            platforms: file.platforms,
-                        },
-                    );
-                }
-            }
-        }
-        for binding in bindings.values() {
-            safe_storage_path(&binding.path)?;
-        }
-        self.bindings = bindings;
-        Ok(())
-    }
     pub fn ensure_parents(&self) -> Result<(), Failure> {
         if !self.config.install.is_dir() {
             return Err(Failure::Recovery);
@@ -278,7 +205,7 @@ impl record::Record for Context {
         _: Option<&Manifest>,
         create: bool,
     ) -> Result<Bindings, Failure> {
-        // The listing names every remote file, so it alone binds them.
+        // Refresh local discoveries even if Steam still lists the same files.
         self.refresh_bindings(vault.local())?;
         if create {
             self.ensure_parents()?;
@@ -287,20 +214,55 @@ impl record::Record for Context {
     }
 }
 
-/// Archives the saves before an uninstall, under the Cloud rules and listing
-/// Steam gives now.
-pub fn archive_with_rules(
+/// Whether Steam keeps saves of this build under rules Obelisk follows. It
+/// keeps none behind an app-id redirect, nor when its Auto-Cloud rules are all
+/// for other platforms, as KIBORG's Mac build, whose rules are all for Windows
+/// and Linux.
+pub(super) fn follows(
+    metadata: &CloudMetadata,
+    config: &Config,
+    steam_id: u64,
+) -> Result<bool, Failure> {
+    if metadata
+        .field("appidredirect")
+        .is_some_and(|v| v.text() != Some("0"))
+    {
+        return Ok(false);
+    }
+    if metadata.field("savefiles").is_some() {
+        match AutoCloudPaths::new(metadata, steam_id, &config.platform(), &config.install) {
+            Err(steam_kit::cloud::CloudError::OtherPlatforms) => return Ok(false),
+            paths => {
+                paths?;
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// What an uninstall archives the saves under: the Cloud rules and listing
+/// Steam gives now, for the account they were read for.
+pub(crate) fn archive_under(
     config: &Config,
     metadata: CloudMetadata,
     listing: CloudListing,
-) -> Result<(), Failure> {
+) -> Result<Archive<Context>, Failure> {
     if listing.app_id != config.app_id {
         return Err(Failure::Authentication);
     }
     let account = listing.steam_id;
-    let (mut vault, saved) = record::locked::<Context>(config, &account)?;
+    let (vault, saved) = record::locked::<Context>(config, &account)?;
+    if !follows(&metadata, config, account)? {
+        return Ok(Archive {
+            vault,
+            rules: Rules::Unfollowed(saved),
+        });
+    }
     let mut context = saved.unwrap_or_else(|| Context::new(config, account, metadata.clone()));
     context.metadata = metadata;
     context.listing = listing;
-    record::archive(&mut vault, context, config.clone())
+    Ok(Archive {
+        vault,
+        rules: Rules::Followed(context),
+    })
 }

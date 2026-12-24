@@ -10,6 +10,7 @@ use crate::{
     runtimes::tests::ready,
     sessions::Sessions,
     steam::{Product, content::Content},
+    supervisor::rosetta::Gate,
 };
 use std::{
     collections::VecDeque,
@@ -95,7 +96,13 @@ impl Connection {
 }
 
 impl Network for Connection {
-    fn platform<'a>(&'a self, _: u32, _: &'a str) -> BoxFuture<'a, Result<Platform, Failure>> {
+    fn platform<'a>(
+        &'a self,
+        _: u32,
+        _: &'a str,
+        _: Option<Platform>,
+        _: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Platform, Failure>> {
         Box::pin(async move { self.serve("platform").map(|()| Platform::Mac) })
     }
     fn download<'a>(
@@ -127,6 +134,7 @@ impl Network for Connection {
                 language: transfer.product.language.clone(),
                 total_bytes: 100,
                 manifests: Vec::new(),
+                branch: None,
             })
         })
     }
@@ -173,7 +181,7 @@ impl Network for Connection {
     }
     fn maintain(
         &self,
-        _: steam_cloud::MaintenanceTarget,
+        _: steam_cloud::Config,
         _: &Credentials,
         _: Arc<Control>,
         _: &IdleGuard,
@@ -193,6 +201,12 @@ impl Transport for Connection {
         self.ended.cancel();
         self.friends.disconnect(false);
     }
+    fn set_status(&self, status: OnlineStatus) -> BoxFuture<'_, Result<(), ClientError>> {
+        Box::pin(async move {
+            self.serve(format!("status:{status:?}"))
+                .map_err(|_| ClientError::Failure(DISCONNECTED.into()))
+        })
+    }
 }
 
 /// How the test's connector answers one attempt to connect.
@@ -210,6 +224,8 @@ struct Connector {
     answers: Mutex<VecDeque<Answer>>,
     /// When each attempt came.
     attempts: Mutex<Vec<Instant>>,
+    /// The status each attempt signed in showing.
+    statuses: Mutex<Vec<OnlineStatus>>,
 }
 
 impl Connector {
@@ -217,6 +233,7 @@ impl Connector {
         Arc::new(Self {
             answers: Mutex::new(answers.into_iter().collect()),
             attempts: Mutex::new(Vec::new()),
+            statuses: Mutex::new(Vec::new()),
         })
     }
     fn attempts(&self) -> Vec<Instant> {
@@ -232,8 +249,9 @@ impl Connector {
     }
     fn connect(self: &Arc<Self>) -> Connect<Connection> {
         let connector = self.clone();
-        Box::new(move || {
+        Box::new(move |status| {
             let connector = connector.clone();
+            connector.statuses.lock().unwrap().push(status);
             Box::pin(async move { connector.answer().await })
         })
     }
@@ -265,7 +283,9 @@ fn failures() -> impl Iterator<Item = Answer> {
 /// A session opened through `connector`'s first answer. The attempts it
 /// records start afterwards.
 async fn open(connector: &Arc<Connector>) -> Arc<AccountSession<Connection>> {
-    let session = AccountSession::open(connector.connect()).await.unwrap();
+    let session = AccountSession::open(connector.connect(), OnlineStatus::Online)
+        .await
+        .unwrap();
     connector.attempts.lock().unwrap().clear();
     session
 }
@@ -303,7 +323,9 @@ fn transfer(app_id: u32) -> Transfer<Steam> {
         product: product(app_id),
         name: format!("Game {app_id}"),
         platform: Some(Platform::Mac),
+        chosen: None,
         directory: PathBuf::from("/Games/Steam"),
+        version: Default::default(),
     }
 }
 
@@ -316,6 +338,7 @@ fn receipt() -> Receipt<Steam> {
         platform: Platform::Mac,
         total_bytes: 100,
         needs_verification: false,
+        version: Default::default(),
     }
 }
 
@@ -337,7 +360,11 @@ impl Account {
             Path::new("/Applications/Obelisk.app"),
             &library.join("home"),
         );
-        let sessions = Arc::new(Sessions::<Steam>::new(Box::new(|| Ok(None)), ready()));
+        let sessions = Arc::new(Sessions::<Steam>::with(
+            Box::new(|| Ok(None)),
+            ready(),
+            Gate::installed(),
+        ));
         eventually(|| !sessions.state().recovering).await;
         let receipts = library.join("steam-installations-42.json");
         let credentials = Credentials {
@@ -370,6 +397,7 @@ impl Account {
         self.installations.install(Offer {
             product: product(app_id),
             name: format!("Game {app_id}"),
+            version: Default::default(),
         });
     }
 }
@@ -415,6 +443,37 @@ async fn a_dropped_connection_is_replaced_and_the_session_reaches_steam_through_
     assert_eq!(connector.waits(dropped), [Duration::from_secs(1)]);
     assert!(Arc::ptr_eq(&session.current(), &b));
     assert!(opened.revision < reconnecting.revision && reconnecting.revision < connected.revision);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_chosen_status_is_shown_at_once_and_by_every_later_connection() {
+    let (a, b, c) = (Connection::new(), Connection::new(), Connection::new());
+    let held = CancelToken::new();
+    let connector = Connector::new([
+        Answer::Connects(a.clone()),
+        Answer::Connects(b.clone()),
+        Answer::Holds(c.clone(), held.clone()),
+    ]);
+    let session = open(&connector).await;
+
+    session.set_status(OnlineStatus::Invisible).await.unwrap();
+    assert_eq!(a.calls(), ["status:Invisible"]);
+    assert_eq!(session.status(), OnlineStatus::Invisible);
+
+    a.drops();
+    until(|| Arc::ptr_eq(&session.current(), &b)).await;
+    assert_eq!(
+        *connector.statuses.lock().unwrap(),
+        [OnlineStatus::Online, OnlineStatus::Invisible]
+    );
+    assert!(b.calls().is_empty(), "it signed in showing it");
+
+    // Changed while the next connection signs in: it shows it once it is in.
+    b.drops();
+    until(|| connector.statuses.lock().unwrap().len() == 3).await;
+    assert!(session.set_status(OnlineStatus::Away).await.is_err());
+    held.cancel();
+    until(|| c.calls() == ["status:Away"]).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -494,7 +553,7 @@ async fn steam_logging_the_account_off_requires_signing_in_again_without_reconne
 async fn a_refused_first_connection_fails_the_sign_in_without_retrying() {
     let connector = Connector::new([Answer::Refuses, Answer::Connects(Connection::new())]);
 
-    let opened = AccountSession::open(connector.connect()).await;
+    let opened = AccountSession::open(connector.connect(), OnlineStatus::Online).await;
     assert!(matches!(
         opened,
         Err(ClientConnectError::AuthenticationRequired(_))
@@ -666,7 +725,7 @@ async fn a_transfer_waits_for_the_reconnection_and_downloads_through_the_new_con
 
     let picked = tokio::spawn({
         let session = session.clone();
-        async move { session.platform(620, "english").await }
+        async move { session.platform(620, "english", None, None).await }
     });
     assert_eq!(picked.await.unwrap(), Ok(Platform::Mac));
     assert_eq!(Instant::now() - dropped, Duration::from_secs(1));
@@ -737,7 +796,14 @@ async fn queued_transfers_wait_out_a_reconnection_and_download_through_the_new_c
     account.install(620);
     account.install(730);
     eventually(|| a.calls() == ["platform", "download:620"]).await;
-    assert_eq!(installations.state().queued, [730]);
+    assert_eq!(
+        installations.state().queued,
+        [crate::installations::QueuedTransfer {
+            game: 730,
+            build: None,
+            version: Default::default(),
+        }]
+    );
 
     // 620's download ends with its connection, as it always did. 730's turn
     // comes while the session reconnects, and it waits.

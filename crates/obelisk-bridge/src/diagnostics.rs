@@ -1,7 +1,20 @@
 //! The diagnostics a bug report attaches, as the app names its subject.
 use crate::{ObeliskLocations, SessionStorefront};
 use game_runtime::diagnostics::{self, Game};
-use std::{path::Path, time::SystemTime};
+use std::{path::Path, sync::Arc, time::SystemTime};
+
+/// Obelisk's unified log, which a bug report attaches.
+#[uniffi::export(with_foreign)]
+pub trait RuntimeLog: Send + Sync {
+    fn write(&self, message: String);
+}
+
+/// Sends what the runtime tells, such as where a storage failure happened,
+/// to `log`. Only the first call counts.
+#[uniffi::export]
+pub fn set_runtime_log(log: Arc<dyn RuntimeLog>) {
+    diagnostics::set_log(move |message| log.write(message.to_owned()));
+}
 
 /// What a bug report is about, as far as its diagnostics go: Obelisk, or one
 /// game as its storefront names it.
@@ -40,6 +53,14 @@ pub fn diagnostic_files(
             storefront: SessionStorefront::Gog,
             id,
         } => Some(Game::Gog(id)),
+        DiagnosticsSubject::Game {
+            storefront: SessionStorefront::Xbox,
+            id,
+        } => Some(Game::Xbox(id)),
+        DiagnosticsSubject::Game {
+            storefront: SessionStorefront::Added,
+            id,
+        } => Some(Game::Added(id)),
     };
     diagnostics::files(Path::new(&locations.home), game, now)
         .into_iter()
@@ -74,6 +95,7 @@ mod tests {
             (SessionStorefront::Steam, Game::Steam(7)),
             (SessionStorefront::Epic, Game::Epic("7")),
             (SessionStorefront::Gog, Game::Gog("7")),
+            (SessionStorefront::Xbox, Game::Xbox("7")),
         ];
         for (_, game) in games {
             let log = diagnostics::game_log(home.path(), game, Platform::Mac);

@@ -9,7 +9,6 @@ use crate::{
     },
     cloud_status::UnavailableReason,
     protocol::Credentials,
-    supervisor::client::SessionAlive,
 };
 use cloud_vault::{Manifest, Preferences, Vault};
 use steam_kit::{
@@ -47,6 +46,7 @@ pub(crate) fn open_with<R: CloudRemote>(
     control: Arc<Control>,
 ) -> Result<Session<R>, Failure> {
     let adapter = Adapter {
+        step: Step::SignIn,
         config,
         credentials,
         remote,
@@ -58,6 +58,7 @@ pub(crate) fn open_with<R: CloudRemote>(
 
 /// Steam Cloud for one app and account.
 pub(crate) struct Adapter<R: CloudRemote = SteamCm> {
+    step: Step,
     config: Config,
     credentials: Credentials,
     remote: R,
@@ -66,9 +67,15 @@ pub(crate) struct Adapter<R: CloudRemote = SteamCm> {
 }
 
 impl<R: CloudRemote> Adapter<R> {
-    pub fn native_storage(&self) -> Result<Option<crate::NativeStorage>, crate::Error> {
+    pub fn native_storage(
+        &self,
+    ) -> Result<Option<crate::steam::host::NativeStorage>, crate::steam::Error> {
+        // The launch check already handled unsupported rules. After
+        // "Launch anyway", do not give the host an undefined SDK store.
+        // Errors building a real store's index still stop the launch.
         self.context
             .as_ref()
+            .filter(|context| context.has_sdk_storage())
             .map(|context| context.prepare_sdk())
             .transpose()
             .map(Option::flatten)
@@ -87,6 +94,7 @@ impl<R: CloudRemote> Adapter<R> {
         cm: &mut R::Connection,
         vault: &mut Vault,
     ) -> Result<Availability, Failure> {
+        self.step = Step::Preferences;
         let preferences = cm.preferences(&mut self.preferences).await?;
         vault.set_preferences(Preferences {
             account_enabled: preferences.account_enabled,
@@ -98,6 +106,8 @@ impl<R: CloudRemote> Adapter<R> {
         if preferences.account_enabled != Some(true) || preferences.game_enabled != Some(true) {
             return Err(Failure::Preferences);
         }
+        // The next local operation can fail before the first remote read.
+        self.step = Step::Paths;
         Ok(Availability::Available)
     }
 }
@@ -105,12 +115,15 @@ impl<R: CloudRemote> Adapter<R> {
 impl sync::Failure for Failure {
     fn kind(&self) -> Kind {
         match self {
-            Self::Network | Self::Changed | Self::Uncertain => Kind::Transient,
+            Self::Network | Self::NetworkAt(_) | Self::Changed | Self::Uncertain => Kind::Transient,
             Self::Conflict => Kind::Conflict,
-            Self::Preferences | Self::Unsupported | Self::Quota => Kind::Unavailable,
+            Self::Preferences | Self::Unsupported | Self::Invalid { .. } | Self::Quota => {
+                Kind::Unavailable
+            }
             Self::Authentication => Kind::Denied,
             Self::Cancelled => Kind::Cancelled,
             Self::Storage
+            | Self::AmbiguousPaths
             | Self::Ownership
             | Self::Recovery
             | Self::Busy
@@ -183,6 +196,7 @@ impl<R: CloudRemote> Storefront for Adapter<R> {
     }
 
     async fn connect(&mut self, control: &Arc<Control>) -> Result<R::Connection, Failure> {
+        self.step = Step::SignIn;
         control.check()?;
         let cm = self
             .remote
@@ -197,31 +211,20 @@ impl<R: CloudRemote> Storefront for Adapter<R> {
         vault: &mut Vault,
         adopt: bool,
     ) -> Result<Availability, Failure> {
-        let Some(metadata) = cm.cloud_metadata().await? else {
+        self.step = Step::Rules;
+        let metadata = cm.cloud_metadata().await?;
+        // Steam answered: earlier failures no longer tell why it did not sync.
+        let _ = std::fs::remove_file(record::Configuration::note(&self.config));
+        let Some(metadata) = metadata else {
             return Ok(Availability::Unavailable(UnavailableReason::NoCloud));
         };
-        if metadata
-            .field("appidredirect")
-            .is_some_and(|v| v.text() != Some("0"))
-        {
+        if !store::follows(&metadata, &self.config, self.credentials.steam_id)? {
             return Ok(Availability::Unavailable(UnavailableReason::Unsupported));
         }
-        if metadata.field("savefiles").is_some() {
-            match steam_kit::cloud::AutoCloudPaths::new(
-                &metadata,
-                self.credentials.steam_id,
-                &self.config.platform(),
-                &self.config.install,
-            ) {
-                // Steam keeps nothing of this build's saves, as KIBORG's Mac
-                // build, whose rules are all for Windows and Linux.
-                Err(steam_kit::cloud::CloudError::OtherPlatforms) => {
-                    return Ok(Availability::Unavailable(UnavailableReason::Unsupported));
-                }
-                paths => {
-                    paths?;
-                }
-            }
+        // Cloud is off for the game: there is nothing to sync, so no context
+        // is made or saved for it.
+        if paths::keeps_no_saves(&metadata) {
+            return Ok(Availability::Unavailable(UnavailableReason::NoCloud));
         }
         match &mut self.context {
             // A captured save can only be sent under the rules it was
@@ -247,13 +250,28 @@ impl<R: CloudRemote> Storefront for Adapter<R> {
         }
         // Learn the server's exact remote identities before adopting local
         // files. Optional root separators must not create archive aliases.
+        self.step = Step::Listing;
         let listing = cm.listing().await?;
+        if listing.steam_id != self.credentials.steam_id || listing.app_id != self.config.app_id {
+            return Err(Failure::Authentication);
+        }
+        self.step = Step::Paths;
         let context = self.context_mut()?;
+        // Offline capture uses this listing even if the connection drops
+        // before the verified read. Keep the last usable names on a clash.
+        if context.listing.files != listing.files && vault.local().is_some() {
+            context.projection(vault.local())?.managed(&listing.files)?;
+        }
         context.listing = listing;
         context.save()?;
         self.preferences(cm, vault).await
     }
+    fn diagnose(&self, failure: Failure) -> Failure {
+        failure.at(self.step)
+    }
+
     async fn settle(&mut self, cm: &mut R::Connection, vault: &Vault) -> Result<bool, Failure> {
+        self.step = Step::Upload;
         let pending = vault.pending().ok_or(Failure::Storage)?;
         if !pending.may_have_committed {
             return Ok(true);
@@ -286,6 +304,7 @@ impl<R: CloudRemote> Storefront for Adapter<R> {
         _: &'a Control,
     ) -> Result<SteamRemote<'a, R::Connection>, Failure> {
         Ok(SteamRemote {
+            step: &mut self.step,
             cm,
             context: self.context.as_mut().ok_or(Failure::Storage)?,
             config: &self.config,
@@ -307,42 +326,31 @@ fn recovery_is_settled(
     }
 }
 
-/// Cloud maintenance of one Steam game, run inside Obelisk. `idle` proves that
-/// no Steam launch or supervisor can start while it runs.
+/// Cloud maintenance of one Steam game, run inside Obelisk over Steam's CM.
+/// `idle` proves that no Steam launch or supervisor can start while it runs.
+/// It blocks.
 pub fn maintain(
-    target: MaintenanceTarget,
+    config: Config,
+    credentials: &Credentials,
+    control: Arc<Control>,
+    idle: &crate::steam::IdleGuard,
+) -> Result<(), Failure> {
+    maintain_over(SteamCm::new()?, config, credentials, control, idle)
+}
+
+/// `maintain`, over the Steam Cloud `remote` connects to.
+pub(crate) fn maintain_over<R: CloudRemote>(
+    remote: R,
+    config: Config,
     credentials: &Credentials,
     control: Arc<Control>,
     idle: &crate::steam::IdleGuard,
 ) -> Result<(), Failure> {
     let runtime = crate::executor()?;
-    runtime.block_on(maintain_with(
-        SteamCm::new()?,
-        target,
-        credentials,
-        control,
-        &|id| idle.session_alive(id),
-    ))
-}
-
-pub(crate) async fn maintain_with<R: CloudRemote>(
-    remote: R,
-    target: MaintenanceTarget,
-    credentials: &Credentials,
-    control: Arc<Control>,
-    alive: &SessionAlive<'_>,
-) -> Result<(), Failure> {
-    let config = match target {
-        MaintenanceTarget::Installed(config) => config,
-        MaintenanceTarget::Uninstalled { root, app_id } => {
-            let scope = app_scope(credentials.steam_id, app_id).into();
-            record::saved::<Context>(&root, &scope)?
-                .ok_or(Failure::Unsupported)?
-                .config
-        }
-    };
     let id = uuid::Uuid::new_v4().to_string();
-    open_with(remote, config, credentials.clone(), id, control)?
-        .maintain(alive)
-        .await
+    runtime.block_on(async {
+        open_with(remote, config, credentials.clone(), id, control)?
+            .maintain(&|id| idle.session_alive(id))
+            .await
+    })
 }

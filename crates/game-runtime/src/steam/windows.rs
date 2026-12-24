@@ -1,9 +1,9 @@
 //! A Windows Steam game: Wine starts it behind Proton's steam.exe helper,
 //! which stands in for Steam, once its prefix ran the steps of the install
 //! scripts the installation lists.
-use crate::{Error, supervisor::Target, wine};
+use crate::{launch::Error, supervisor::Target, wine};
 use obelisk_core::launch::LaunchTarget;
-use std::{fs, io::Read, path::Path};
+use std::{fs, path::Path};
 
 /// The helper every Windows game starts behind. Wine installs it in each prefix.
 const HELPER: &str = r"C:\windows\system32\steam.exe";
@@ -20,11 +20,6 @@ const GAME_ENVIRONMENT: &[&str] = &[
     "Steam3Master",
     "SteamClientService",
 ];
-/// The largest install script read.
-const MAX_SCRIPT_BYTES: usize = 1024 * 1024;
-/// How much of each library is compared at a time.
-const BLOCK: u64 = 64 * 1024;
-
 /// What Steam adds to the prefix of the installation in `install`.
 pub(super) struct Prefix<'a> {
     pub install: &'a Path,
@@ -40,8 +35,12 @@ impl wine::Storefront for Prefix<'_> {
     /// out.
     fn prerequisites(&self) -> Result<Vec<wine::Prerequisite>, Error> {
         let read = |relative: &Path| {
-            obelisk_core::install::read_cached_file(self.install, relative, MAX_SCRIPT_BYTES)
-                .map_err(|_| Error::Storage)
+            obelisk_core::install::read_cached_file(
+                self.install,
+                relative,
+                steam_kit::install_script::MAX_BYTES,
+            )
+            .map_err(|_| Error::Storage)
         };
         let Some(list) = read(Path::new(steam_kit::install_script::LIST))? else {
             return Ok(Vec::new());
@@ -74,38 +73,28 @@ impl wine::Storefront for Prefix<'_> {
     /// Places Valve's steamclient libraries where the prefix's registry
     /// points steam_api.
     fn furnish(&self, config: &wine::Config) -> Result<(), Error> {
+        let libraries = config.runtime.join("steam");
+        for name in CLIENTS {
+            let source = libraries.join(name);
+            match fs::metadata(&source) {
+                Ok(file) if file.is_file() => continue,
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(error.into());
+                }
+                _ => {
+                    crate::diagnostics::log(&format!("Wine is missing {}", source.display()));
+                    return Err(Error::WineIncomplete);
+                }
+            }
+        }
         let steam = config.prefix.join("drive_c/Program Files (x86)/Steam");
         fs::create_dir_all(&steam)?;
         for name in CLIENTS {
-            let source = config.runtime.join("steam").join(name);
+            let source = libraries.join(name);
             let destination = steam.join(name);
-            if !destination.is_file() || !same_contents(&destination, &source)? {
-                fs::copy(&source, &destination)?;
-            }
+            crate::files::copy_library(&source, &destination)?;
         }
         Ok(())
-    }
-}
-
-/// Whether the files at `a` and `b` hold the same bytes. Reading stops at
-/// their first difference.
-fn same_contents(a: &Path, b: &Path) -> std::io::Result<bool> {
-    let (mut a, mut b) = (fs::File::open(a)?, fs::File::open(b)?);
-    if a.metadata()?.len() != b.metadata()?.len() {
-        return Ok(false);
-    }
-    let (mut left, mut right) = (Vec::new(), Vec::new());
-    loop {
-        left.clear();
-        right.clear();
-        let read = (&mut a).take(BLOCK).read_to_end(&mut left)?;
-        (&mut b).take(BLOCK).read_to_end(&mut right)?;
-        if left != right {
-            return Ok(false);
-        }
-        if read == 0 {
-            return Ok(true);
-        }
     }
 }
 
@@ -118,7 +107,7 @@ pub(super) fn target(
     target: &LaunchTarget,
     home: &Path,
 ) -> Result<Target, Error> {
-    wine::target::<Prefix<'_>>(config, game, target, crate::native::environment(home))
+    wine::target::<Prefix<'_>>(config, game, target, crate::native::environment(home), None)
 }
 
 #[cfg(test)]

@@ -5,8 +5,7 @@ mod session;
 mod store;
 pub use session::maintain;
 pub(crate) use session::{Session, open};
-pub(crate) use store::Context;
-pub use store::archive_with_rules;
+pub(crate) use store::{Context, archive_under};
 
 use crate::cloud::{Control, Stop, record};
 use serde::{Deserialize, Serialize};
@@ -50,24 +49,53 @@ impl record::Configuration for Config {
     fn prefix(&self) -> Option<&Path> {
         self.prefix.as_deref()
     }
+    fn note(&self) -> PathBuf {
+        crate::diagnostics::cloud_note(&self.home, crate::diagnostics::Game::Steam(self.app_id))
+    }
 }
 
-/// What Cloud maintenance syncs: an installed game, or an uninstalled game
-/// whose saved context still holds pending work.
-#[derive(Clone, Debug)]
-pub enum MaintenanceTarget {
-    Installed(Config),
-    Uninstalled { root: PathBuf, app_id: u32 },
+/// The request in progress when a Cloud attempt failed or its deadline
+/// expired. Never include a remote filename, a URL or an account identifier.
+#[derive(Clone, Copy, Debug)]
+pub enum Step {
+    SignIn,
+    Rules,
+    Listing,
+    Preferences,
+    Paths,
+    Download,
+    Upload,
+}
+
+impl Step {
+    fn key(self) -> &'static str {
+        match self {
+            Self::SignIn => "backend.steam.cloud.signIn",
+            Self::Rules => "backend.steam.cloud.rules",
+            Self::Listing => "backend.steam.cloud.listing",
+            Self::Preferences => "backend.steam.cloud.preferences",
+            Self::Paths => "backend.steam.cloud.paths",
+            Self::Download => "backend.steam.cloud.download",
+            Self::Upload => "backend.steam.cloud.upload",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, thiserror::Error)]
 #[error("{}", self.key())]
 pub enum Failure {
     Network,
+    NetworkAt(Step),
+    Invalid {
+        step: Option<Step>,
+        reason: &'static str,
+    },
     Authentication,
     Preferences,
     Unsupported,
     Conflict,
+    /// Distinct save names would share a single local file.
+    AmbiguousPaths,
     Storage,
     Ownership,
     Recovery,
@@ -82,13 +110,31 @@ pub enum Failure {
     RulesChanged,
 }
 impl Failure {
+    fn at(self, step: Step) -> Self {
+        match self {
+            Self::Network => Self::NetworkAt(step),
+            Self::Invalid { reason, .. } => Self::Invalid {
+                step: Some(step),
+                reason,
+            },
+            other => other,
+        }
+    }
+
     pub fn key(self) -> &'static str {
         match self {
             Self::Network => "backend.steam.cloud.network",
+            Self::NetworkAt(step)
+            | Self::Invalid {
+                step: Some(step), ..
+            } => step.key(),
             Self::Authentication => "backend.steam.cloud.authentication",
             Self::Preferences => "backend.steam.cloud.preferences",
-            Self::Unsupported => "backend.steam.cloud.unsupported",
+            Self::Unsupported | Self::Invalid { step: None, .. } => {
+                "backend.steam.cloud.unsupported"
+            }
             Self::Conflict => "backend.steam.cloud.conflict",
+            Self::AmbiguousPaths => Step::Paths.key(),
             Self::Storage => "backend.steam.cloud.storage",
             Self::Ownership => "backend.steam.cloud.ownership",
             Self::Recovery => "backend.steam.cloud.recovery",
@@ -125,7 +171,11 @@ impl From<steam_kit::cm::CmError> for Failure {
             CmError::Rejected {
                 result: 25 | 84, ..
             } => Self::Quota,
-            CmError::Protocol(_) | CmError::MissingApp(_) => Self::Unsupported,
+            CmError::Protocol(_) => Self::Invalid {
+                step: None,
+                reason: "unreadable Steam response",
+            },
+            CmError::MissingApp(_) => Self::Unsupported,
             CmError::Rejected { .. }
             | CmError::Disconnected
             | CmError::Timeout
@@ -144,11 +194,20 @@ impl From<steam_kit::cloud::CloudError> for Failure {
             CloudError::Revoked => Self::Authentication,
             CloudError::Uncertain | CloudError::NotCommitted => Self::Uncertain,
             CloudError::Storage | CloudError::Integrity => Self::Storage,
-            CloudError::Invalid(_)
-            | CloudError::Delta
-            | CloudError::UnsupportedFormat { .. }
-            | CloudError::Host(_)
-            | CloudError::OtherPlatforms => Self::Unsupported,
+            CloudError::Invalid(reason) => Self::Invalid { step: None, reason },
+            CloudError::Delta => Self::Invalid {
+                step: None,
+                reason: "partial listing",
+            },
+            CloudError::UnsupportedFormat { .. } => Self::Invalid {
+                step: None,
+                reason: "file format",
+            },
+            CloudError::Host(_) => Self::Invalid {
+                step: None,
+                reason: "transfer host",
+            },
+            CloudError::OtherPlatforms => Self::Unsupported,
         }
     }
 }
@@ -170,7 +229,7 @@ impl From<serde_json::Error> for Failure {
         Self::Storage
     }
 }
-impl From<Failure> for crate::Error {
+impl From<Failure> for super::Error {
     fn from(failure: Failure) -> Self {
         match failure {
             Failure::Cancelled => Self::Cancelled,
@@ -211,6 +270,7 @@ mod tests {
             (Failure::Authentication, Kind::Denied),
             (Failure::Cancelled, Kind::Cancelled),
             (Failure::Storage, Kind::Blocking),
+            (Failure::AmbiguousPaths, Kind::Blocking),
             (Failure::Ownership, Kind::Blocking),
             (Failure::Recovery, Kind::Blocking),
             (Failure::Busy, Kind::Blocking),
@@ -219,6 +279,23 @@ mod tests {
         ] {
             assert_eq!(failure.kind(), kind, "{failure:?}");
         }
+    }
+
+    #[test]
+    fn unreadable_steam_responses_name_only_the_step_and_keep_the_retry_policy() {
+        let error = steam_kit::cm::CmError::Protocol("untrusted response data".to_owned());
+        let bad_list = Failure::from(error).at(Step::Listing);
+        assert_eq!(bad_list.key(), "backend.steam.cloud.listing");
+        assert_eq!(bad_list.kind(), Kind::Unavailable);
+        assert!(!format!("{bad_list:?}").contains("untrusted"));
+
+        let timeout = Failure::from(steam_kit::cm::CmError::Timeout).at(Step::Download);
+        assert_eq!(timeout.key(), "backend.steam.cloud.download");
+        assert_eq!(timeout.kind(), Kind::Transient);
+        assert_eq!(
+            Failure::Authentication.at(Step::SignIn).kind(),
+            Kind::Denied
+        );
     }
 
     #[test]

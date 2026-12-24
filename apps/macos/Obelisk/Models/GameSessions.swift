@@ -69,9 +69,9 @@ enum EpicGames: GameStorefront {
     /// A signed-out account still signs Obelisk out, as any Epic call does.
     static func failure(_ key: String) -> Error {
         switch key {
-        case "backend.epic.unauthorized": EpicError.Unauthorized
-        case "backend.epic.network": EpicError.Network
-        default: EpicError.Service(message: key)
+        case "backend.epic.unauthorized": WebAccountError.Unauthorized
+        case "backend.epic.network": WebAccountError.Network
+        default: WebAccountError.Service(message: key)
         }
     }
     static let invalidSession = "backend.epic.cloud.invalidSession"
@@ -100,15 +100,46 @@ enum GogGames: GameStorefront {
     /// A signed-out account still signs Obelisk out, as any GOG call does.
     static func failure(_ key: String) -> Error {
         switch key {
-        case "backend.gog.unauthorized": GogError.Unauthorized
-        case "backend.gog.network": GogError.Network
-        default: GogError.Service(message: key)
+        case "backend.gog.unauthorized": WebAccountError.Unauthorized
+        case "backend.gog.network": WebAccountError.Network
+        default: WebAccountError.Service(message: key)
         }
     }
     static let invalidSession = "backend.gog.invalidSession"
     static let recoveringSession = "model.gog.recoveringSession"
 
     @MainActor static let sessions = GameSessions<GogGames>(
+        StorefrontSessions(storefront: storefront, locations: .live), history: .live
+    )
+}
+
+enum XboxGames: GameStorefront {
+    static let storefront = SessionStorefront.xbox
+    static func identity(of game: GameIdentity) -> (game: String, account: String)? {
+        guard case let .xbox(accountId, productId) = game else { return nil }
+        return (productId, accountId)
+    }
+    static func identity(_ game: String, account: String) -> GameIdentity? {
+        .xbox(accountId: account, productId: game)
+    }
+    static func account(_ account: String) -> GameAccount { .xbox(xuid: account) }
+    static func account(of account: GameAccount) -> String? {
+        guard case let .xbox(xuid) = account else { return nil }
+        return xuid
+    }
+    static func storeGameID(_ game: String) -> String? { game }
+    /// A signed-out account still signs Obelisk out, as any Xbox call does.
+    static func failure(_ key: String) -> Error {
+        switch key {
+        case "backend.xbox.unauthorized": WebAccountError.Unauthorized
+        case "backend.xbox.network": WebAccountError.Network
+        default: WebAccountError.Service(message: key)
+        }
+    }
+    static let invalidSession = "backend.xbox.invalidSession"
+    static let recoveringSession = "model.xbox.recoveringSession"
+
+    @MainActor static let sessions = GameSessions<XboxGames>(
         StorefrontSessions(storefront: storefront, locations: .live), history: .live
     )
 }
@@ -167,6 +198,7 @@ struct GameQuitting: Sendable {
 typealias SteamGameSessions = GameSessions<SteamGames>
 typealias EpicGameSessions = GameSessions<EpicGames>
 typealias GogGameSessions = GameSessions<GogGames>
+typealias XboxGameSessions = GameSessions<XboxGames>
 
 extension GameSessions where Store == SteamGames {
     static var shared: SteamGameSessions { SteamGames.sessions }
@@ -258,14 +290,16 @@ final class GameSessions<Store: GameStorefront> {
     private var rosetta: RosettaPrompt?
     /// Rust's Game sessions, which the account's installations admit launches into.
     @ObservationIgnored let core: any StorefrontSessionsProtocol
+    /// The status last told, which the next waits for: they arrive in order.
+    @ObservationIgnored private var statusTask: Task<Void, Never>?
     /// Where every game this Obelisk saw start is recorded.
     @ObservationIgnored let history: LaunchHistory
     /// The last session whose launch `history` recorded.
     @ObservationIgnored private var recordedLaunch: String?
     /// Told once of each session whose game ran and exited, with what it played.
-    @ObservationIgnored var reportPlayed: ((Store.GameID, GamePlayed) -> Void)?
-    /// The last session `reportPlayed` was told of.
-    @ObservationIgnored private var reportedSession: String?
+    @ObservationIgnored var didPlay: ((Store.GameID, Store.AccountID, GamePlayed) -> Void)?
+    /// The last session `didPlay` was told of.
+    private(set) var lastPlayedSession: Session?
     @ObservationIgnored private var revision: UInt64 = 0
     @ObservationIgnored private var escalation: Task<Void, Never>?
 
@@ -311,9 +345,10 @@ final class GameSessions<Store: GameStorefront> {
             recordedLaunch = last.id
             history.record(last.game, account: last.account, in: Store.self, at: startedAt)
         }
-        if let last, let played = last.played, last.id != reportedSession {
-            reportedSession = last.id
-            reportPlayed?(last.game, played)
+        // The Cloud sync may still need a decision during finalization.
+        if let last, last.phase == .finished, let played = last.played, last.id != lastPlayedSession?.id {
+            lastPlayedSession = last
+            didPlay?(last.game, last.account, played)
         }
         // Repeated states do not invalidate unchanged presentation.
         if self.active != active { self.active = active }
@@ -440,6 +475,16 @@ final class GameSessions<Store: GameStorefront> {
     func signedOut(account: Store.AccountID) {
         core.revoke(account: Store.account(account))
         apply(core.state())
+    }
+
+    /// How the player shows to their friends: the next game starts showing
+    /// it, and the running one shows it at once.
+    func setStatus(_ status: OnlineStatus) {
+        let (core, previous) = (core, statusTask)
+        statusTask = Task {
+            await previous?.value
+            await core.setStatus(status: status)
+        }
     }
 
     /// A session call's failure, reported as the storefront's error.

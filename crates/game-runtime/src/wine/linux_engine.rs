@@ -4,9 +4,12 @@
 //! anti-cheat then loads its Linux module. Only the games whose Launch settings
 //! name the engine run there, by their profile's choice or their player's;
 //! every other Windows game keeps Rosetta's Wine.
-use super::{Adapter, Additions, Config, Facts, Furnisher, Game, Graphics, Programs};
+use super::{
+    Adapter, Additions, Config, Facts, Furnisher, Game, Graphics, Prerequisite, Program, Programs,
+    prerequisites,
+};
 use crate::{
-    Error,
+    launch::Error,
     supervisor::{Target, architecture::Architecture},
 };
 use obelisk_core::launch::LaunchTarget;
@@ -17,6 +20,9 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
+
+mod libraries;
+pub(crate) use libraries::missing as missing_libraries;
 
 /// Starts the window server and Neptune's render server, then the game, and
 /// ends them with it (see the script).
@@ -39,16 +45,6 @@ fn window_server(environment: &HashMap<String, String>, pid: u32) -> PathBuf {
 /// The launcher's variable that names the game in the menu bar, the Dock and
 /// Cmd-Tab: its name in the store, or its program's file name without one.
 pub(crate) const APP_NAME: &str = "OBELISK_APP_NAME";
-/// A store title as an application name: without the trademark signs stores
-/// add ("Rocket League®"), which Mac apps leave out.
-fn app_name(title: &str) -> String {
-    title
-        .chars()
-        .filter(|c| !matches!(c, '®' | '™' | '©'))
-        .collect::<String>()
-        .trim()
-        .to_owned()
-}
 
 /// The guest sees the installation here, and the prefix in its home. Every
 /// folder above a mount must exist in the engine's root: Wine's CreateProcess
@@ -57,6 +53,9 @@ fn app_name(title: &str) -> String {
 /// server, which then ends the game.
 const GAME: &str = "/opt/game";
 const HOME: &str = "/home/user";
+/// What a Game session shares with its game, beside the engine's own
+/// sockets in `/run/obelisk`.
+const SESSION: &str = "/run/obelisk-session";
 /// The runtime's Steam folder, where linux64 holds Valve's Linux steamclient.
 const STEAM: &str = "/opt/steam";
 /// The runtime's guest libraries.
@@ -65,8 +64,8 @@ const LIBRARIES: &str = "/opt/obelisk";
 const HOST_PID: &str = "steam-hostpid.so";
 /// The prefix's folder in the guest's home.
 const PREFIX: &str = "prefix";
-/// Neptune's Direct3D, which replaces Wine's in the prefix.
-const DIRECT3D: [&str; 3] = ["d3d11.dll", "dxgi.dll", "d3d12.dll"];
+/// Wine's own 64-bit DLLs, in the runtime.
+const WINE_DLLS: &str = "wine/lib/wine/x86_64-windows";
 /// Creating a prefix through the engine takes about a minute.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// Records, in a runtime, the macOS build Rosetta translated its D3DMetal for.
@@ -83,8 +82,6 @@ pub(super) struct LinuxEngine;
 
 static FACTS: Facts = Facts {
     name: "wine-linux",
-    // The launcher is a native program.
-    architecture: Architecture::Arm64,
     input_service: None,
     graphics: Graphics::Dxmt,
     launcher_grace: Some(LAUNCHER_GRACE),
@@ -102,6 +99,12 @@ static FACTS: Facts = Facts {
             "WINEDLLOVERRIDES",
             "VTEST_SOCKET_NAME",
             "NPT_DEBUG",
+            "NPT_WSD_PACING",
+            "NPT_MAX_FRAME_LATENCY",
+            super::SCROLL_PERCENT,
+            // The launcher sets them for DXMT's render server alone.
+            "DXMT_APP_NAME",
+            "DXMT_SHADER_CACHE_PATH",
             "LD_PRELOAD",
         ],
         dlls: &[
@@ -121,8 +124,22 @@ impl Adapter for LinuxEngine {
         &FACTS
     }
 
+    /// The launcher, the engine and DXMT's render server are native
+    /// programs. D3DMetal is an Intel library: the launcher starts the Intel
+    /// render server for it, which does not start without Rosetta.
+    fn architecture(&self, settings: &crate::launch_settings::Settings) -> Architecture {
+        match settings.graphics {
+            Graphics::Dxmt => Architecture::Arm64,
+            Graphics::D3DMetal => Architecture::Intel,
+        }
+    }
+
     fn runtime(&self, voile: &Path) -> Option<PathBuf> {
         crate::voile::linux_runtime(voile)
+    }
+
+    fn libraries(&self, config: &Config) -> PathBuf {
+        config.runtime.join(WINE_DLLS)
     }
 
     fn prefix(&self, rosetta: &Path) -> Result<PathBuf, Error> {
@@ -132,16 +149,28 @@ impl Adapter for LinuxEngine {
     /// The prefix is created through the engine on first use, lsteamclient
     /// is led to Valve's Linux steamclient for a storefront whose games reach
     /// it, the storefront furnishes the prefix, and Neptune's Direct3D goes
-    /// into it before each launch. Storefront prerequisites do not run there.
+    /// into it before each launch. DirectX runs in the guest before the game.
     /// D3DMetal is translated before a game that renders with it starts.
+    /// Fails with WineIncomplete, before the prefix is created too, when the
+    /// runtime lost a library a launch takes from it: security software has
+    /// taken Neptune's out of players' runtimes as Voile installed. A prefix
+    /// such a runtime created lacks its copy of Neptune's for good, since
+    /// Wine fills system32 once per release, so a prefix without it gets the
+    /// runtime's.
     fn ready(
         &self,
         config: &Config,
         locations: &crate::Locations,
+        install: &Path,
         storefront: &dyn Furnisher,
     ) -> Result<(), Error> {
         if !installed(config) {
             return Err(Error::WineUnavailable);
+        }
+        let missing = missing_libraries(&config.runtime);
+        if !missing.is_empty() {
+            crate::diagnostics::log(&format!("Wine is missing or cannot load {missing:?}"));
+            return Err(Error::WineIncomplete);
         }
         crate::files::private_directory(home(&config.prefix)?)?;
         if !config.prefix.join("system.reg").is_file() {
@@ -151,13 +180,14 @@ impl Adapter for LinuxEngine {
             link_steam_client(config)?;
         }
         storefront.furnish_prefix(config)?;
-        let system32 = config.prefix.join("drive_c/windows/system32");
-        for library in DIRECT3D {
-            fs::copy(
-                config.runtime.join("windows").join(library),
-                system32.join(library),
-            )?;
-        }
+        libraries::furnish(config)?;
+        prerequisites::install(
+            &config.prefix,
+            install,
+            &storefront.prerequisites_to_run()?,
+            silent_directx,
+            |program, log| run_directx(config, install, program, log),
+        )?;
         match config.log.parent() {
             Some(logs) => crate::files::private_directory(logs)?,
             None => return Err(Error::Storage),
@@ -174,21 +204,22 @@ impl Adapter for LinuxEngine {
         config: &Config,
         game: &Game<'_>,
         launched: &LaunchTarget,
-        program: PathBuf,
+        program: Program,
         additions: Additions,
         environment: HashMap<String, String>,
+        shared: Option<&super::Shared<'_>>,
     ) -> Result<Target, Error> {
+        // Only Rosetta's Wine installs a package, as it runs every installer.
+        let Program::Executable(program) = program else {
+            return Err(Error::NotExecutable);
+        };
         let guest = Guest::of(config, additions.steam_client);
         let executable = guest_path(game.install, &program).ok_or(Error::NotExecutable)?;
-        let name = match (
-            app_name(game.title),
-            Path::new(&launched.executable).file_stem(),
-        ) {
-            (name, Some(stem)) if name.is_empty() => stem.to_string_lossy().into_owned(),
-            (name, _) => name,
-        };
         let mut environment = environment;
-        environment.insert(APP_NAME.to_owned(), name);
+        environment.insert(
+            APP_NAME.to_owned(),
+            super::app_name(game.title, &launched.executable),
+        );
         let install = game.install.canonicalize()?;
         let working_directory = guest_path(&install, Path::new(&launched.working_directory))
             .unwrap_or_else(|| GAME.to_owned());
@@ -203,6 +234,23 @@ impl Adapter for LinuxEngine {
             "--graphics".to_owned(),
             config.settings.graphics.name().to_owned(),
         ];
+        // Without it, the window server shows all of the screen's pixels.
+        if config.settings.render_percent != crate::launch_settings::FULL_RENDER_PERCENT {
+            arguments.push("--render-percent".to_owned());
+            arguments.push(config.settings.render_percent.to_string());
+        }
+        // Without it, macOS turns Game Mode on while the game is full screen.
+        if !config.settings.game_mode {
+            arguments.extend(["--game-mode".to_owned(), "off".to_owned()]);
+        }
+        if let Some(cap) = config.settings.frame_cap {
+            arguments.extend(["--frame-rate".to_owned(), cap.to_string()]);
+        }
+        // DXMT picks its fixes for a game by its program's name, which its
+        // render server, outside the guest, cannot see.
+        if let Some(name) = program.file_name() {
+            arguments.extend(["--program".to_owned(), name.to_string_lossy().into_owned()]);
+        }
         for (path, folder) in &guest.binds {
             arguments.push("--bind".to_owned());
             arguments.push(format!("{path}={}:ro", folder.display()));
@@ -216,6 +264,23 @@ impl Adapter for LinuxEngine {
         for (name, value) in variables {
             arguments.push("--env".to_owned());
             arguments.push(format!("{name}={value}"));
+        }
+        // The guest sees the session's folder at a place of its own, and
+        // connects to the sockets it holds: the folder is not read-only.
+        if let Some(shared) = shared {
+            arguments.push("--bind".to_owned());
+            arguments.push(format!(
+                "{SESSION}={}",
+                shared.folder.canonicalize()?.display()
+            ));
+            for (name, path) in shared.paths {
+                arguments.push("--env".to_owned());
+                arguments.push(format!("{name}={SESSION}/{}", path.display()));
+            }
+            for name in shared.installation {
+                arguments.push("--env".to_owned());
+                arguments.push(format!("{name}={GAME}"));
+            }
         }
         // The launcher hands the guest the variables the storefront's games
         // get from their session, which exist only once the game starts.
@@ -330,9 +395,14 @@ fn installed(config: &Config) -> bool {
 /// variables the game's profile adds. Wine takes its Windows locale from the
 /// guest's `LC_ALL`, and only from it: not from `LANG`, nor from the
 /// `WINEUSERLOCALE` its own sources name. The guest holds no locale but
-/// `C.utf8`, which Wine does not need.
+/// `C.utf8`, which Wine does not need. The locale is the player's, from the
+/// launch settings: a supervisor, which builds the target of an Epic or GOG
+/// game, starts with no environment to read it from.
 fn guest_environment(config: &Config) -> Vec<(String, String)> {
-    let locale = crate::native::player_locale()
+    let locale = config
+        .settings
+        .locale
+        .as_deref()
         .map(|locale| ("LC_ALL".to_owned(), format!("{locale}.UTF-8")));
     let own = [
         ("HOME", HOME.into()),
@@ -351,8 +421,23 @@ fn guest_environment(config: &Config) -> Vec<(String, String)> {
         ("VTEST_SOCKET_NAME", "/run/obelisk/vtest.sock".into()),
         ("NPT_DEBUG", "force_vtest".into()),
     ];
+    // wsd holds a game to its frame cap: Neptune's swapchain waits for it
+    // even without vsync, and OpenGL asks for the same rate through
+    // WINE_GL_FRAME_LOCK, which reads a value under 20 as a divisor.
+    let frame_cap = config.settings.frame_cap.into_iter().flat_map(|cap| {
+        let gl_frame_lock = (cap >= 20).then(|| ("WINE_GL_FRAME_LOCK".to_owned(), cap.to_string()));
+        std::iter::once(("NPT_WSD_PACING".to_owned(), "latch".to_owned())).chain(gl_frame_lock)
+    });
+    // Neptune's swapchain lets the game queue one frame ahead, not three.
+    let low_latency = config
+        .settings
+        .low_latency
+        .then(|| ("NPT_MAX_FRAME_LATENCY".to_owned(), "1".to_owned()));
     own.into_iter()
         .map(|(name, value)| (name.to_owned(), value))
+        .chain(frame_cap)
+        .chain(low_latency)
+        .chain(super::scroll_percent(config))
         .chain(locale)
         .chain(config.settings.variables.clone())
         .collect()
@@ -369,30 +454,81 @@ fn guest_path(install: &Path, path: &Path) -> Option<String> {
     })
 }
 
-/// Creates the prefix through the engine, under its timeout wrapper, which
-/// ends every process of the engine it started.
-fn boot(config: &Config) -> Result<(), Error> {
+/// The headless guest can run Microsoft's silent DirectX setup. Other
+/// installers may need a window server, .NET or paths on the host.
+fn silent_directx(step: &Prerequisite) -> Option<&Path> {
+    let [(program, arguments)] = step.programs.as_slice() else {
+        return None;
+    };
+    let arguments = super::command_line(arguments);
+    let [argument] = arguments.as_slice() else {
+        return None;
+    };
+    (program.file_name()?.eq_ignore_ascii_case("dxsetup.exe")
+        && argument.eq_ignore_ascii_case("/silent"))
+    .then_some(program.as_path())
+}
+
+fn run_directx(
+    config: &Config,
+    install: &Path,
+    program: &Path,
+    log: &fs::File,
+) -> Result<bool, Error> {
+    let Some(program) = guest_path(install, program) else {
+        return Ok(false);
+    };
+    let Some((folder, _)) = program.rsplit_once('/') else {
+        return Ok(false);
+    };
+    // Keep the program path out of shell syntax. Wait for the installer's
+    // children before the timeout wrapper tears down the guest.
+    let status = guest(config, Some(install), folder, prerequisites::TIMEOUT)?
+        .args([
+            "/bin/sh", "-c",
+            r#"/opt/wine/bin/wine "$1" /silent; result=$?; /opt/wine/bin/wineserver -w && exit "$result""#,
+            "directx", &program,
+        ])
+        .stdout(log.try_clone()?)
+        .stderr(log.try_clone()?)
+        .status()?;
+    Ok(status.success())
+}
+
+/// A bounded Wine command. The timeout wrapper owns every guest process,
+/// including any descendants still running when the command exits.
+fn guest(
+    config: &Config,
+    install: Option<&Path>,
+    cwd: &str,
+    timeout: Duration,
+) -> Result<Command, Error> {
     let engine = config.runtime.join("engine");
     let mut command = Command::new(engine.join("run-with-timeout.sh"));
     command
-        .arg(BOOT_TIMEOUT.as_secs().to_string())
+        .arg(timeout.as_secs().to_string())
         .arg(engine.join("fexdarwin-run"))
-        .args(["--cwd", HOME]);
+        .args(["--cwd", cwd]);
     for (name, value) in guest_environment(config) {
         command.arg("--env").arg(format!("{name}={value}"));
     }
-    let status = command
+    command
+        .env_clear()
+        .env("FEXDARWIN_LKD", "1")
+        .env("FEXDARWIN_ROOT", config.runtime.join("root"))
+        .env("FEXDARWIN_ROOT_RO", "1")
+        .env("FEXDARWIN_BIND", binds(config, install)?)
+        .stdin(Stdio::null());
+    Ok(command)
+}
+
+fn boot(config: &Config) -> Result<(), Error> {
+    let status = guest(config, None, HOME, BOOT_TIMEOUT)?
         .args([
             "/bin/sh",
             "-c",
             "/opt/wine/bin/wine wineboot --init; /opt/wine/bin/wineserver -w",
         ])
-        .env_clear()
-        .env("FEXDARWIN_LKD", "1")
-        .env("FEXDARWIN_ROOT", config.runtime.join("root"))
-        .env("FEXDARWIN_ROOT_RO", "1")
-        .env("FEXDARWIN_BIND", binds(config, None)?)
-        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()?;

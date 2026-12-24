@@ -4,20 +4,22 @@ import Foundation
 struct EpicKeychain: CredentialStore {
     private let store: KeychainStore<StoredEpicCredentials>
 
-    init(service: String = AppIdentity.keychainService + ".epic") {
-        store = KeychainStore(service: service, account: "epic-session", label: L10n.string("model.brand.epic"))
+    /// The item of `slot`'s account.
+    init(slot: AccountSlot = AccountSlot(.epic), service: String = AppIdentity.keychainService + ".epic") {
+        store = KeychainStore(service: service, account: "epic-session" + slot.suffix,
+                              label: L10n.string("model.brand.epic"))
     }
 
-    func load() async throws -> EpicCredentials? {
+    func load() async throws -> WebAccountCredentials? {
         try await store.load().map {
-            EpicCredentials(accountId: $0.accountId, displayName: $0.displayName, refreshToken: $0.refreshToken)
+            WebAccountCredentials(accountId: $0.accountId, name: $0.displayName, refreshToken: $0.refreshToken)
         }
     }
 
-    func save(_ credentials: EpicCredentials) async throws {
+    func save(_ credentials: WebAccountCredentials) async throws {
         try await store.save(StoredEpicCredentials(
             accountId: credentials.accountId,
-            displayName: credentials.displayName,
+            displayName: credentials.name,
             refreshToken: credentials.refreshToken
         ))
     }
@@ -27,6 +29,7 @@ struct EpicKeychain: CredentialStore {
     }
 }
 
+/// The item as the Keychain keeps it, under Epic's own names.
 private struct StoredEpicCredentials: Codable {
     let accountId: String
     let displayName: String

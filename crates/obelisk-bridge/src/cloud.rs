@@ -9,6 +9,7 @@ pub enum CloudSavedState {
     Conflict,
     Pending,
     Unavailable,
+    NoCloud,
     LocalChanges,
     LastFailed,
     Synced,
@@ -24,6 +25,7 @@ impl From<cloud_status::SavedState> for CloudSavedState {
             SavedState::Conflict => Self::Conflict,
             SavedState::Pending => Self::Pending,
             SavedState::Unavailable => Self::Unavailable,
+            SavedState::NoCloud => Self::NoCloud,
             SavedState::LocalChanges => Self::LocalChanges,
             SavedState::LastFailed => Self::LastFailed,
             SavedState::Synced => Self::Synced,
@@ -40,6 +42,9 @@ pub struct CloudIndicator {
     pub game_session: bool,
     /// Last Cloud sync, in Unix seconds.
     pub synced_at: Option<u64>,
+    /// Last upload confirmed by remote readback, in Unix seconds.
+    pub uploaded_at: Option<u64>,
+    pub failure_key: Option<String>,
     pub pending_upload: bool,
     pub installation_removed: bool,
 }
@@ -50,6 +55,8 @@ impl From<cloud_status::Indicator> for CloudIndicator {
             state: indicator.state.into(),
             game_session: indicator.game_session,
             synced_at: indicator.synced_at,
+            uploaded_at: indicator.uploaded_at,
+            failure_key: indicator.failure_key,
             pending_upload: indicator.pending_upload,
             installation_removed: indicator.installation_removed,
         }
@@ -72,6 +79,7 @@ mod tests {
             (SavedState::Conflict, CloudSavedState::Conflict),
             (SavedState::Pending, CloudSavedState::Pending),
             (SavedState::Unavailable, CloudSavedState::Unavailable),
+            (SavedState::NoCloud, CloudSavedState::NoCloud),
             (SavedState::LocalChanges, CloudSavedState::LocalChanges),
             (SavedState::LastFailed, CloudSavedState::LastFailed),
             (SavedState::Synced, CloudSavedState::Synced),
@@ -82,6 +90,8 @@ mod tests {
                 state: saved,
                 game_session: true,
                 synced_at: Some(1_789_000_000),
+                uploaded_at: Some(1_788_000_000),
+                failure_key: Some("backend.steam.cloud.paths".into()),
                 pending_upload: true,
                 installation_removed: true,
             });
@@ -91,6 +101,8 @@ mod tests {
                     state: exported,
                     game_session: true,
                     synced_at: Some(1_789_000_000),
+                    uploaded_at: Some(1_788_000_000),
+                    failure_key: Some("backend.steam.cloud.paths".into()),
                     pending_upload: true,
                     installation_removed: true,
                 }

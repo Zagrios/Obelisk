@@ -4,8 +4,10 @@
 //! record one vocabulary of events. Only process inspection is replaced.
 use super::*;
 use crate::supervisor::client::Client;
-use std::{fs, path::Path};
+use serde::{Deserialize, Serialize};
+use std::{fs, path::Path, process::Command as Process};
 
+mod gog;
 mod recording;
 
 /// What the storefront's fakes do at each step.
@@ -24,6 +26,9 @@ pub(crate) struct Script {
     pub helper: Helper,
     /// The admission names an executable that does not exist.
     pub missing: bool,
+    /// The storefront grants the launch no licence of its game.
+    #[serde(default)]
+    pub refused: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,13 +85,15 @@ fn choice(cloud: bool) -> crate::cloud::Choice {
 }
 
 /// Events the fakes of every storefront record, in the order they occur.
-const SHARED: [&str; 8] = [
+const SHARED: [&str; 10] = [
     "cloud.prepare",
     "answered",
     "target",
     "cloud.started",
-    "presence:true",
-    "presence:false",
+    "presence:online",
+    "presence:away",
+    "presence:invisible",
+    "presence:offline",
     "cloud.finished",
     "cloud.aborted",
 ];
@@ -148,6 +155,10 @@ fn supervisor_fixture() {
         crate::epic::launch::tests::EpicHarness::NAME => {
             crate::epic::launch::tests::EpicHarness::serve(input, output)
         }
+        gog::GogHarness::NAME => gog::GogHarness::serve(input, output),
+        crate::xbox::launch::tests::XboxHarness::NAME => {
+            crate::xbox::launch::tests::XboxHarness::serve(input, output)
+        }
         other => panic!("unknown harness {other}"),
     };
     if let Err(error) = &served {
@@ -202,8 +213,11 @@ fn helper(directory: &Path, helper: Helper) -> String {
         ),
         // A background process keeps the confirmation pipe open past exit.
         Helper::Unconfirmed => "/bin/sleep 2 &\nexit 7\n".into(),
-        // Within the reply window that follows reaping, not before it.
-        Helper::Late => "/bin/sleep 0.05 &\n".into(),
+        // A background shell keeps the confirmation pipe open until the
+        // game, which takes the helper's pid, has been reaped: its end then
+        // falls in the reply window that follows, without a guessed delay.
+        // It spins rather than sleeps, as a short sleep can outlast the window.
+        Helper::Late => "(while kill -0 $$; do :; done) 2>/dev/null &\n".into(),
     };
     let field = |name: &str| {
         format!(
@@ -228,6 +242,61 @@ pub(crate) fn write_helper(path: &Path, directory: &Path, script: &Script) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, helper(directory, script.helper)).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+/// What a client handed the supervisor it started: the request on the pipe,
+/// the command line and the environment the supervisor started with.
+pub(crate) struct HandedOver {
+    pub request: serde_json::Value,
+    pub arguments: Vec<String>,
+    /// Sorted, without the variables the shell itself adds.
+    pub environment: Vec<String>,
+}
+
+/// Installs at `helper` a supervisor that records its handoff in `into` and
+/// exits without acknowledging it: the client's start then fails.
+pub(crate) fn write_recording_supervisor(helper: &Path, into: &Path) {
+    fs::create_dir_all(helper.parent().unwrap()).unwrap();
+    fs::create_dir_all(into).unwrap();
+    let into = into.to_string_lossy();
+    fs::write(
+        helper,
+        format!(
+            "#!/bin/sh\n\
+             IFS= read -r request\n\
+             printf '%s' \"$request\" > '{into}/request.json'\n\
+             printf '%s\\n' \"$@\" > '{into}/arguments'\n\
+             /usr/bin/env > '{into}/environment'\n"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(helper, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+/// The handoff the recording supervisor of `from` took, if it was started.
+pub(crate) fn handed_over(from: &Path) -> Option<HandedOver> {
+    let request = fs::read(from.join("request.json")).ok()?;
+    let lines = |name: &str| -> Vec<String> {
+        fs::read_to_string(from.join(name))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    };
+    let mut environment: Vec<String> = lines("environment")
+        .into_iter()
+        .filter(|line| {
+            !["PWD=", "OLDPWD=", "SHLVL=", "_="]
+                .iter()
+                .any(|own| line.starts_with(own))
+        })
+        .collect();
+    environment.sort();
+    Some(HandedOver {
+        request: serde_json::from_slice(&request).unwrap(),
+        arguments: lines("arguments"),
+        environment,
+    })
 }
 
 /// The game a fake storefront names in its target.
@@ -428,6 +497,10 @@ macro_rules! lifecycle_suite {
             lifecycle::revoking_a_running_game_withdraws_presence_but_keeps_the_game::<$harness>()
         }
         #[test]
+        fn a_running_game_shows_each_status_the_player_picks() {
+            lifecycle::a_running_game_shows_each_status_the_player_picks::<$harness>()
+        }
+        #[test]
         fn revocation_fences_presence_of_a_late_exec() {
             lifecycle::revocation_fences_presence_of_a_late_exec::<$harness>()
         }
@@ -529,7 +602,7 @@ pub(crate) fn a_launch_prepares_in_order_then_runs_its_game_and_settles_cloud<H:
         .expect("a game that ran reports what it played");
     assert_eq!((played.exit_code, played.exit_signal), (Some(5), None));
     assert!(!played.ended_by_obelisk, "the game exited by itself");
-    assert_eq!(played.frames.count, 0, "without a log, no frames are known");
+    assert!(played.launch_options.is_some());
     assert!(run.ran());
     assert_eq!(
         run.events(),
@@ -537,8 +610,8 @@ pub(crate) fn a_launch_prepares_in_order_then_runs_its_game_and_settles_cloud<H:
             "cloud.prepare",
             "target",
             "cloud.started",
-            "presence:true",
-            "presence:false",
+            "presence:online",
+            "presence:offline",
             "cloud.finished:true",
         ]
     );
@@ -773,6 +846,10 @@ const STRAY: &str = "trap '' TERM\ncp /bin/sleep stray && /usr/bin/codesign -s -
 
 pub(crate) fn force_quitting_ends_what_the_game_left_running_apart_from_it<H: Harness>() {
     let run = launch::<H>(script(STRAY));
+    force_quit_and_check_stray(&run);
+}
+
+fn force_quit_and_check_stray<H: Harness>(run: &Run<H>) {
     run.until(|r| r.phase == Phase::Running);
     run.wait_for("started");
     let stray: u32 = fs::read_to_string(run.directory.join("started"))
@@ -852,12 +929,40 @@ pub(crate) fn revoking_a_running_game_withdraws_presence_but_keeps_the_game<H: H
     run.until(|r| r.phase == Phase::Running);
     run.client.revoke(&H::account()).unwrap();
     // Presence is withdrawn before the reply.
-    assert_eq!(run.presence(), ["presence:true", "presence:false"]);
+    assert_eq!(run.presence(), ["presence:online", "presence:offline"]);
     assert_eq!(run.client.snapshot(None).unwrap().phase, Phase::Running);
     run.release("release-game");
     let finished = run.until(Record::finished);
     assert_eq!(finished.phase, Phase::Finished);
     assert_eq!(finished.exit_code, Some(3));
+}
+
+pub(crate) fn a_running_game_shows_each_status_the_player_picks<H: Harness>() {
+    use obelisk_core::OnlineStatus;
+    let run = launch::<H>(script(HELD));
+    run.until(|r| r.phase == Phase::Running);
+    assert!(
+        run.client
+            .set_status(&H::other_account(), OnlineStatus::Away)
+            .is_err(),
+        "another account is refused"
+    );
+    run.client
+        .set_status(&H::account(), OnlineStatus::Away)
+        .unwrap();
+    run.client
+        .set_status(&H::account(), OnlineStatus::Away)
+        .unwrap();
+    run.client
+        .set_status(&H::account(), OnlineStatus::Invisible)
+        .unwrap();
+    assert_eq!(
+        run.presence(),
+        ["presence:online", "presence:away", "presence:invisible"]
+    );
+    run.release("release-game");
+    run.until(Record::finished);
+    assert_eq!(run.presence().last().unwrap(), "presence:offline");
 }
 
 pub(crate) fn revocation_fences_presence_of_a_late_exec<H: Harness>() {

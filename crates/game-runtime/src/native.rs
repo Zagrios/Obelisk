@@ -1,7 +1,7 @@
 //! A native game's executable inside its installation, and the environment
 //! every game starts with, whatever its storefront.
 use crate::{
-    Error,
+    launch::Error,
     supervisor::{Target, architecture::Architecture},
 };
 use obelisk_core::launch::LaunchTarget;
@@ -37,7 +37,7 @@ pub fn executable(root: &Path, target: &LaunchTarget) -> Result<(PathBuf, Archit
 }
 
 /// The executable an application bundle declares, which must stay inside it.
-fn bundle_executable(bundle: &Path) -> Result<PathBuf, Error> {
+pub(crate) fn bundle_executable(bundle: &Path) -> Result<PathBuf, Error> {
     let output = Command::new("/usr/bin/plutil")
         .args(["-extract", "CFBundleExecutable", "raw", "-o", "-"])
         .arg(bundle.join("Contents/Info.plist"))
@@ -131,7 +131,9 @@ fn environment_from(home: &Path, read: impl Fn(&str) -> Option<String>) -> HashM
 
 /// The player's locale, such as `it_IT`: Obelisk's `LC_ALL`, else its
 /// `LANG`, which Obelisk sets to the player's language as it starts. None
-/// for C, POSIX or a name that is no locale.
+/// for C, POSIX or a name that is no locale. Read where Launch settings are
+/// resolved, in Obelisk's process; they carry it to every process that starts
+/// a game.
 pub(crate) fn player_locale() -> Option<String> {
     locale_from(|key| std::env::var(key).ok())
 }

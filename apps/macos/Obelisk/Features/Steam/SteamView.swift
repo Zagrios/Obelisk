@@ -19,17 +19,15 @@ struct SteamView: View {
     private var browser: some View {
         StorefrontBrowser(
             model: model,
-            storeID: "steam",
-            storeTitle: L10n.string("ui.store.steam"),
             libraryTitle: L10n.string("ui.steam.library"),
             accountName: model.displayName,
             avatarURL: model.avatarURL,
             storePage: model.storePage,
             storeSearch: model.storeSearch,
             scrollMemory: libraryScroll,
-            heroArtwork: Self.heroArtwork,
-            heroLogo: Self.heroLogo,
-            artwork: Self.cover
+            heroArtwork: model.heroArtwork,
+            heroLogo: model.heroLogo,
+            artwork: model.cover
         ) {
             accountMenu
         } gamePage: { game, context in
@@ -37,28 +35,29 @@ struct SteamView: View {
         }
     }
 
-    /// A game's wide artwork, as its library's hero and its page show it.
-    static func heroArtwork(_ game: SteamGame) -> SteamArtwork {
-        SteamArtwork(appId: game.appId, portrait: false, iconHash: game.iconHash)
-    }
-
-    static func heroLogo(_ game: SteamGame) -> SteamHeroLogo {
-        SteamHeroLogo(appId: game.appId, title: game.name)
-    }
-
-    static func cover(_ game: SteamGame) -> SteamArtwork {
-        SteamArtwork(appId: game.appId, iconHash: game.iconHash)
-    }
-
     @ViewBuilder private var accountMenu: some View {
-        Text(model.displayName ?? L10n.string("ui.steam.account"))
+        AccountMenuName(name: model.displayName ?? L10n.string("ui.steam.account"), status: model.onlineStatus)
         Text(L10n.string("ui.library.account_game_count", Int64(model.library.games.count)))
         Divider()
         SteamFriendsMenuButton(model: model)
         Divider()
         Button(L10n.string("ui.library.refresh"), systemImage: "arrow.clockwise", action: model.refresh)
-        Divider()
-        Button(L10n.string("ui.account.sign_out"), systemImage: "rectangle.portrait.and.arrow.right", action: model.signOut)
+    }
+}
+
+extension SteamModel {
+    /// A game's wide artwork, as its library's hero and its page show it.
+    /// Steam's artwork reads what the game's own account loaded of it.
+    func heroArtwork(_ game: SteamGame) -> SteamArtwork {
+        SteamArtwork(appId: game.appId, portrait: false, iconHash: game.iconHash, library: libraryArtwork)
+    }
+
+    func heroLogo(_ game: SteamGame) -> SteamHeroLogo {
+        SteamHeroLogo(appId: game.appId, title: game.name, library: libraryArtwork)
+    }
+
+    func cover(_ game: SteamGame) -> SteamArtwork {
+        SteamArtwork(appId: game.appId, iconHash: game.iconHash, library: libraryArtwork)
     }
 }
 

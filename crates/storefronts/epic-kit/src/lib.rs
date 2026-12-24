@@ -31,6 +31,8 @@ pub enum EpicError {
     UnsafePath(String),
     #[error("backend.epic.integrity")]
     Integrity,
+    #[error("backend.epic.chunkIntegrity")]
+    ChunkIntegrity,
     #[error("backend.epic.cloud_conflict")]
     CloudConflict,
     #[error("backend.epic.content_http")]
@@ -42,9 +44,9 @@ pub enum EpicError {
 }
 
 use obelisk_core::{
-    build_choice::{NOT_NATIVE, Unavailable},
+    build_choice::{MAC_REFUSED, NOT_NATIVE, Unavailable},
     install::InstallError,
-    storefront::{StorefrontCapabilities, StorefrontDescriptor, StorefrontId},
+    publish::PublishError,
     transfer::Cancelled,
 };
 
@@ -61,6 +63,9 @@ impl From<Unavailable> for EpicError {
             Unavailable::NotNative => Self::Service {
                 message: NOT_NATIVE.into(),
             },
+            Unavailable::MacRefused => Self::Service {
+                message: MAC_REFUSED.into(),
+            },
         }
     }
 }
@@ -75,15 +80,11 @@ impl From<InstallError> for EpicError {
     }
 }
 
-pub fn descriptor() -> StorefrontDescriptor {
-    StorefrontDescriptor {
-        id: StorefrontId::Epic,
-        display_name: "Epic Games",
-        capabilities: StorefrontCapabilities {
-            authentication: true,
-            owned_library: true,
-            downloads: true,
-            local_import: false,
-        },
+impl From<PublishError> for EpicError {
+    fn from(error: PublishError) -> Self {
+        match error {
+            PublishError::Mismatch => Self::Integrity,
+            PublishError::Install(error) => error.into(),
+        }
     }
 }

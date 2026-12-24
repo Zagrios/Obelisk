@@ -96,7 +96,12 @@ fn the_build_launched_last_names_the_logs() {
         fortnite,
         home.join("Library/Logs/Obelisk/Epic/wine-Fortnite.log")
     );
-    assert_eq!(files(home, Some(Epic("Fortnite")), now), [fortnite]);
+    assert_eq!(
+        files(home, Some(Epic("Fortnite")), now),
+        std::slice::from_ref(&fortnite)
+    );
+    let cloud = write(&cloud_note(home, Epic("Fortnite")), now, seconds(30));
+    assert_eq!(files(home, Some(Epic("Fortnite")), now), [fortnite, cloud]);
 }
 
 #[test]
@@ -171,11 +176,12 @@ fn names_on_disk_stay_those_older_versions_wrote() {
         format!("Steam/failed-42-{run}.json"),
     ]
     .map(|name| write(&logs.join(name), now, seconds(60)));
-    let epic = write(&logs.join("Epic/game-app.log"), now, seconds(60));
+    let epic = ["Epic/game-app.log", "Epic/cloud-app.log"]
+        .map(|name| write(&logs.join(name), now, seconds(60)));
     let gog = write(&logs.join("GOG/game-7.log"), now, seconds(60));
 
     assert_eq!(files(home, Some(Steam(42)), now), steam);
-    assert_eq!(files(home, Some(Epic("app")), now), [epic]);
+    assert_eq!(files(home, Some(Epic("app")), now), epic);
     assert_eq!(files(home, Some(Gog("7")), now), [gog]);
 }
 
@@ -194,4 +200,41 @@ fn a_new_launch_keeps_the_last_launchs_log_beside_its_own() {
     );
     open_log(&log).unwrap();
     assert_eq!(fs::read_to_string(&previous).unwrap(), "second");
+}
+
+#[test]
+fn a_storage_failure_tells_the_log_where_it_happened() {
+    static TOLD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    // The only test that sets the process's log.
+    set_log(|message| TOLD.lock().unwrap().push(message.to_owned()));
+    let missing = tempfile::tempdir().unwrap().path().join("missing");
+    let read = || -> Result<Vec<u8>, crate::launch::Error> { Ok(fs::read(&missing)?) };
+    let at = format!("{}:{}", file!(), line!() - 1);
+
+    assert_eq!(read(), Err(crate::launch::Error::Storage));
+
+    let told = TOLD.lock().unwrap();
+    assert!(
+        told.iter().any(
+            |message| message.starts_with(&format!("Storage failed at {at}: "))
+                && message.ends_with("(os error 2)")
+        ),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn a_note_keeps_its_newest_lines() {
+    let folder = tempfile::tempdir().unwrap();
+    let note = folder.path().join("Steam/cloud-1.log");
+    for line in 0..1000 {
+        add_to_note(&note, &format!("failure {line}\n"));
+    }
+    let kept = fs::read_to_string(&note).unwrap();
+    assert!(kept.len() <= NOTE_BYTES);
+    assert!(
+        kept.starts_with("failure "),
+        "a note starts at a line's start"
+    );
+    assert!(kept.ends_with("failure 999\n"));
 }

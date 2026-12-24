@@ -4,7 +4,7 @@
 //! zlib-compressed from the CDN.
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 
-use obelisk_core::install::safe_relative_path;
+use obelisk_core::{Version, install::safe_relative_path};
 use serde::{Deserialize, Serialize};
 
 use crate::GogError;
@@ -29,6 +29,9 @@ pub(crate) struct Build {
     pub version_name: String,
     #[serde(default)]
     pub link: String,
+    /// When GOG published it, as `2025-08-28T07:29:12+0000`.
+    #[serde(default)]
+    pub date_published: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -38,13 +41,16 @@ pub(crate) struct Builds {
 }
 
 impl Builds {
-    /// The newest build of the default branch, as Galaxy picks it: GOG lists
-    /// the newest first, older generations among them.
-    pub fn current(self) -> Option<Build> {
-        self.items
-            .into_iter()
-            .find(|build| build.branch.is_none())
-            .filter(|build| build.generation == 2)
+    /// The build `version` names: the newest of its branch, the default one
+    /// when it names none, as Galaxy picks it, or the past build it holds.
+    /// Only a generation 2 build is installed.
+    pub fn of(self, version: &Version) -> Option<Build> {
+        let mut items = self.items.into_iter();
+        match &version.build {
+            Some(past) => items.find(|build| build.build_id == past.id),
+            None => items.find(|build| build.branch == version.branch),
+        }
+        .filter(|build| build.generation == 2)
     }
 }
 

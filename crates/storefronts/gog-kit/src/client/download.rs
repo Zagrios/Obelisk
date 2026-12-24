@@ -10,13 +10,13 @@ use obelisk_core::{
     build_choice::GameBuilds,
     install::hex,
     installation::{self, Destination, InstallFailure, InstalledFiles, TransferError},
-    mac_build,
     platform::Platform,
-    transfer::{CancelToken, TransferBusy, TransferContext, Transfers},
+    transfer::{TransferBusy, TransferContext, Transfers},
+    version::{PastBuild, Version},
 };
 use serde::{Deserialize, Serialize};
 
-use super::{Client, PLATFORM, content_platform, launch, valid_product_id, write_platform};
+use super::{Client, GameDetails, PLATFORM, content_platform, valid_product_id, write_platform};
 use crate::{
     GogError,
     auth::Api,
@@ -136,14 +136,15 @@ struct Prepared {
     user_id: String,
 }
 
-/// The build Obelisk installs of `product_id` for `platform` (`osx` or
-/// `windows`), and its manifest.
-async fn current_build(
+/// The build of `version` Obelisk installs of `product_id` for `platform`
+/// (`osx` or `windows`), and its manifest.
+async fn version_build(
     api: &Api,
     product_id: &str,
     platform: &str,
+    version: &Version,
 ) -> Result<(BuildManifest, String), GogError> {
-    let build = listed_build(api, product_id, platform).await?;
+    let build = listed_build(api, product_id, platform, version).await?;
     Ok((
         build_manifest(api, product_id, &build).await?,
         build.version_name,
@@ -163,9 +164,23 @@ async fn build_manifest(
     Ok(manifest)
 }
 
-/// The build Obelisk installs of `product_id` for `platform`, as GOG lists
-/// it, before its manifest is read.
-async fn listed_build(api: &Api, product_id: &str, platform: &str) -> Result<Build, GogError> {
+/// The build of `version` Obelisk installs of `product_id` for `platform`, as
+/// GOG lists it, before its manifest is read.
+async fn listed_build(
+    api: &Api,
+    product_id: &str,
+    platform: &str,
+    version: &Version,
+) -> Result<Build, GogError> {
+    listed_builds(api, product_id, platform)
+        .await?
+        .of(version)
+        .ok_or(GogError::NoBuild)
+}
+
+/// Every build GOG lists of `product_id` for `platform` without a
+/// password, the newest first. None is a product GOG has no build of.
+async fn listed_builds(api: &Api, product_id: &str, platform: &str) -> Result<Builds, GogError> {
     let mut url = endpoint(
         &api.content,
         &["products", product_id, "os", platform, "builds"],
@@ -181,8 +196,7 @@ async fn listed_build(api: &Api, product_id: &str, platform: &str) -> Result<Bui
         return Err(GogError::NoBuild);
     }
     check_status(response.status())?;
-    let builds: Builds = crate::http::bounded_json(response, 16 * 1024 * 1024).await?;
-    builds.current().ok_or(GogError::NoBuild)
+    crate::http::bounded_json(response, 16 * 1024 * 1024).await
 }
 
 /// `listed_build`, none when GOG has no such build.
@@ -190,8 +204,9 @@ async fn present_build(
     api: &Api,
     product_id: &str,
     platform: &str,
+    version: &Version,
 ) -> Result<Option<Build>, GogError> {
-    match listed_build(api, product_id, platform).await {
+    match listed_build(api, product_id, platform, version).await {
         Ok(build) => Ok(Some(build)),
         Err(GogError::NoBuild) => Ok(None),
         Err(error) => Err(error),
@@ -335,46 +350,59 @@ impl Client {
     }
 
     /// The build a download of the game installs, with the depots of
-    /// `language`: the Mac build when its game runs natively on Apple
-    /// silicon, else the Windows build. `cancel_download` stops it.
-    pub async fn platform(&self, product_id: &str, language: &str) -> Result<Platform, GogError> {
+    /// `language`: the one its player `chosen`, else the Mac build when its
+    /// game runs natively on Apple silicon, else the Windows build.
+    /// `cancel_download` stops it.
+    pub async fn platform(
+        &self,
+        product_id: &str,
+        language: &str,
+        chosen: Option<Platform>,
+        version: &Version,
+    ) -> Result<Platform, GogError> {
         self.build_choice
             .pick(async |pick| {
                 if !valid_product_id(product_id) || language.is_empty() || language.len() > 32 {
                     return Err(GogError::Protocol);
                 }
-                pick.of(&CurrentBuilds {
+                let game = CurrentBuilds {
                     client: self,
                     product_id,
                     language,
-                })
-                .await
+                    version,
+                };
+                pick.of_choice(&game, chosen).await
             })
             .await
     }
 
-    /// The build the game's page shows before any download, and its size
-    /// with the depots of `language`: the Mac build, unless a download found
-    /// that its game does not run natively and GOG has a Windows build of
-    /// it. None of the build's files is read.
+    /// What the game's page shows before any download, with the depots of
+    /// `language`: the Mac build, unless a download found that its game does
+    /// not run natively and GOG has a Windows build of it, whether GOG offers
+    /// both, and the size of the one shown. None of the build's files is
+    /// read.
     pub(super) async fn shown_build(
         &self,
         access_token: &str,
         product_id: &str,
         language: &str,
-    ) -> Result<(Platform, Option<u64>), GogError> {
+    ) -> Result<GameDetails, GogError> {
+        let current = Version::current();
         let game = CurrentBuilds {
             client: self,
             product_id,
             language,
+            version: &current,
         };
         let offered = game.builds().await?;
+        let both_builds = offered.both();
+        let versions = offered.version_names(|build| Some(&build.version_name));
         let (platform, build) = self
             .build_choice
             .shown(&game, offered)
             .await
             .ok_or(GogError::NoBuild)?;
-        let size = match self
+        let installation_bytes = match self
             .build_size(access_token, product_id, &build, language)
             .await
         {
@@ -382,48 +410,13 @@ impl Client {
             Err(GogError::Unauthorized) => return Err(GogError::Unauthorized),
             Err(_) => None,
         };
-        Ok((platform, size))
-    }
-
-    /// Whether the program the primary play task of `installed` starts holds
-    /// an arm64 slice.
-    async fn plays_natively(
-        &self,
-        product_id: &str,
-        installed: &Installed,
-        content_root: &str,
-        cancel: &CancelToken,
-    ) -> Result<bool, GogError> {
-        let from_root = |path: &str| match content_root {
-            "" => path.to_owned(),
-            root => format!("{root}/{path}"),
-        };
-        let mut listing = mac_build::Listing::default();
-        for (index, file) in installed.files.iter().enumerate() {
-            listing.file(&file.path, index, file.file.size());
-        }
-        for link in &installed.links {
-            listing.link(&link.path, &link.target);
-        }
-        let links = SecureLinks::new(self.secure_links());
-        let http = &self.tokens.api.http;
-        let links = &links;
-        let read = move |index: usize, bytes: u64| {
-            content::read(http, links, &installed.files[index], bytes, cancel)
-        };
-        let mut program = None;
-        for info in launch::info_files(product_id) {
-            if let Some((file, size)) = listing.find(&from_root(&info))
-                && size <= launch::MAX_INFO_BYTES as u64
-            {
-                program = launch::played_program(&read(file, size).await?);
-                break;
-            }
-        }
-        let Some(program) = program else {
-            return Ok(false);
-        };
-        mac_build::runs_natively(&listing, &from_root(&program), &[], read).await
+        Ok(GameDetails {
+            platform: Some(platform),
+            both_builds,
+            installation_bytes,
+            macos_version: versions.mac,
+            windows_version: versions.windows,
+        })
     }
 
     /// The size of the listed `build` an installation in `language` holds.
@@ -443,13 +436,35 @@ impl Client {
         Ok(depots.iter().map(|depot| depot.size).sum())
     }
 
-    /// Whether GOG's current build of the game differs from the one installed
-    /// in `directory`. An installation whose receipt is gone needs its
-    /// Transfer too. It reads GOG's public build list only.
+    /// Every build GOG lists of the game for `platform` that Obelisk may
+    /// install, the newest first: generation 2 builds of the default branch
+    /// and of the branches open without a password.
+    pub async fn builds(
+        &self,
+        product_id: &str,
+        platform: Platform,
+    ) -> Result<Vec<ListedBuild>, GogError> {
+        if !valid_product_id(product_id) {
+            return Err(GogError::Protocol);
+        }
+        let listed =
+            match listed_builds(&self.tokens.api, product_id, content_platform(platform)).await {
+                Ok(listed) => listed,
+                Err(GogError::NoBuild) => return Ok(Vec::new()),
+                Err(error) => return Err(error),
+            };
+        Ok(ListedBuild::of(listed))
+    }
+
+    /// Whether GOG's build of the game's `version` differs from the one
+    /// installed in `directory`. An installation
+    /// whose receipt is gone needs its Transfer too. It reads GOG's public
+    /// build list only.
     pub async fn update_available(
         &self,
         product_id: &str,
         platform: Platform,
+        version: &Version,
         directory: &Path,
     ) -> Result<bool, GogError> {
         if !valid_product_id(product_id) {
@@ -460,28 +475,34 @@ impl Client {
         else {
             return Ok(true);
         };
-        let current =
-            listed_build(&self.tokens.api, product_id, content_platform(platform)).await?;
+        let current = listed_build(
+            &self.tokens.api,
+            product_id,
+            content_platform(platform),
+            version,
+        )
+        .await?;
         // A build without its identity cannot be compared.
         Ok(!current.build_id.is_empty()
             && !installed.build_id.is_empty()
             && current.build_id != installed.build_id)
     }
 
-    /// Installs `product_id`'s current build for `platform`, with the depots
-    /// of `language`, in its dedicated folder under `parent`, or updates and
-    /// repairs the installation there.
+    /// Installs `product_id`'s build of `version` for `platform`, with the
+    /// depots of `language`, in its dedicated folder under `parent`, or
+    /// updates and repairs the installation there.
     pub async fn download(
         &self,
         product_id: &str,
         platform: Platform,
         language: &str,
+        version: &Version,
         parent: &Path,
     ) -> Result<Installation, GogError> {
         if !valid_product_id(product_id) || language.is_empty() || language.len() > 32 {
             return Err(GogError::Protocol);
         }
-        let directory = installation_directory_name(product_id, platform);
+        let directory = installation_directory_name(product_id, platform, version);
         installation::install(
             &self.downloads,
             product_id,
@@ -491,13 +512,11 @@ impl Client {
             },
             |_, cancel| async move {
                 let prepared = cancel
-                    .race(self.prepare_download(product_id, platform, language))
+                    .race(self.prepare_download(product_id, platform, language, version))
                     .await??;
                 // A revoked account withdraws nothing: the receipt stays until
                 // the installation lock is taken.
-                if self.tokens.session.lock().await.is_none() {
-                    return Err(GogError::Unauthorized);
-                }
+                self.tokens.session.check().await?;
                 Ok(prepared)
             },
             |prepared, destination, transfer| async move {
@@ -520,11 +539,12 @@ impl Client {
         product_id: &str,
         platform: Platform,
         language: &str,
+        version: &Version,
     ) -> Result<Prepared, GogError> {
         let user_id = self.credentials().await?.user_id;
         let api = &self.tokens.api;
         let ((manifest, version_name), owned) = tokio::try_join!(
-            current_build(api, product_id, content_platform(platform)),
+            version_build(api, product_id, content_platform(platform), version),
             self.with_access_token(|token| async move { owned(api, &token).await }),
         )?;
         let (products, depots) = owned_depots(&manifest, &owned, language)?;
@@ -637,7 +657,7 @@ impl Client {
         let links = Arc::new(SecureLinks::new(self.secure_links()));
         let progress = transfer.clone();
         let summary = content::download(
-            self.tokens.api.http.clone(),
+            self.cdn.clone(),
             links,
             Arc::new(installed),
             key,
@@ -647,9 +667,7 @@ impl Client {
         )
         .await?;
         cancel.check()?;
-        if self.tokens.session.lock().await.is_none() {
-            return Err(GogError::Unauthorized);
-        }
+        self.tokens.session.check().await?;
         Ok(InstalledFiles {
             receipt: Installation {
                 product_id: product_id.into(),
@@ -714,8 +732,108 @@ impl Client {
     }
 }
 
-/// The dedicated directory name for one GOG installation. The host relies on
-/// this exact scheme to recognise and remove installations it created.
-pub fn installation_directory_name(product_id: &str, platform: Platform) -> String {
-    format!("gog-{product_id}-{}", PLATFORM.name(platform))
+/// The dedicated directory name for one GOG installation of `version`. The
+/// host relies on this exact scheme to recognise and remove installations it
+/// created.
+pub fn installation_directory_name(
+    product_id: &str,
+    platform: Platform,
+    version: &Version,
+) -> String {
+    format!(
+        "gog-{product_id}-{}{}",
+        PLATFORM.name(platform),
+        version.folder_suffix()
+    )
+}
+
+/// One build GOG lists of a game for a platform, which a player may install.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedBuild {
+    /// What installs it: the current version for the newest build of the
+    /// default branch, the branch for the newest of another, else the past
+    /// build itself.
+    pub version: Version,
+    /// What its publisher calls it, such as `2.31a`.
+    pub version_name: String,
+    /// When GOG published it, in seconds since 1970.
+    pub published_at: Option<u64>,
+}
+
+impl ListedBuild {
+    /// The builds of `listed` Obelisk may install, in GOG's order, the
+    /// newest first. A branch is followed from its newest build, as
+    /// `Builds::of` takes it; one whose newest build is of generation 1
+    /// offers its older builds alone.
+    fn of(listed: Builds) -> Vec<Self> {
+        let mut heads: Vec<Option<String>> = Vec::new();
+        listed
+            .items
+            .into_iter()
+            .filter_map(|build| {
+                let newest = !heads.contains(&build.branch);
+                if newest {
+                    heads.push(build.branch.clone());
+                }
+                if build.generation != 2 || build.build_id.is_empty() {
+                    return None;
+                }
+                Some(ListedBuild {
+                    version: Version {
+                        build: (!newest).then(|| PastBuild {
+                            id: build.build_id,
+                            name: build.version_name.clone(),
+                        }),
+                        branch: build.branch,
+                    },
+                    published_at: build
+                        .date_published
+                        .as_deref()
+                        .and_then(obelisk_core::date::unix_seconds),
+                    version_name: build.version_name,
+                })
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod listing_tests {
+    use super::*;
+
+    #[test]
+    fn the_newest_build_of_each_branch_follows_it_and_the_older_ones_stay_as_they_are() {
+        let listed: Builds = serde_json::from_value(serde_json::json!({"items": [
+            {"build_id": "6", "branch": null, "generation": 2, "version_name": "2.5",
+             "date_published": "2026-10-22T15:28:42+0000"},
+            {"build_id": "5", "branch": "legacy", "generation": 1, "version_name": "1.7"},
+            {"build_id": "4", "branch": null, "generation": 2, "version_name": "2.31a"},
+            {"build_id": "3", "branch": "legacy", "generation": 2, "version_name": "1.63"},
+            {"build_id": "2", "branch": "Next-gen", "generation": 2, "version_name": "4.04b"},
+            {"build_id": "1", "branch": null, "generation": 1, "version_name": "1.0"},
+        ]}))
+        .unwrap();
+        let builds = ListedBuild::of(listed);
+        let past = |id: &str, name: &str, branch: Option<&str>| Version {
+            branch: branch.map(str::to_owned),
+            build: Some(PastBuild {
+                id: id.into(),
+                name: name.into(),
+            }),
+        };
+        let versions: Vec<_> = builds.iter().map(|build| build.version.clone()).collect();
+        assert_eq!(
+            versions,
+            [
+                Version::current(),
+                past("4", "2.31a", None),
+                // The legacy branch's newest build is of generation 1.
+                past("3", "1.63", Some("legacy")),
+                Version::branch("Next-gen"),
+            ]
+        );
+        assert_eq!(builds[0].version_name, "2.5");
+        assert_eq!(builds[0].published_at, Some(1_792_682_922));
+        assert_eq!(builds[1].published_at, None);
+    }
 }

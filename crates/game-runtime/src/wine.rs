@@ -4,13 +4,14 @@
 //! translated here for the engine its Launch settings name, by that engine's
 //! adapter.
 use crate::{
-    Error,
+    launch::Error,
     supervisor::{Target, architecture::Architecture},
 };
 use obelisk_core::{Platform, launch::LaunchTarget};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
+    ffi::OsStr,
     fs,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -19,9 +20,12 @@ use std::{
 };
 
 pub(crate) mod linux_engine;
-mod rosetta;
+mod macos;
+mod prerequisites;
 
-/// The user every prefix of CrossOver's Wine names its profile after.
+pub(crate) use macos::process::EpicRelaunch;
+
+/// The Windows account every engine uses for its saves.
 const USER: &str = "crossover";
 /// A command that ends a game is stopped after this long: the Wine server it
 /// talks to may be frozen with the game.
@@ -53,6 +57,9 @@ pub enum Engine {
     /// Voile's Wine for Linux, which voile-lkd's engine runs natively; for the
     /// games whose Launch settings name it.
     Linux,
+    /// A Wine built for arm64 macOS, whose FEX runs only the game's x86 code;
+    /// for the games whose Launch settings name it.
+    Arm64,
 }
 
 /// The graphics backend that renders a Windows game's Direct3D 10 to 12
@@ -113,10 +120,65 @@ impl Default for GraphicsOptions {
     }
 }
 
-/// The Wine prefix of the Windows installation in `install`, named after the
-/// installation's folder.
-pub fn prefix(prefixes: &Path, install: &Path) -> Result<PathBuf, Error> {
-    let name = install.file_name().ok_or(Error::NotExecutable)?;
+/// A Windows installation as what it runs with is kept: the folder its files
+/// are in, and the name its Wine prefix and its Launch settings go by. A
+/// storefront's installation goes by its folder's name, which names its
+/// storefront and game; an Added program by its own, whatever folder holds
+/// it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Install<'a> {
+    folder: &'a Path,
+    /// None for a folder without a name, such as `/`, which keeps nothing.
+    name: Option<&'a OsStr>,
+    /// The engine it runs on whatever its Launch settings say, if any.
+    engine: Option<Engine>,
+}
+
+impl<'a> Install<'a> {
+    /// The installation in `folder`, named after it.
+    pub fn new(folder: &'a Path) -> Self {
+        Self {
+            folder,
+            name: folder.file_name(),
+            engine: None,
+        }
+    }
+
+    /// The installation in `folder`, named `name` apart from it.
+    pub fn named(folder: &'a Path, name: &'a str) -> Self {
+        Self {
+            folder,
+            name: Some(OsStr::new(name)),
+            engine: None,
+        }
+    }
+
+    /// It, on `engine` whatever its player or its profile choose, when there
+    /// is one: an Added program its installer put in that engine's Wine
+    /// prefix runs there.
+    pub(crate) fn pinned(self, engine: Option<Engine>) -> Self {
+        Self { engine, ..self }
+    }
+
+    /// The folder its files are in.
+    pub fn folder(self) -> &'a Path {
+        self.folder
+    }
+
+    /// The name its Wine prefix and Launch settings go by.
+    pub(crate) fn name(self) -> Option<&'a OsStr> {
+        self.name
+    }
+
+    /// The engine it is pinned to, if any.
+    pub(crate) fn engine(self) -> Option<Engine> {
+        self.engine
+    }
+}
+
+/// The Wine prefix of the Windows installation `install`, named as it is.
+pub fn prefix(prefixes: &Path, install: Install<'_>) -> Result<PathBuf, Error> {
+    let name = install.name().ok_or(Error::NotExecutable)?;
     Ok(prefixes.join(name))
 }
 
@@ -128,9 +190,16 @@ impl Config {
         self.settings.engine.adapter()
     }
 
-    /// How the game starts.
+    /// What starting the game asks of the Mac: `Intel` asks for Rosetta.
     pub(crate) fn architecture(&self) -> Architecture {
-        self.adapter().facts().architecture
+        self.adapter().architecture(&self.settings)
+    }
+
+    /// Whether the runtime's Wine has the Windows library `name` built in,
+    /// such as the one a storefront's games cannot start without and that an
+    /// older Voile release lacks.
+    pub(crate) fn has_library(&self, name: &str) -> bool {
+        self.adapter().libraries(self).join(name).is_file()
     }
 
     /// How long the engine's launcher gets on a Force Quit to stop its own
@@ -178,18 +247,17 @@ impl Config {
     /// reads the log, such as a bug report's reader. Of the arguments, only
     /// those its player adds: a storefront's may carry credentials.
     pub(crate) fn log_header(&self) -> String {
+        let graphics = match self.settings.compatibility {
+            true => "wined3d",
+            false => self.settings.graphics.name(),
+        };
         let mut header = format!(
-            "obelisk: engine={} graphics={}",
+            "obelisk: engine={} graphics={graphics}",
             self.adapter().facts().name,
-            self.settings.graphics.name()
         );
-        let ray_tracing = crate::launch_settings::offer(self.settings.engine)
-            .graphics(self.settings.graphics)
-            .is_some_and(|offer| {
-                offer
-                    .options
-                    .contains(&crate::launch_settings::GraphicsOption::RayTracing)
-            });
+        let ray_tracing = self
+            .settings
+            .takes(crate::launch_settings::GraphicsOption::RayTracing);
         if ray_tracing {
             let state = if self.settings.options.ray_tracing {
                 "on"
@@ -197,6 +265,27 @@ impl Config {
                 "off"
             };
             header.push_str(&format!(" ray_tracing={state}"));
+        }
+        if self.settings.render_percent != crate::launch_settings::FULL_RENDER_PERCENT {
+            header.push_str(&format!(" render_percent={}", self.settings.render_percent));
+        }
+        if self.settings.metalfx_spatial {
+            header.push_str(" metalfx_spatial=on");
+        }
+        if self.settings.low_latency {
+            header.push_str(" low_latency=on");
+        }
+        if self.settings.emulate_modes {
+            header.push_str(" emulate_modes=on");
+        }
+        if self.settings.scroll_percent != crate::launch_settings::NORMAL_SCROLL_PERCENT {
+            header.push_str(&format!(" scroll_percent={}", self.settings.scroll_percent));
+        }
+        if !self.settings.game_mode {
+            header.push_str(" game_mode=off");
+        }
+        if let Some(cap) = self.settings.frame_cap {
+            header.push_str(&format!(" frame_cap={cap}"));
         }
         // Only a development runtime has no manifest.
         let voile = crate::voile::release_of(&self.runtime);
@@ -227,13 +316,20 @@ impl Config {
 
 /// One engine's side of a Windows game: where it keeps an installation's
 /// prefix and its runtime, how it readies the prefix and starts the game
-/// there, and how what runs there ends. Rosetta's Wine and the Linux engine
-/// are its two adapters; `Engine::adapter` picks one.
+/// there, and how what runs there ends. The two macOS engines share an
+/// adapter. The Linux engine supplies its own.
 trait Adapter {
     /// What the engine is, whatever the game.
     fn facts(&self) -> &'static Facts;
+    /// What starting a game its launch `settings` run asks of the Mac:
+    /// `Intel` when any of what runs it is an Intel program, which Rosetta
+    /// translates.
+    fn architecture(&self, settings: &crate::launch_settings::Settings) -> Architecture;
     /// Its runtime among Voile's in `voile`, once installed.
     fn runtime(&self, voile: &Path) -> Option<PathBuf>;
+    /// Where the runtime's Wine keeps the 64-bit Windows libraries it has
+    /// built in.
+    fn libraries(&self, config: &Config) -> PathBuf;
     /// Its prefix of the installation whose Rosetta prefix is `rosetta`.
     fn prefix(&self, rosetta: &Path) -> Result<PathBuf, Error>;
     /// Readies config's prefix for a game whose program is already checked:
@@ -243,19 +339,23 @@ trait Adapter {
         &self,
         config: &Config,
         locations: &crate::Locations,
+        install: &Path,
         storefront: &dyn Furnisher,
     ) -> Result<(), Error>;
     /// How `program`, checked inside `game.install`, starts with
     /// `launched`'s arguments and working directory, behind the storefront's
-    /// helper, with `environment`, the Game session's own.
+    /// helper, with `environment`, the Game session's own, and reads what
+    /// that session shares with it.
+    #[allow(clippy::too_many_arguments)]
     fn target(
         &self,
         config: &Config,
         game: &Game<'_>,
         launched: &LaunchTarget,
-        program: PathBuf,
+        program: Program,
         additions: Additions,
         environment: HashMap<String, String>,
+        shared: Option<&Shared<'_>>,
     ) -> Result<Target, Error>;
     /// A file the game reads, in a private folder that lives as long as the
     /// returned TempDir, and its Windows path.
@@ -298,8 +398,6 @@ trait Adapter {
 struct Facts {
     /// How the game's log names it.
     name: &'static str,
-    /// How its games start.
-    architecture: Architecture,
     /// The gamepad service its supervisor runs while the game does, inside
     /// its runtime; none when the engine's launcher starts its own.
     input_service: Option<&'static str>,
@@ -382,9 +480,24 @@ impl Engine {
     /// The adapter that runs this engine's games.
     fn adapter(self) -> &'static dyn Adapter {
         match self {
-            Self::Rosetta => &rosetta::RosettaWine,
+            Self::Rosetta => &macos::MacWine::Rosetta,
             Self::Linux => &linux_engine::LinuxEngine,
+            Self::Arm64 => &macos::MacWine::Arm64,
         }
+    }
+
+    /// The Wine prefix this engine keeps of the Windows installation
+    /// `install`, among `prefixes`.
+    pub(crate) fn prefix(self, prefixes: &Path, install: Install<'_>) -> Result<PathBuf, Error> {
+        self.adapter().prefix(&prefix(prefixes, install)?)
+    }
+
+    /// The optional Mach9 engine runs only where Voile supplies it.
+    pub(crate) fn arm64_available(library: &Path) -> bool {
+        Self::Arm64
+            .adapter()
+            .runtime(&crate::Locations::voile(library))
+            .is_some()
     }
 
     /// The names Obelisk sets in this engine's Wine.
@@ -397,8 +510,9 @@ impl Engine {
     pub(crate) fn runs(self, path: &Path) -> bool {
         match self.adapter().facts().programs {
             Programs::All => true,
-            Programs::X86_64 => crate::pe::Program::open(path)
-                .is_none_or(|program| program.is_x86_64() && !program.is_dotnet()),
+            Programs::X86_64 => crate::pe::Program::open(path).is_none_or(|program| {
+                program.machine() == crate::pe::Machine::X86_64 && !program.is_dotnet()
+            }),
         }
     }
 }
@@ -414,6 +528,11 @@ pub trait Storefront {
     const PASSED: &'static [&'static str] = &[];
     /// Whether its games reach Valve's steamclient through lsteamclient.
     const STEAM_CLIENT: bool = false;
+    /// Whether its installations keep their programs sealed, as an Xbox
+    /// package does: encrypted on disk, where they read as no Windows
+    /// program, and opened for a Game session alone, which shares their
+    /// plain bytes with its game's Wine.
+    const SEALED: bool = false;
     /// The programs it names to run once in a prefix before a game first
     /// starts, in order.
     fn prerequisites(&self) -> Result<Vec<Prerequisite>, Error>;
@@ -441,21 +560,38 @@ fn prepare<S: Storefront>(
     target: &LaunchTarget,
     storefront: &S,
 ) -> Result<(), Error> {
-    program(install, target)?;
-    config.adapter().ready(config, locations, storefront)
+    program(install, target, S::SEALED)?;
+    config
+        .adapter()
+        .ready(config, locations, install, storefront)
+}
+
+/// What a Game session shares with its game's Wine while the game runs: a
+/// private folder on the Mac's disk, and the variables that tell that Wine's
+/// unix side where to read. Rosetta's Wine reads the folder where it is; the
+/// Linux engine's guest, which cannot see the Mac's disk, at a place of its
+/// own.
+pub(crate) struct Shared<'a> {
+    pub folder: &'a Path,
+    /// Variables that each name a path inside the folder.
+    pub paths: &'a [(&'static str, &'a Path)],
+    /// Variables that name the game's installation.
+    pub installation: &'a [&'static str],
 }
 
 /// The game `target` names, or the program its launch settings start
 /// instead, that Wine starts in the prefix with `environment` and Wine's own
-/// settings, as S completes it, logging to the installation's log.
+/// settings, as S completes it, logging to the installation's log. `shared`
+/// is what its Game session shares with that Wine, if anything.
 pub(crate) fn target<S: Storefront>(
     config: &Config,
     game: &Game<'_>,
     target: &LaunchTarget,
     environment: HashMap<String, String>,
+    shared: Option<&Shared<'_>>,
 ) -> Result<Target, Error> {
     let launched = config.settings.started(game.install, target);
-    let program = program(game.install, &launched)?;
+    let program = program(game.install, &launched, S::SEALED)?;
     config.adapter().target(
         config,
         game,
@@ -463,6 +599,7 @@ pub(crate) fn target<S: Storefront>(
         program,
         Additions::of::<S>(),
         environment,
+        shared,
     )
 }
 
@@ -478,16 +615,39 @@ pub(crate) fn private_file(
     config.adapter().private_file(config, name, bytes)
 }
 
-/// The Windows program `target` names, when it is one inside `install`.
-fn program(install: &Path, target: &LaunchTarget) -> Result<PathBuf, Error> {
+/// What Wine starts of an installation, checked inside it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Program {
+    /// A Windows program.
+    Executable(PathBuf),
+    /// A Windows Installer package, which Windows Installer installs.
+    Package(PathBuf),
+}
+
+/// The Windows program or package `target` names, when it is one inside
+/// `install`. A `sealed` program is a file there, which reads as a program
+/// only once its Game session opened it.
+fn program(install: &Path, target: &LaunchTarget, sealed: bool) -> Result<Program, Error> {
     let root = install.canonicalize()?;
     let executable = Path::new(&target.executable)
         .canonicalize()
         .map_err(|_| Error::NotExecutable)?;
-    if !executable.starts_with(&root) || crate::pe::Program::open(&executable).is_none() {
+    if !executable.starts_with(&root) {
         return Err(Error::NotExecutable);
     }
-    Ok(executable)
+    if sealed {
+        return match executable.is_file() {
+            true => Ok(Program::Executable(executable)),
+            false => Err(Error::NotExecutable),
+        };
+    }
+    if crate::pe::Program::open(&executable).is_some() {
+        Ok(Program::Executable(executable))
+    } else if crate::msi::Package::open(&executable).is_some() {
+        Ok(Program::Package(executable))
+    } else {
+        Err(Error::NotExecutable)
+    }
 }
 
 /// A program run once in a prefix before its game starts, such as a DirectX
@@ -517,39 +677,52 @@ pub struct Installation {
     /// Where Wine logs while its game runs.
     log: PathBuf,
     settings: crate::launch_settings::Settings,
+    /// The oldest Voile release its game runs in, as its profile says.
+    minimum_voile: Option<&'static str>,
 }
 
 impl Installation {
-    /// The installation of `game` in `install`, when `platform` is the
-    /// Windows build, run as the game's profile and its player's launch
-    /// settings say, in the player's language.
-    pub fn of(
+    /// The Windows installation `install` of `game`, run as
+    /// `launch_settings` say, resolved once for this launch.
+    pub(crate) fn new(
         locations: &crate::Locations,
         game: crate::profile::Game<'_>,
-        platform: Platform,
-        install: &Path,
-    ) -> Result<Option<Self>, Error> {
-        if platform != Platform::Windows {
-            return Ok(None);
-        }
-        let mut settings = crate::launch_settings::of(&locations.library, game, install).settings;
-        if let Some(locale) = crate::native::player_locale() {
-            let language = crate::profile::language_argument(game, &settings.arguments, &locale);
-            settings.profile_arguments.extend(language);
-        }
-        let rosetta = prefix(&locations.wine_prefixes, install)?;
-        let prefix = settings.engine.adapter().prefix(&rosetta)?;
-        Ok(Some(Self {
-            install: install.to_owned(),
-            prefix,
+        install: Install<'_>,
+        launch_settings: crate::launch_settings::View,
+    ) -> Result<Self, Error> {
+        let settings = launch_settings.settings;
+        Ok(Self {
+            install: install.folder().to_owned(),
+            prefix: settings.engine.prefix(&locations.wine_prefixes, install)?,
             log: log(locations, game),
             settings,
-        }))
+            minimum_voile: launch_settings.minimum_voile,
+        })
+    }
+
+    /// The oldest Voile release its game runs in: its launch waits for one
+    /// when an older one is in place.
+    pub(crate) fn minimum_voile(&self) -> Option<&'static str> {
+        self.minimum_voile
+    }
+
+    pub(crate) fn requirement(&self) -> crate::voile::Requirement {
+        crate::voile::Requirement {
+            engine: self.settings.engine,
+            minimum: self.minimum_voile(),
+        }
     }
 
     /// The Windows machine the installation runs in.
     pub fn prefix(&self) -> &Path {
         &self.prefix
+    }
+
+    /// What starting its game asks of the Mac, as its launch settings say:
+    /// `Intel` asks for Rosetta, before its prefix is readied too.
+    pub(crate) fn architecture(&self) -> Architecture {
+        let settings = &self.settings;
+        settings.engine.adapter().architecture(settings)
     }
 
     /// Readies the prefix, with `storefront`'s additions, to start `target`
@@ -562,8 +735,8 @@ impl Installation {
         target: &LaunchTarget,
         storefront: &S,
     ) -> Result<Config, Error> {
-        let config = self.runtime(locations)?;
-        let target = self.settings.started(&self.install, target);
+        let mut config = self.runtime(locations)?;
+        let target = config.settings.prepare(&self.install, target);
         prepare(&config, locations, &self.install, &target, storefront)?;
         Ok(config)
     }
@@ -578,39 +751,51 @@ impl Installation {
             settings: self.settings.clone(),
         })
     }
+}
 
-    /// Forgets the prerequisites `forget` picks among those its Rosetta
-    /// prefix ran: they run again at the next launch. Only Rosetta's Wine runs
-    /// prerequisites.
-    pub(crate) fn forget_prerequisites(
-        &self,
-        locations: &crate::Locations,
-        forget: impl Fn(&str) -> bool,
-    ) -> std::io::Result<()> {
-        let rosetta = prefix(&locations.wine_prefixes, &self.install)
-            .map_err(|error| std::io::Error::other(error.to_string()))?;
-        rosetta::forget_prerequisites(&rosetta, forget)
-    }
+/// After a move, rerun path-dependent prerequisites in both macOS prefixes.
+/// The Linux engine mounts the installation at the same path.
+pub(crate) fn forget_prerequisites(
+    locations: &crate::Locations,
+    install: Install<'_>,
+    forget: impl Fn(&str) -> bool,
+) -> std::io::Result<()> {
+    let Ok(rosetta) = prefix(&locations.wine_prefixes, install) else {
+        return Ok(());
+    };
+    prerequisites::forget(&rosetta, &forget)?;
+    prerequisites::forget(&macos::arm_prefix(&rosetta)?, forget)
+}
 
-    /// Deletes the prefixes of the uninstalled installation, as Steam deletes
-    /// a Proton prefix, and its launch settings. Both engines' go, whichever
-    /// runs the game now: an earlier launch may have made the other's before
-    /// the game moved. A missing prefix is already gone; a link in its place
-    /// is never followed.
-    pub fn remove(
-        &self,
-        locations: &crate::Locations,
-    ) -> Result<(), obelisk_core::installation::RemovalFailure> {
-        use obelisk_core::installation::RemovalFailure;
-        let unsafe_prefix = |_| RemovalFailure::Unsafe(self.prefix.clone());
-        let rosetta = prefix(&locations.wine_prefixes, &self.install).map_err(unsafe_prefix)?;
-        for engine in [Engine::Linux, Engine::Rosetta] {
-            let adapter = engine.adapter();
-            adapter.remove(locations, &adapter.prefix(&rosetta).map_err(unsafe_prefix)?)?;
-        }
-        crate::launch_settings::remove(&locations.library, &self.install)?;
-        Ok(())
+/// Deletes the prefixes of the uninstalled Windows installation `install`,
+/// as Steam deletes a Proton prefix, and its launch settings. All engines'
+/// prefixes go, whichever ran the game last. A missing prefix is already gone; a link in
+/// its place is never followed. None when it can have no prefix.
+pub(crate) fn remove(
+    locations: &crate::Locations,
+    install: Install<'_>,
+) -> Option<Result<(), obelisk_core::installation::RemovalFailure>> {
+    let rosetta = prefix(&locations.wine_prefixes, install).ok()?;
+    Some(remove_prefixes(locations, install, &rosetta))
+}
+
+/// Deletes every engine's prefix of the installation `install`, whose
+/// Rosetta prefix is `rosetta`, then its launch settings.
+fn remove_prefixes(
+    locations: &crate::Locations,
+    install: Install<'_>,
+    rosetta: &Path,
+) -> Result<(), obelisk_core::installation::RemovalFailure> {
+    use obelisk_core::installation::RemovalFailure;
+    for engine in [Engine::Linux, Engine::Arm64, Engine::Rosetta] {
+        let adapter = engine.adapter();
+        let prefix = adapter
+            .prefix(rosetta)
+            .map_err(|_| RemovalFailure::Unsafe(rosetta.to_owned()))?;
+        adapter.remove(locations, &prefix)?;
     }
+    crate::launch_settings::remove(&locations.library, install)?;
+    Ok(())
 }
 
 /// Where Wine logs `game`: in its storefront's diagnostics folder.
@@ -783,6 +968,34 @@ fn typed(arguments: &[String]) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// The name a game's app shows in the menu bar, the Dock and Cmd-Tab: its
+/// store `title` without the trademark signs stores add ("Rocket League®"),
+/// which Mac apps leave out, or the file name of its program, `executable`,
+/// when the title leaves none.
+fn app_name(title: &str, executable: &str) -> String {
+    let name = title
+        .chars()
+        .filter(|c| !matches!(c, '®' | '™' | '©'))
+        .collect::<String>()
+        .trim()
+        .to_owned();
+    match Path::new(executable).file_stem() {
+        Some(stem) if name.is_empty() => stem.to_string_lossy().into_owned(),
+        _ => name,
+    }
+}
+
+/// How far Wine scrolls a mouse wheel's notch, in whole percent, on either
+/// engine.
+const SCROLL_PERCENT: &str = "WINE_OBELISK_SCROLL_PERCENT";
+
+/// `SCROLL_PERCENT` for a scroll speed other than Wine's own.
+fn scroll_percent(config: &Config) -> Option<(String, String)> {
+    let percent = config.settings.scroll_percent;
+    (percent != crate::launch_settings::NORMAL_SCROLL_PERCENT)
+        .then(|| (SCROLL_PERCENT.to_owned(), percent.to_string()))
 }
 
 #[cfg(test)]

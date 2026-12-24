@@ -18,8 +18,7 @@ final class BugReportsTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    private static let mac = MacHardware(chip: "Apple M2 Pro", model: "Mac14,12", memoryGB: 32, gpuCores: 19,
-                                         macOSVersion: "27.0")
+    private static let mac = MacHardware(chip: "Apple M2 Pro", model: "Mac14,12", macOSVersion: "27.0")
     private static let eldenRing = BugReportSubject.game(store: .steam, id: "1245620", name: "ELDEN RING")
 
     /// Sources whose diagnostics, for any subject, are `diagnostics`: Rust
