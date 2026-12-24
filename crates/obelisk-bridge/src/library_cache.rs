@@ -27,6 +27,9 @@ pub(crate) const XBOX: &str = "xbox";
 const ID: &str = "id";
 /// The entry field that keeps a game's achievement progress.
 const ACHIEVEMENTS: &str = "achievements";
+/// What a kept achievement tells. A list kept in another format is read again;
+/// 1 has Steam's current icon addresses.
+const ACHIEVEMENTS_FORMAT: u32 = 1;
 /// The entry field that keeps when a Steam game joined the library.
 const ADDED_AT: &str = "addedAt";
 
@@ -503,6 +506,9 @@ pub(crate) struct LibraryAchievements<'a> {
 /// `playtime`.
 #[derive(Serialize, Deserialize)]
 struct KeptAchievements {
+    /// The `ACHIEVEMENTS_FORMAT` it was kept in; 0 before there was one.
+    #[serde(default)]
+    format: u32,
     list: Vec<LibraryAchievement>,
     locale: String,
     at: u64,
@@ -512,15 +518,16 @@ struct KeptAchievements {
 impl LibraryAchievements<'_> {
     /// The lists the library keeps of `ids`, named as the storefront reads
     /// them, that are current in `locale`, and the ids to read
-    /// again: those it keeps none of, keeps in another language, or keeps
-    /// from before one of their games was last played, as its playtime
+    /// again: those it keeps none of, keeps in another language or format, or
+    /// keeps from before one of their games was last played, as its playtime
     /// changed since or Obelisk launched it after.
     fn current<K: ToString>(&self, ids: Vec<K>, locale: &str) -> (Vec<GameAchievements>, Vec<K>) {
         let asked: HashSet<String> = ids.iter().map(ToString::to_string).collect();
         let read = self.account.read(|entry| {
             let id = (self.id)(entry).filter(|id| asked.contains(id))?;
             let current = kept(entry).filter(|kept| {
-                kept.locale == locale
+                kept.format == ACHIEVEMENTS_FORMAT
+                    && kept.locale == locale
                     && kept.playtime == entry.get(self.playtime).and_then(Value::as_u64)
                     && library_cache::launched_at(entry).is_none_or(|launched| launched <= kept.at)
             });
@@ -568,6 +575,7 @@ impl LibraryAchievements<'_> {
                 return false;
             };
             let kept = KeptAchievements {
+                format: ACHIEVEMENTS_FORMAT,
                 list: list.to_vec(),
                 locale: locale.to_owned(),
                 at,
