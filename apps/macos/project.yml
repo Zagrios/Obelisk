@@ -51,6 +51,11 @@ targets:
         LIBRARY_SEARCH_PATHS: "$(SRCROOT)/../../build/rust/$(CONFIGURATION)"
         OTHER_LDFLAGS: "$(inherited) -lobelisk_bridge -framework Security -framework SystemConfiguration -liconv"
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks"
+      configs:
+        # Debug builds may carry a local self-signed identity with no Team ID: they need library
+        # validation off to load Obelisk.debug.dylib and Sparkle. Release keeps it on.
+        Debug:
+          CODE_SIGN_ENTITLEMENTS: Config/Obelisk.Debug.entitlements
     preBuildScripts:
       - name: Build Rust and generate Swift bindings
         script: '"$SRCROOT/../../scripts/build-rust.sh"'

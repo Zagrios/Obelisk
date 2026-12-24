@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+    <!-- Games run as Obelisk's children, so the hardened runtime asks Obelisk for their microphone. -->
+    <key>com.apple.security.device.audio-input</key><true/>
+    <!-- Debug builds may be signed with a local self-signed identity, which has no Team ID: library
+         validation would then refuse Obelisk.debug.dylib and Sparkle. Release builds keep validation. -->
+    <key>com.apple.security.cs.disable-library-validation</key><true/>
+</dict></plist>
