@@ -27,6 +27,10 @@ pub(crate) const XBOX: &str = "xbox";
 const ID: &str = "id";
 /// The entry field that keeps a game's achievement progress.
 const ACHIEVEMENTS: &str = "achievements";
+/// What a kept achievement tells. A list kept in another format is read again;
+/// 1 has Steam's current icon addresses, 2 the share of players who unlocked
+/// each.
+const ACHIEVEMENTS_FORMAT: u32 = 2;
 /// The entry field that keeps when a Steam game joined the library.
 const ADDED_AT: &str = "addedAt";
 
@@ -37,7 +41,7 @@ pub struct LibraryCache {
 }
 
 /// One achievement of a game, the same for every storefront.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryAchievement {
     pub id: String,
@@ -49,11 +53,15 @@ pub struct LibraryAchievement {
     /// Seconds since the Unix epoch; nil while locked, or when the
     /// storefront did not tell.
     pub unlocked_at: Option<u64>,
+    /// The share of the game's players who unlocked it, from 0 to 1; nil
+    /// when the storefront does not tell.
+    #[uniffi(default = None)]
+    pub players_share: Option<f64>,
 }
 
 /// A game's achievements, by the id its storefront reads them with: Steam's
 /// app ID, Epic's sandbox, GOG's product id.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct GameAchievements {
     pub(crate) id: String,
     pub(crate) achievements: Vec<LibraryAchievement>,
@@ -503,6 +511,9 @@ pub(crate) struct LibraryAchievements<'a> {
 /// `playtime`.
 #[derive(Serialize, Deserialize)]
 struct KeptAchievements {
+    /// The `ACHIEVEMENTS_FORMAT` it was kept in; 0 before there was one.
+    #[serde(default)]
+    format: u32,
     list: Vec<LibraryAchievement>,
     locale: String,
     at: u64,
@@ -512,15 +523,16 @@ struct KeptAchievements {
 impl LibraryAchievements<'_> {
     /// The lists the library keeps of `ids`, named as the storefront reads
     /// them, that are current in `locale`, and the ids to read
-    /// again: those it keeps none of, keeps in another language, or keeps
-    /// from before one of their games was last played, as its playtime
+    /// again: those it keeps none of, keeps in another language or format, or
+    /// keeps from before one of their games was last played, as its playtime
     /// changed since or Obelisk launched it after.
     fn current<K: ToString>(&self, ids: Vec<K>, locale: &str) -> (Vec<GameAchievements>, Vec<K>) {
         let asked: HashSet<String> = ids.iter().map(ToString::to_string).collect();
         let read = self.account.read(|entry| {
             let id = (self.id)(entry).filter(|id| asked.contains(id))?;
             let current = kept(entry).filter(|kept| {
-                kept.locale == locale
+                kept.format == ACHIEVEMENTS_FORMAT
+                    && kept.locale == locale
                     && kept.playtime == entry.get(self.playtime).and_then(Value::as_u64)
                     && library_cache::launched_at(entry).is_none_or(|launched| launched <= kept.at)
             });
@@ -568,6 +580,7 @@ impl LibraryAchievements<'_> {
                 return false;
             };
             let kept = KeptAchievements {
+                format: ACHIEVEMENTS_FORMAT,
                 list: list.to_vec(),
                 locale: locale.to_owned(),
                 at,
