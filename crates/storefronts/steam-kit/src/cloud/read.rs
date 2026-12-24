@@ -137,6 +137,16 @@ pub(crate) fn listing(
     })
 }
 
+fn is_label(label: &str) -> bool {
+    label
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+fn is_steam_bucket(bucket: &str) -> bool {
+    bucket.starts_with("steamcloud-") && is_label(bucket)
+}
+
 pub(crate) fn download_url(raw: &wire::DownloadResponse) -> Result<reqwest::Url, CloudError> {
     if !raw.https || !raw.path.starts_with('/') || raw.host.contains(['/', '?', '#', '@']) {
         return Err(CloudError::Invalid("download URL"));
@@ -161,11 +171,14 @@ pub(crate) fn download_url(raw: &wire::DownloadResponse) -> Result<reqwest::Url,
             })
         || host
             .strip_suffix(".storage.googleapis.com")
-            .is_some_and(|bucket| {
-                bucket.starts_with("steamcloud-")
-                    && bucket
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            .is_some_and(is_steam_bucket)
+        // Alibaba Cloud OSS, where Valve keeps some Asian accounts' files:
+        // `<bucket>.oss-<region or accelerate>.aliyuncs.com`.
+        || host
+            .strip_suffix(".aliyuncs.com")
+            .and_then(|rest| rest.split_once('.'))
+            .is_some_and(|(bucket, endpoint)| {
+                is_steam_bucket(bucket) && endpoint.starts_with("oss-") && is_label(endpoint)
             });
     if !allowed {
         return Err(CloudError::Host(host.to_owned()));
@@ -350,6 +363,14 @@ mod tests {
         response.host = "steamcloud-paris.storage.googleapis.com".into();
         assert!(download_url(&response).is_ok());
         for host in [
+            "steamcloud-sgp.oss-accelerate.aliyuncs.com",
+            "steamcloud-hkg.oss-accelerate.aliyuncs.com",
+            "steamcloud-hkg.oss-cn-hongkong.aliyuncs.com",
+        ] {
+            response.host = host.into();
+            assert!(download_url(&response).is_ok());
+        }
+        for host in [
             "localhost",
             "127.0.0.1",
             "steamusercontent.com.evil.invalid",
@@ -357,6 +378,12 @@ mod tests {
             "steamcloudparis.blob.core.windows.net.evil.invalid",
             "unrelated.blob.core.windows.net",
             "steamcloud.paris.blob.core.windows.net",
+            "steamcloud-hkg.oss-accelerate.aliyuncs.com.evil.invalid",
+            "unrelated.oss-accelerate.aliyuncs.com",
+            "evil.steamcloud-hkg.oss-accelerate.aliyuncs.com",
+            "steamcloud-hkg.evil.oss-accelerate.aliyuncs.com",
+            "steamcloud-hkg.ecs-accelerate.aliyuncs.com",
+            "steamcloud-hkg.aliyuncs.com",
         ] {
             response.host = host.into();
             assert!(download_url(&response).is_err());
