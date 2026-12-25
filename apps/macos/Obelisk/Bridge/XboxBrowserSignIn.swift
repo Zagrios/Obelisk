@@ -71,10 +71,7 @@ final class XboxBrowserAuthentication {
 
     private func start() async {
         do {
-            let conversation = try await begin()
-            try Task.checkCancellation()
-            guard !finished else { return }
-            self.conversation = conversation
+            guard !finished, !Task.isCancelled else { return }
             let browser = try await ChromeBrowser.launch()
             guard !finished else {
                 browser.close()
@@ -95,6 +92,10 @@ final class XboxBrowserAuthentication {
                 return
             }
             self.client = client
+            let conversation = try await begin()
+            try Task.checkCancellation()
+            guard !finished else { return }
+            self.conversation = conversation
             try await prepare(conversation: conversation)
             guard !finished else { return }
             startMonitor()
@@ -133,14 +134,20 @@ final class XboxBrowserAuthentication {
     }
 
     private func navigate(to page: XboxSignInPage) async throws {
-        guard let client else { throw WebAuthenticationError.network(.xbox) }
-        guard URL(string: page.url) != nil else {
+        guard let url = Self.microsoftURL(page.url) else {
             throw WebAuthenticationError.invalidResponse(.xbox)
         }
+        try await load(url, page: page)
+    }
+
+    /// Navigates the tab; `page`'s headers are added to the next document
+    /// request when it is the page flow's own page.
+    private func load(_ url: URL, page: XboxSignInPage? = nil) async throws {
+        guard let client else { throw WebAuthenticationError.network(.xbox) }
         pendingPage = page
-        let result = try await client.send("Page.navigate", ["url": .string(page.url)])
+        let result = try await client.send("Page.navigate", ["url": .string(url.absoluteString)])
         if let failure = result?["errorText"]?.stringValue, !failure.isEmpty {
-            finish(.failure(WebAuthenticationError.network(.xbox)))
+            throw WebAuthenticationError.network(.xbox)
         }
     }
 
@@ -230,10 +237,10 @@ final class XboxBrowserAuthentication {
                             "returnByValue": .bool(true),
                         ])
                         if let href = location?["result"]?["value"]?.stringValue {
-                            if conversation.loaded(url: href) != nil {
+                            if let script = conversation.proofScript(url: href) {
                                 if !self.collectedPostPage {
                                     let read = try await client.send("Runtime.evaluate", [
-                                        "expression": .string("(function () { try { if (document.readyState !== 'complete') return null; if (typeof ServerData !== 'object' || ServerData === null) return null; if (!ServerData.sDAToken || !ServerData.sDAStartTime || !ServerData.sDAExpires || !ServerData.sSigninName || ServerData.K == null) return null; return JSON.stringify(ServerData); } catch (error) { return null; } })()"),
+                                        "expression": .string(script),
                                         "returnByValue": .bool(true),
                                     ])
                                     if let data = read?["result"]?["value"]?.stringValue, !data.isEmpty {
@@ -304,41 +311,38 @@ final class XboxBrowserAuthentication {
     }
 
     /// Answers a paused document request, adding the headers Rust gave its
-    /// page. All other requests continue untouched, so Microsoft's CDN
-    /// scripts still load normally.
+    /// page to the main frame's own page. All other requests continue
+    /// untouched, so Microsoft's CDN scripts still load normally.
     private func pauseRequest(_ params: CDPValue) {
-        guard let client, let requestID = params["requestId"]?.stringValue,
-              let request = params["request"], let url = request["url"]?.stringValue else { return }
-        var headers = (request["headers"]?.objectValue ?? [:]).compactMapValues(\.stringValue)
+        guard let client, let requestID = params["requestId"]?.stringValue else { return }
+        let request = params["request"]
+        let url = request?["url"]?.stringValue
+        let isMainFrame = params["frameId"]?.stringValue == mainFrameID
+        var headers = (request?["headers"]?.objectValue ?? [:]).compactMapValues(\.stringValue)
         var asked = false
-        if let pending = pendingPage {
-            if Self.samePage(pending.url, url) {
-                pendingPage = nil
-                if !pending.headers.isEmpty {
-                    asked = true
-                    for (name, value) in pending.headers {
-                        let stale = headers.keys.filter {
-                            $0.caseInsensitiveCompare(name) == .orderedSame
-                        }
-                        for key in stale {
-                            headers.removeValue(forKey: key)
-                        }
-                        headers[name] = value
+        if isMainFrame, let pending = pendingPage, let url, Self.samePage(pending.url, url) {
+            pendingPage = nil
+            if !pending.headers.isEmpty {
+                asked = true
+                for (name, value) in pending.headers {
+                    let stale = headers.keys.filter {
+                        $0.caseInsensitiveCompare(name) == .orderedSame
                     }
+                    for key in stale {
+                        headers.removeValue(forKey: key)
+                    }
+                    headers[name] = value
                 }
             }
         }
+        let added = asked
+            ? headers.map { CDPValue.object(["name": .string($0.key), "value": .string($0.value)]) }
+            : nil
         Task { @MainActor in
             do {
-                if asked {
-                    let list = headers.map { CDPValue.object(["name": .string($0.key), "value": .string($0.value)]) }
-                    try await client.send("Fetch.continueRequest", [
-                        "requestId": .string(requestID),
-                        "headers": .array(list),
-                    ])
-                } else {
-                    try await client.send("Fetch.continueRequest", ["requestId": .string(requestID)])
-                }
+                var command: [String: CDPValue] = ["requestId": .string(requestID)]
+                if let added { command["headers"] = .array(added) }
+                try await client.send("Fetch.continueRequest", command)
             } catch {
                 if asked {
                     try? await client.send("Fetch.continueRequest", ["requestId": .string(requestID)])
@@ -405,6 +409,18 @@ final class XboxBrowserAuthentication {
               let scheme = components.scheme, let host = components.host else { return "" }
         if let port = components.port { return "\(scheme)://\(host):\(port)" }
         return "\(scheme)://\(host)"
+    }
+
+    /// A Microsoft sign-in url: HTTPS, no port or credentials, on one of
+    /// Microsoft's own hosts.
+    private static func microsoftURL(_ value: String) -> URL? {
+        guard let components = URLComponents(string: value),
+              components.scheme?.lowercased() == "https",
+              let host = components.host?.lowercased(), !host.isEmpty,
+              components.port == nil,
+              components.user == nil, components.password == nil else { return nil }
+        let hosts = ["live.com", "microsoft.com", "microsoftonline.com"]
+        return hosts.contains { host == $0 || host.hasSuffix("." + $0) } ? components.url : nil
     }
 
     private static func samePage(_ first: String, _ second: String) -> Bool {

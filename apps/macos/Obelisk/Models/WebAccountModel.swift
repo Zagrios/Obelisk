@@ -247,7 +247,9 @@ final class WebAccountModel<Store: WebStorefront> {
         rememberedSession = RememberedSession(keychain: keychain ?? Store.keychain(of: slot), accountID: \.accountId,
                                               notSaved: Store.sessionNotSaved)
         self.authorize = authorize ?? { prompt in
-            try await WebAuthentication.authorize(Store.webSignIn, slot: slot, deviceCode: prompt)
+            try await WebAuthentication.authorize(
+                Store.webSignIn, slot: slot, language: language, deviceCode: prompt
+            )
         }
         authorizePage = pageAuthorize ?? { flow in
             try await WebAuthentication.authorize(flow, slot: slot)

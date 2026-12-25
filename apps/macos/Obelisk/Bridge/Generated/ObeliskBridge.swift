@@ -5841,6 +5841,12 @@ public protocol XboxSignInProtocol: AnyObject, Sendable {
     func posted(origin: String, message: String) async throws  -> XboxSignInStep
     
     /**
+     * The expression that reads the signed-in page's tokens as JSON, or null
+     * until they are all there; none for most pages.
+     */
+    func proofScript(url: String)  -> String?
+    
+    /**
      * The agent the pages expect of their window.
      */
     func userAgent()  -> String
@@ -5980,6 +5986,20 @@ open func posted(origin: String, message: String)async throws  -> XboxSignInStep
             liftFunc: FfiConverterTypeXboxSignInStep_lift,
             errorHandler: FfiConverterTypeWebAccountError_lift
         )
+}
+    
+    /**
+     * The expression that reads the signed-in page's tokens as JSON, or null
+     * until they are all there; none for most pages.
+     */
+open func proofScript(url: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_method_xboxsignin_proof_script(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(url),uniffiCallStatus
+    )
+})
 }
     
     /**
@@ -19056,6 +19076,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_xboxsignin_posted() != 52211) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_xboxsignin_proof_script() != 64402) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_xboxsignin_user_agent() != 63880) {

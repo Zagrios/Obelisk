@@ -1058,7 +1058,7 @@ final class XboxWebAccountTests: WebAccountModelTests {
         let signIns = PageSignIns(passkey: passkey, page: withPage)
         let store = MemoryStore<WebAccountCredentials>(nil)
         let model = webModel(XboxGames.self, store, pageAuthorize: { flow in
-            guard case .xbox = flow.store, case .conversation = flow.exchange else {
+            guard case .xbox = flow.store, case .browserConversation = flow.exchange else {
                 XCTFail("The page flow is Xbox's page conversation")
                 return ""
             }
@@ -1109,7 +1109,7 @@ final class XboxWebAccountTests: WebAccountModelTests {
         let signIns = SignInCounter(session: withPage)
         let store = MemoryStore(stored)
         let model = webModel(XboxGames.self, store, pageAuthorize: { flow in
-            guard case .xbox = flow.store, case .conversation = flow.exchange else {
+            guard case .xbox = flow.store, case .browserConversation = flow.exchange else {
                 XCTFail("The page flow is Xbox's page conversation")
                 return ""
             }

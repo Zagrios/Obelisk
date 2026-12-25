@@ -30,8 +30,9 @@ struct WebSignInView<Store: WebStorefront>: View {
             }
         }
         .onChange(of: model.deviceCode) { _, code in
-            // The browser is where the player approves the code.
-            if let code { NSWorkspace.shared.open(code.url) }
+            // The browser is where the player approves the code; a sign-in
+            // that runs in its own Chrome has opened the page already.
+            if let code, code.opensAutomatically { NSWorkspace.shared.open(code.url) }
         }
     }
 
@@ -50,10 +51,12 @@ struct WebSignInView<Store: WebStorefront>: View {
                 .padding(.vertical, 12)
                 .modifier(SignInWell(isFocused: false))
             HStack(spacing: 10) {
-                Button(L10n.string("ui.xbox.device_code.open")) {
-                    NSWorkspace.shared.open(code.url)
+                if code.opensAutomatically {
+                    Button(L10n.string("ui.xbox.device_code.open")) {
+                        NSWorkspace.shared.open(code.url)
+                    }
+                    .obeliskButtonStyle(.glassProminent)
                 }
-                .obeliskButtonStyle(.glassProminent)
                 Button(L10n.string("ui.common.cancel"), action: model.cancelSignIn)
                     .obeliskButtonStyle(.glass)
             }

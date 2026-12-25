@@ -373,6 +373,7 @@ private final class StandInConversation: XboxSignInProtocol, @unchecked Sendable
     func page() -> XboxSignInPage { XboxSignInPage(url: "https://login.live.com/fixture", headers: [:]) }
     func userAgent() -> String { "Fixture Agent/1.0" }
     func loaded(url: String) -> String? { script(url) }
+    func proofScript(url: String) -> String? { nil }
     func posted(origin: String, message: String) async throws -> XboxSignInStep {
         lock.withLock { _heard.append((origin, message)) }
         return try await answer(message)

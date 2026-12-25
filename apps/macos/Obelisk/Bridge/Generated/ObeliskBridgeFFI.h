@@ -1293,6 +1293,11 @@ RustBuffer uniffi_obelisk_bridge_fn_method_xboxsignin_page(uint64_t ptr, RustCal
 uint64_t uniffi_obelisk_bridge_fn_method_xboxsignin_posted(uint64_t ptr, RustBuffer origin, RustBuffer message
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_XBOXSIGNIN_PROOF_SCRIPT
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_XBOXSIGNIN_PROOF_SCRIPT
+RustBuffer uniffi_obelisk_bridge_fn_method_xboxsignin_proof_script(uint64_t ptr, RustBuffer url, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_XBOXSIGNIN_USER_AGENT
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_FN_METHOD_XBOXSIGNIN_USER_AGENT
 RustBuffer uniffi_obelisk_bridge_fn_method_xboxsignin_user_agent(uint64_t ptr, RustCallStatus *_Nonnull out_status
@@ -2678,6 +2683,12 @@ uint16_t uniffi_obelisk_bridge_checksum_method_xboxsignin_page(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_XBOXSIGNIN_POSTED
 #define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_XBOXSIGNIN_POSTED
 uint16_t uniffi_obelisk_bridge_checksum_method_xboxsignin_posted(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_XBOXSIGNIN_PROOF_SCRIPT
+#define UNIFFI_FFIDEF_UNIFFI_OBELISK_BRIDGE_CHECKSUM_METHOD_XBOXSIGNIN_PROOF_SCRIPT
+uint16_t uniffi_obelisk_bridge_checksum_method_xboxsignin_proof_script(void
     
 );
 #endif

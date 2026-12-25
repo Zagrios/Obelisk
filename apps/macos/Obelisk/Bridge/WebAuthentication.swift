@@ -91,6 +91,9 @@ protocol DeviceCodeSignIn: Sendable {
 struct DeviceCode: Equatable, Sendable {
     let code: String
     let url: URL
+    /// Whether the sign-in opens `url` in the default browser: false when
+    /// the sign-in shows the page in its own browser already.
+    var opensAutomatically = true
 }
 
 enum WebAuthenticationError: LocalizedError {
@@ -127,6 +130,10 @@ struct WebSignIn: Sendable {
         /// iCloud Keychain: a WKWebView cannot use passkeys for Microsoft's
         /// page, which is not one of the app's associated domains.
         case browserConversation(@Sendable () async throws -> any XboxSignInProtocol)
+        /// The page that adds the Store ticket runs in Chrome, where the
+        /// passkey works, and signs the whole account in: the passkey is
+        /// asked once.
+        case xboxPasskey(@Sendable (_ language: String) async throws -> any XboxSignInProtocol)
         /// The sign-in shows no window: the player approves a code in a
         /// browser, and the sign-in waits for the account's record.
         case device(@Sendable () async throws -> any DeviceCodeSignIn)
@@ -165,14 +172,16 @@ struct WebSignIn: Sendable {
         }
     )))
 
-    static let xbox = WebSignIn(store: .xbox, exchange: .device {
+    /// Xbox's passkey sign-in: Microsoft's page in Chrome, whose passkey
+    /// works and whose record holds the Store ticket.
+    static let xbox = WebSignIn(store: .xbox, exchange: .xboxPasskey { language in
         // Every account signs in on the one device this Mac is to Microsoft,
         // which the first sign-in registers. A Keychain that fails holds no
         // sign-in back: it is made on a device registered anew.
         let device = XboxDeviceKeychain()
-        let signIn = try await XboxDeviceSignIn.begin(device: try? await device.load())
-        try? await device.save(signIn.device())
-        return signIn
+        let page = try await XboxSignIn.begin(language: language, device: try? await device.load())
+        try? await device.save(page.device())
+        return page
     })
 
     /// The page sign-in that adds the Store's compact ticket to a passkey
@@ -234,12 +243,19 @@ final class WebAuthentication: NSObject, WKNavigationDelegate, WKUIDelegate, WKS
 
     static func authorize(
         _ flow: WebSignIn, slot: AccountSlot,
+        language: String = Locale.preferredLanguages.first ?? "en-US",
         deviceCode: (@MainActor (DeviceCode) -> Void)? = nil
     ) async throws -> String {
-        if case let .browserConversation(begin) = flow.exchange {
+        switch flow.exchange {
+        case let .browserConversation(begin):
             return try await XboxBrowserAuthentication.authorize(begin: begin)
+        case let .xboxPasskey(page):
+            return try await XboxBrowserAuthentication.authorize(
+                begin: { try await page(language) }
+            )
+        default:
+            return try await WebAuthentication(flow, slot: slot).authorize(deviceCode: deviceCode)
         }
-        return try await WebAuthentication(flow, slot: slot).authorize(deviceCode: deviceCode)
     }
 
     /// A loader allows WebKit integration tests to show a local fixture page
@@ -286,8 +302,8 @@ final class WebAuthentication: NSObject, WKNavigationDelegate, WKUIDelegate, WKS
                     finish(.failure(error))
                 }
             }
-        case .browserConversation:
-            // The static authorize sends this conversation to Chrome.
+        case .browserConversation, .xboxPasskey:
+            // The static authorize sends these sign-ins to Chrome.
             finish(.failure(WebAuthenticationError.passkeyBrowserMissing))
         case let .device(begin):
             // No window: the browser is where the player approves the code.
