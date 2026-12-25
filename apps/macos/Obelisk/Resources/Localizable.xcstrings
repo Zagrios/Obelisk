@@ -44330,6 +44330,59 @@
         }
       }
     },
+    "backend.xbox.sign_in_timeout": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft hat nicht rechtzeitig geantwortet. Versuchen Sie, sich erneut anzumelden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft did not answer in time. Try signing in again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft no respondió a tiempo. Vuelve a iniciar sesión."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft n’a pas répondu à temps. Réessayez de vous connecter."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft non ha risposto in tempo. Prova ad accedere di nuovo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoftから時間内に応答がありませんでした。もう一度ログインしてください。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A Microsoft não respondeu a tempo. Inicie a sessão novamente."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microsoft 未及时响应。请重新登录。"
+          }
+        }
+      }
+    },
     "backend.xbox.upstream": {
       "extractionState": "manual",
       "localizations": {

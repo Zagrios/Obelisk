@@ -112,7 +112,13 @@ impl XboxSignIn {
 
     /// The script to run once the page at `url` loaded; none for most.
     pub fn loaded(&self, url: String) -> Option<String> {
-        auth::SignIn::loaded(&url).map(str::to_owned)
+        auth::SignIn::loaded(&url)
+    }
+
+    /// The expression that reads the signed-in page's tokens as JSON, or null
+    /// until they are all there; none for most pages.
+    pub fn proof_script(&self, url: String) -> Option<String> {
+        auth::SignIn::proof_script(&url)
     }
 
     /// What the window does with the `message` a page of `origin` posted

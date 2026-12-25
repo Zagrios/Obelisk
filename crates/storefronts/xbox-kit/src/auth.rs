@@ -126,10 +126,21 @@ impl SignIn {
     }
 
     /// The script to run once the page at `url` loaded, if it is the one
-    /// that holds the tokens: it posts them.
-    pub fn loaded(url: &str) -> Option<&'static str> {
+    /// that holds the tokens or reports their error: it posts them, or the
+    /// missing-proof code, which reads as the timeout message, when it has
+    /// neither.
+    pub fn loaded(url: &str) -> Option<String> {
         url.starts_with(SIGNED_IN_PAGE)
-            .then_some("window.external.notify(JSON.stringify(ServerData))")
+            .then(crate::upstream::loaded_script)
+    }
+
+    /// The expression a browser evaluates on the signed-in page: its proof,
+    /// its error or the missing-proof code, which reads as the timeout
+    /// message, as JSON, even while the document is loading; null while it
+    /// waits and the grace has not run out. None for any other page.
+    pub fn proof_script(url: &str) -> Option<String> {
+        url.starts_with(SIGNED_IN_PAGE)
+            .then(crate::upstream::proof_script)
     }
 
     /// What the host answers the `message` a page of `origin` posted. Only
@@ -142,8 +153,14 @@ impl SignIn {
         match crate::upstream::page_message(message) {
             PageMessage::Other => Ok(Step::Wait),
             PageMessage::Context(context) => Ok(Step::Run(context_script(&context))),
-            // The tokens come from the sign-in page itself, and no other.
-            PageMessage::Proof(_) if !from_sign_in(origin) => Ok(Step::Wait),
+            // The tokens and the errors come from the sign-in page itself,
+            // and no other.
+            PageMessage::Proof(_) | PageMessage::Failed(_) if !from_sign_in(origin) => {
+                Ok(Step::Wait)
+            }
+            // Microsoft's page answered with an error instead of the tokens:
+            // the sign-in is over, and the player sees the error at once.
+            PageMessage::Failed(message) => Err(XboxError::Service { message }),
             PageMessage::Proof(proof) => match self.account.sign_in(*proof, self.approved).await? {
                 SignInAnswer::Approve(url) => {
                     self.approved = true;
@@ -476,11 +493,56 @@ mod tests {
         ));
     }
 
+    #[tokio::test]
+    async fn a_sign_in_page_that_answers_with_an_error_fails_at_once() {
+        let mut sign_in = SignIn {
+            account: Account::new(reqwest::Client::new()),
+            device: String::new(),
+            approved: false,
+        };
+        // What login.live.com posted when the service failed on 2026-12-23:
+        // no token, and Microsoft's own error.
+        let error = serde_json::json!({
+            "sDAToken": "",
+            "sSigninName": "",
+            "K": "",
+            "sErrorCode": "80048842",
+            "sExtErrorString": "800478DA",
+            "sErrTxt": "Il servizio non è disponibile in questo momento—riprova più tardi.",
+        })
+        .to_string();
+        assert!(matches!(
+            sign_in.posted("https://login.live.com", &error).await,
+            Err(XboxError::Service { message })
+                if message == "Il servizio non è disponibile in questo momento—riprova più tardi."
+        ));
+        assert!(matches!(
+            sign_in.posted("https://example.org", &error).await,
+            Ok(Step::Wait)
+        ));
+        for origin in ["https://account.live.com", "https://login.microsoft.com"] {
+            assert!(
+                matches!(sign_in.posted(origin, &error).await, Ok(Step::Wait)),
+                "{origin}"
+            );
+        }
+    }
+
     #[test]
     fn the_tokens_are_asked_of_the_page_that_holds_them_alone() {
         assert!(SignIn::loaded("https://login.live.com/ppsecure/post.srf?wa=wsignin1.0").is_some());
         assert!(SignIn::loaded("https://login.live.com/ppsecure/InlineLogin.srf").is_none());
         assert!(SignIn::loaded("https://example.org/ppsecure/post.srf").is_none());
+        let script = SignIn::proof_script("https://login.live.com/ppsecure/post.srf?wa=wsignin1.0")
+            .expect("the signed-in page's proof script");
+        assert!(script.contains("ServerData"));
+        assert!(script.contains("missingProof"));
+        let loaded = SignIn::loaded("https://login.live.com/ppsecure/post.srf?wa=wsignin1.0")
+            .expect("the signed-in page's loaded script");
+        assert!(loaded.contains("window.external.notify"));
+        assert!(loaded.contains("missingProof"));
+        assert!(SignIn::proof_script("https://login.live.com/ppsecure/InlineLogin.srf").is_none());
+        assert!(SignIn::proof_script("https://example.org/ppsecure/post.srf").is_none());
     }
 
     #[test]
