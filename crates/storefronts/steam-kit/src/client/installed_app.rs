@@ -142,6 +142,7 @@ mod tests {
             app_id: 100,
             name: "Fixture".into(),
             os_list: vec!["windows".into()],
+            extended_os_list: Vec::new(),
             free_to_download: false,
             depots: vec![
                 depot(101, Some(1), Some(11)),

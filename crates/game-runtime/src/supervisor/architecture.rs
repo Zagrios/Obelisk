@@ -26,11 +26,14 @@ impl Architecture {
     pub fn translated(self) -> bool {
         self == Self::Intel && cfg!(target_arch = "aarch64")
     }
-    /// A Mac game runs only natively: Obelisk installs the Windows build of a
-    /// game whose Mac build has no arm64 slice, and Rosetta runs Wine alone.
+    /// The arm64 slice comes first. A Mac game that holds only a 64-bit
+    /// Intel one runs through Rosetta, as Wine does; a 32-bit one has no
+    /// slice to start.
     fn from_slices(mask: u8) -> Result<Self, Error> {
         if mask & 1 != 0 {
             Ok(Self::Arm64)
+        } else if mask & 2 != 0 {
+            Ok(Self::Intel)
         } else {
             Err(Error::IncompatibleArchitecture)
         }

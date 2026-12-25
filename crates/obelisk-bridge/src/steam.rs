@@ -558,6 +558,8 @@ impl SteamSession {
                         .updated_at
                         .and_then(|seconds| u64::try_from(seconds).ok()),
                     size_bytes: Some(size_bytes),
+                    windows_bytes: offered.windows_bytes,
+                    macos_bytes: offered.macos_bytes,
                 })
             })
             .collect())

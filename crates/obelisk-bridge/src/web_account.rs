@@ -561,6 +561,8 @@ impl WebAccountSession {
                 build_id: None,
                 updated_at: build.published_at,
                 size_bytes: None,
+                windows_bytes: None,
+                macos_bytes: None,
             })
             .collect())
     }

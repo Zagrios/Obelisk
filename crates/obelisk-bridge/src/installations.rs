@@ -81,6 +81,14 @@ pub struct OfferedVersion {
     pub updated_at: Option<u64>,
     /// What it installs, when the storefront tells.
     pub size_bytes: Option<u64>,
+    /// What its Windows build weighs on this version; none when the
+    /// storefront offers none of it there.
+    #[uniffi(default = None)]
+    pub windows_bytes: Option<u64>,
+    /// What its Mac build weighs on this version; none when the storefront
+    /// offers none of it there.
+    #[uniffi(default = None)]
+    pub macos_bytes: Option<u64>,
 }
 
 /// One installation of the account, as its receipt records it.

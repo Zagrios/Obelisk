@@ -61,7 +61,10 @@ impl LaunchDirectory {
             return Err(LaunchError("windowsExecutable"));
         }
         let bundle = if platform == Platform::Mac {
-            application_bundle(&executable)?
+            match application_bundle(&executable)? {
+                Some(bundle) => Some(bundle),
+                None => script_application_bundle(&self.0, &executable)?,
+            }
         } else {
             None
         };
@@ -133,6 +136,59 @@ fn application_bundle(executable: &Path) -> Result<Option<PathBuf>, LaunchError>
     // An explicit executable within a bundle may differ from CFBundleExecutable.
     // Preserve the publisher's exact target instead of substituting the bundle.
     Ok(None)
+}
+
+/// The top-level application bundle a shell-script launcher starts, when the
+/// script names one alone. The script is read, never run.
+fn script_application_bundle(
+    root: &Path,
+    executable: &Path,
+) -> Result<Option<PathBuf>, LaunchError> {
+    if !executable.is_file() {
+        return Ok(None);
+    }
+    let Ok(size) = std::fs::metadata(executable).map(|metadata| metadata.len()) else {
+        return Ok(None);
+    };
+    if size > crate::mac_build::MAX_SCRIPT {
+        return Ok(None);
+    }
+    let Ok(script) = std::fs::read(executable) else {
+        return Ok(None);
+    };
+    if !script.starts_with(b"#!") {
+        return Ok(None);
+    }
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Ok(None);
+    };
+    let mut bundles = Vec::new();
+    for entry in entries {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !name.to_lowercase().ends_with(".app") {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() && path.join("Contents/Info.plist").is_file() {
+            bundles.push(name.to_owned());
+        }
+    }
+    let Some(name) = crate::mac_build::script_bundle(&script, &bundles) else {
+        return Ok(None);
+    };
+    let Ok(bundle) = root.join(name).canonicalize() else {
+        return Ok(None);
+    };
+    if !bundle.starts_with(root) {
+        return Err(LaunchError("linkOutsideGame"));
+    }
+    Ok(Some(bundle))
 }
 
 fn path_string(path: &Path) -> Result<String, LaunchError> {
@@ -295,6 +351,42 @@ mod tests {
             resolve(Platform::Windows, root.path(), r"bin\game.exe", "", r"bin\").unwrap();
         assert!(!windows.is_application_bundle);
         assert!(windows.executable.ends_with("/bin/game.exe"));
+    }
+
+    #[test]
+    fn resolves_a_shell_script_launcher_to_the_application_bundle_it_names() {
+        let root = tempfile::tempdir().unwrap();
+        file(root.path(), "GarrysMod_Signed.app/Contents/Info.plist");
+        file(root.path(), "GarrysMod_Signed.app/Contents/MacOS/gmod");
+        let script = br#"#!/bin/bash
+GAMEROOT=$(cd "${0%/*}" && echo $PWD)
+BINROOT="${GAMEROOT}/GarrysMod_Signed.app/Contents/MacOS"
+GAMEEXE=gmod
+exec "${BINROOT}"/${GAMEEXE} "$@"
+"#;
+        std::fs::write(root.path().join("hl2_osx"), script).unwrap();
+        let launched = resolve(Platform::Mac, root.path(), "hl2_osx", "-steam", "").unwrap();
+        assert!(launched.is_application_bundle);
+        assert!(launched.executable.ends_with("GarrysMod_Signed.app"));
+        assert_eq!(launched.arguments, ["-steam"]);
+        // A script naming MyGame.app does not name Game.app.
+        let other = tempfile::tempdir().unwrap();
+        file(other.path(), "Game.app/Contents/Info.plist");
+        file(other.path(), "MyGame.app/Contents/Info.plist");
+        std::fs::write(
+            other.path().join("run.sh"),
+            b"#!/bin/sh\nexec MyGame.app/Contents/MacOS/Game\n",
+        )
+        .unwrap();
+        let launched = resolve(Platform::Mac, other.path(), "run.sh", "", "").unwrap();
+        assert!(launched.is_application_bundle);
+        assert!(launched.executable.ends_with("MyGame.app"));
+        // A script that names no bundle stays the script itself, which a
+        // launch refuses.
+        std::fs::write(other.path().join("run.sh"), b"#!/bin/sh\nexit 0\n").unwrap();
+        let launched = resolve(Platform::Mac, other.path(), "run.sh", "", "").unwrap();
+        assert!(!launched.is_application_bundle);
+        assert!(launched.executable.ends_with("run.sh"));
     }
 
     #[test]
