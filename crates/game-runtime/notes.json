@@ -14,6 +14,19 @@
       }
     },
     {
+      "name": "Grand Theft Auto V Legacy",
+      "steam": 271590,
+      "epic": {
+        "namespace": "0584d2013f0149a791e7b9bad0eec102",
+        "app_name": "9d2d0eb64d5c44529cece33fe2a46482"
+      },
+      "text": {
+        "en": "Story Mode runs, rendering through DXMT. GTA Online does not run: its BattlEye anti-cheat runs only in online sessions and is a Windows kernel driver, which Rockstar enables on no other platform. Obelisk never modifies or bypasses an anti-cheat.",
+        "fr": "Le mode Histoire fonctionne avec DXMT. GTA Online ne tourne pas : son anti-triche BattlEye n'est actif que dans les sessions en ligne et c'est un pilote noyau Windows, que Rockstar n'active sur aucune autre plateforme. Obelisk ne modifie ni ne contourne jamais un anti-triche.",
+        "it": "La modalità Storia funziona con DXMT. GTA Online non funziona: il suo anti-cheat BattlEye è attivo solo nelle sessioni online ed è un driver del kernel di Windows, che Rockstar non abilita su nessun'altra piattaforma. Obelisk non modifica né aggira mai un anti-cheat."
+      }
+    },
+    {
       "name": "Team Fortress 2",
       "steam": 440,
       "text": {
