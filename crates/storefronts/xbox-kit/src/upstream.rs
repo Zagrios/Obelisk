@@ -140,6 +140,8 @@ async fn on_xbox_runtime<T: Send + 'static>(work: impl Future<Output = T> + Send
     if ROOMY_STACK.with(Cell::get) {
         return work.await;
     }
+    #[cfg(test)]
+    DISPATCHES.with(|dispatches| dispatches.set(dispatches.get() + 1));
     match xbox_runtime().spawn(work).await {
         Ok(value) => value,
         Err(error) => match error.try_into_panic() {
@@ -153,6 +155,11 @@ thread_local! {
     /// Whether the current thread is one of the Xbox runtime's, whose stack
     /// holds its futures.
     static ROOMY_STACK: Cell<bool> = const { Cell::new(false) };
+
+    // Counts the tasks `on_xbox_runtime` starts on the calling thread: a
+    // test checks that work already on the runtime starts none.
+    #[cfg(test)]
+    static DISPATCHES: Cell<usize> = const { Cell::new(0) };
 }
 
 /// The runtime Xbox's account work runs on: one thread whose stack holds
@@ -2737,6 +2744,98 @@ if (failures.length > 0) throw new Error(failures.length + ' script check(s) fai
         })
         .await;
         assert!(matches!(failed, Err(XboxError::Upstream)));
+    }
+
+    fn dispatches() -> usize {
+        DISPATCHES.with(Cell::get)
+    }
+
+    /// Every account call that runs Xodus's deep futures. The device's
+    /// licence does not read, so each fails before any request.
+    async fn every_account_call_refuses_the_bad_device(account: &Account) {
+        assert!(matches!(
+            account.ready_device().await,
+            Err(XboxError::Protocol)
+        ));
+        let proof = SignInProof(DAProperty {
+            da_token: "t".into(),
+            da_session_key: "s".into(),
+            da_start_time: "2026-01-01T00:00:00Z".into(),
+            da_expires: "2026-01-01T01:00:00Z".into(),
+            sts_inline_flow_token: "f".into(),
+            username: "player@example.com".into(),
+            puid: "1".into(),
+        });
+        assert!(matches!(
+            account.sign_in(proof, false).await,
+            Err(XboxError::Protocol)
+        ));
+        assert!(matches!(
+            account.store_tickets().await,
+            Err(XboxError::Protocol)
+        ));
+        assert!(matches!(
+            account.renew_store_tickets().await,
+            Err(XboxError::Protocol)
+        ));
+        assert!(matches!(
+            account.collections_tickets().await,
+            Err(XboxError::Protocol)
+        ));
+        assert!(matches!(
+            account.renew_collections_tickets().await,
+            Err(XboxError::Protocol)
+        ));
+        assert!(matches!(
+            account.authorization(XBOX_LIVE).await,
+            Err(XboxError::Protocol)
+        ));
+        assert!(matches!(
+            account.content_key("content", "US").await,
+            Err(XboxError::Protocol)
+        ));
+        assert!(matches!(
+            account.sign_in_tickets("client", false).await,
+            Err(XboxError::Protocol)
+        ));
+    }
+
+    /// The account's calls run on the Xbox runtime, whose thread has a
+    /// 16 MiB stack: the 512 KiB stack of a Swift cooperative thread
+    /// overflowed on Xodus's futures in a Debug build. A call made from
+    /// within the runtime starts no second task.
+    #[tokio::test]
+    async fn account_calls_run_on_the_roomy_runtime_without_nesting() {
+        let device = r#"{"puid":"1","hwid":"h","device_id":"d","splicense":"s","username":"u","password":"p"}"#;
+        let info = serde_json::json!({"puid": "1", "username": "p"}).to_string();
+        let record = serde_json::json!({
+            "dev_license": device,
+            "user-DA": info,
+        })
+        .to_string();
+        let account = Account::restore(&record, reqwest::Client::new()).unwrap();
+
+        // The test thread is not the runtime's: each call starts one task.
+        assert!(!ROOMY_STACK.with(Cell::get));
+        let before = dispatches();
+        every_account_call_refuses_the_bad_device(&account).await;
+        assert_eq!(dispatches() - before, 9);
+
+        // Inside the runtime, the same calls start no more tasks.
+        let inner = account.clone();
+        let (name, roomy, nested) = on_xbox_runtime(async move {
+            let before = dispatches();
+            every_account_call_refuses_the_bad_device(&inner).await;
+            (
+                std::thread::current().name().map(str::to_owned),
+                ROOMY_STACK.with(Cell::get),
+                dispatches() - before,
+            )
+        })
+        .await;
+        assert_eq!(name.as_deref(), Some("obelisk-xbox"));
+        assert!(roomy);
+        assert_eq!(nested, 0, "a call on the Xbox runtime starts no task");
     }
 
     /// Obelisk runs these on its multi-threaded runtime, and boxes them as
