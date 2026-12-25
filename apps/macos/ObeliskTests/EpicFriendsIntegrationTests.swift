@@ -128,7 +128,7 @@ final class EpicFriendsIntegrationTests: XCTestCase {
         let old = EpicFriendsTestSession()
         let replacement = EpicFriendsTestSession(accountID: "replacement-account")
         let store = EpicFriendsTestStore()
-        let model = EpicModel(keychain: store, authorize: { "test-code" }, signIn: { _ in replacement },
+        let model = EpicModel(keychain: store, authorize: { _ in "test-code" }, signIn: { _ in replacement },
                               restore: { _ in old })
         await model.start()
         await old.credentialsSettled()

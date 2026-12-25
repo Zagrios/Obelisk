@@ -438,6 +438,15 @@ impl WebAccountSession {
         each!(self, session => session.credentials().await)
     }
 
+    /// Whether the Xbox account has the passkey record but not the page
+    /// flow's Store ticket, which downloads and launches need.
+    pub fn needs_page_sign_in(&self) -> bool {
+        match &self.account {
+            Account::Xbox(session) => session.client.needs_page_sign_in(),
+            Account::Epic(_) | Account::Gog(_) => false,
+        }
+    }
+
     /// Saves the account's credentials through `credentials` now and after
     /// every rotation, one save at a time and in order, until the session's
     /// observers stop. Every account call relies on it.

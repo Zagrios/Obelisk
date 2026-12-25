@@ -5024,6 +5024,12 @@ public protocol WebAccountSessionProtocol: AnyObject, Sendable {
     func games(language: String) async throws  -> WebAccountGames
     
     /**
+     * Whether the Xbox account has the passkey record but not the page
+     * flow's Store ticket, which downloads and launches need.
+     */
+    func needsPageSignIn()  -> Bool
+    
+    /**
      * The next revision of the credentials after `after_revision`, or none
      * once the session's observers stop.
      */
@@ -5322,6 +5328,19 @@ open func games(language: String)async throws  -> WebAccountGames  {
 }
     
     /**
+     * Whether the Xbox account has the passkey record but not the page
+     * flow's Store ticket, which downloads and launches need.
+     */
+open func needsPageSignIn() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_method_webaccountsession_needs_page_sign_in(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * The next revision of the credentials after `after_revision`, or none
      * once the session's observers stop.
      */
@@ -5545,6 +5564,255 @@ public func FfiConverterTypeWebAccountSession_lower(_ value: WebAccountSession) 
 
 
 /**
+ * A Microsoft account sign-in that approves a code in a browser: no page is
+ * shown in Obelisk, so a passkey works.
+ */
+public protocol XboxDeviceSignInProtocol: AnyObject, Sendable {
+    
+    /**
+     * Stops the wait at once: `wait` answers `Cancelled` without waiting
+     * for the code to expire.
+     */
+    func cancel() 
+    
+    /**
+     * The record of this Mac's device, to keep apart from any account's
+     * credentials: the next sign-in, of any account, is made on it.
+     */
+    func device()  -> String
+    
+    /**
+     * How long Microsoft takes the code, in seconds.
+     */
+    func expiresIn()  -> UInt64
+    
+    /**
+     * The code the player enters on [`Self::verification_uri`].
+     */
+    func userCode()  -> String
+    
+    /**
+     * Where the player enters the code, in a browser.
+     */
+    func verificationUri()  -> String
+    
+    /**
+     * Waits for the player to approve the code, signs the account in, and
+     * answers the record `WebAccountSession.sign_in` takes.
+     */
+    func wait() async throws  -> String
+    
+}
+/**
+ * A Microsoft account sign-in that approves a code in a browser: no page is
+ * shown in Obelisk, so a passkey works.
+ */
+open class XboxDeviceSignIn: XboxDeviceSignInProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_obelisk_bridge_fn_clone_xboxdevicesignin(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_obelisk_bridge_fn_free_xboxdevicesignin(handle, $0) }
+    }
+
+    
+    /**
+     * Starts a sign-in on this Mac's device: `device` is its record as an
+     * earlier sign-in gave it, none for a first sign-in, which registers
+     * this Mac with Microsoft as a new device. Then asks Microsoft for the
+     * code to approve.
+     */
+public static func begin(device: String?)async throws  -> XboxDeviceSignIn  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_constructor_xboxdevicesignin_begin(FfiConverterOptionString.lower(device)
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_u64,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_u64,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_u64,
+            liftFunc: FfiConverterTypeXboxDeviceSignIn_lift,
+            errorHandler: FfiConverterTypeWebAccountError_lift
+        )
+}
+    
+
+    
+    /**
+     * Stops the wait at once: `wait` answers `Cancelled` without waiting
+     * for the code to expire.
+     */
+open func cancel()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_method_xboxdevicesignin_cancel(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * The record of this Mac's device, to keep apart from any account's
+     * credentials: the next sign-in, of any account, is made on it.
+     */
+open func device() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_method_xboxdevicesignin_device(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * How long Microsoft takes the code, in seconds.
+     */
+open func expiresIn() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_method_xboxdevicesignin_expires_in(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The code the player enters on [`Self::verification_uri`].
+     */
+open func userCode() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_method_xboxdevicesignin_user_code(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Where the player enters the code, in a browser.
+     */
+open func verificationUri() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_method_xboxdevicesignin_verification_uri(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Waits for the player to approve the code, signs the account in, and
+     * answers the record `WebAccountSession.sign_in` takes.
+     */
+open func wait()async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_obelisk_bridge_fn_method_xboxdevicesignin_wait(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_obelisk_bridge_rust_future_poll_rust_buffer,
+            completeFunc: ffi_obelisk_bridge_rust_future_complete_rust_buffer,
+            freeFunc: ffi_obelisk_bridge_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeWebAccountError_lift
+        )
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeXboxDeviceSignIn: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = XboxDeviceSignIn
+
+    public static func lift(_ handle: UInt64) throws -> XboxDeviceSignIn {
+        return XboxDeviceSignIn(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: XboxDeviceSignIn) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> XboxDeviceSignIn {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: XboxDeviceSignIn, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeXboxDeviceSignIn_lift(_ handle: UInt64) throws -> XboxDeviceSignIn {
+    return try FfiConverterTypeXboxDeviceSignIn.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeXboxDeviceSignIn_lower(_ value: XboxDeviceSignIn) -> UInt64 {
+    return FfiConverterTypeXboxDeviceSignIn.lower(value)
+}
+
+
+
+
+
+
+/**
  * One Microsoft account sign-in, as the window that shows its pages asks
  * it what to do.
  */
@@ -5571,6 +5839,12 @@ public protocol XboxSignInProtocol: AnyObject, Sendable {
      * through `window.external.notify`.
      */
     func posted(origin: String, message: String) async throws  -> XboxSignInStep
+    
+    /**
+     * The expression that reads the signed-in page's tokens as JSON, or null
+     * until they are all there; none for most pages.
+     */
+    func proofScript(url: String)  -> String?
     
     /**
      * The agent the pages expect of their window.
@@ -5712,6 +5986,20 @@ open func posted(origin: String, message: String)async throws  -> XboxSignInStep
             liftFunc: FfiConverterTypeXboxSignInStep_lift,
             errorHandler: FfiConverterTypeWebAccountError_lift
         )
+}
+    
+    /**
+     * The expression that reads the signed-in page's tokens as JSON, or null
+     * until they are all there; none for most pages.
+     */
+open func proofScript(url: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_obelisk_bridge_fn_method_xboxsignin_proof_script(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(url),uniffiCallStatus
+    )
+})
 }
     
     /**
@@ -15495,7 +15783,7 @@ public enum SteamOverlayKind: Equatable, Hashable {
     
     /**
      * `ActivateGameOverlay`: "friends", "community", "players", "settings",
-     * "officialgamegroup", "stats", "achievements", "chatroomgroup/<id>", …
+     * "officialgamegroup", "stats", "achievements", `chatroomgroup/<id>`, …
      */
     case dialog(dialog: String
     )
@@ -18909,6 +19197,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_obelisk_bridge_checksum_method_webaccountsession_games() != 23678) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_obelisk_bridge_checksum_method_webaccountsession_needs_page_sign_in() != 37807) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_obelisk_bridge_checksum_method_webaccountsession_next_credentials_revision() != 12128) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -18939,6 +19230,24 @@ private let initializationResult: InitializationResult = {
     if (uniffi_obelisk_bridge_checksum_method_webaccountsession_web_sign_in_url() != 61509) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_obelisk_bridge_checksum_method_xboxdevicesignin_cancel() != 52509) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_xboxdevicesignin_device() != 9686) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_xboxdevicesignin_expires_in() != 25113) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_xboxdevicesignin_user_code() != 5782) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_xboxdevicesignin_verification_uri() != 9997) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_xboxdevicesignin_wait() != 23433) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_obelisk_bridge_checksum_method_xboxsignin_device() != 58581) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -18949,6 +19258,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_xboxsignin_posted() != 52211) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_method_xboxsignin_proof_script() != 64402) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_method_xboxsignin_user_agent() != 63880) {
@@ -18997,6 +19309,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_constructor_webaccountsession_sign_in() != 45530) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_obelisk_bridge_checksum_constructor_xboxdevicesignin_begin() != 52165) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_obelisk_bridge_checksum_constructor_xboxsignin_begin() != 2029) {

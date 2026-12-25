@@ -101,6 +101,11 @@ final class RememberedSession<Credentials: Sendable> {
     /// after every rotation, through this.
     func activate(rotating session: RotatingSession<Credentials>, accountID: String) async {
         revision = UUID()
+        // A replaced session, such as the passkey session a page session
+        // completes, stops observing before its credentials are replaced.
+        if let previous = account, previous.session.identity != session.identity {
+            previous.session.shutdownObservers()
+        }
         let active = Account(session: session, id: accountID, revision: revision)
         account = active
         await session.persist(RememberedCredentials(self, session: session.identity))
