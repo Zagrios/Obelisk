@@ -11,11 +11,12 @@
 //! device or asking a licence, is written again here from its public parts,
 //! with errors.
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     future::Future,
     io,
     panic::AssertUnwindSafe,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -129,6 +130,47 @@ where
     tokio::task::spawn_blocking(move || runtime.block_on(work()))
         .await
         .unwrap_or(Err(XboxError::Upstream))
+}
+
+/// Runs `work` on the Xbox runtime, whose threads have a large stack. Xodus
+/// nests its futures deeply, and the frames of a Debug build overflow the
+/// 512 KiB stack of the Swift cooperative thread that polls an exported
+/// async call; a task gets its own thread's stack instead.
+async fn on_xbox_runtime<T: Send + 'static>(work: impl Future<Output = T> + Send + 'static) -> T {
+    if ROOMY_STACK.with(Cell::get) {
+        return work.await;
+    }
+    match xbox_runtime().spawn(work).await {
+        Ok(value) => value,
+        Err(error) => match error.try_into_panic() {
+            Ok(payload) => std::panic::resume_unwind(payload),
+            Err(error) => std::panic::resume_unwind(Box::new(error)),
+        },
+    }
+}
+
+thread_local! {
+    /// Whether the current thread is one of the Xbox runtime's, whose stack
+    /// holds its futures.
+    static ROOMY_STACK: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The runtime Xbox's account work runs on: one thread whose stack holds
+/// Xodus's futures even in a Debug build.
+fn xbox_runtime() -> &'static tokio::runtime::Handle {
+    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .thread_name("obelisk-xbox")
+                .thread_stack_size(16 * 1024 * 1024)
+                .on_thread_start(|| ROOMY_STACK.with(|roomy| roomy.set(true)))
+                .enable_all()
+                .build()
+                .expect("the Xbox runtime starts")
+        })
+        .handle()
 }
 
 /// What an error of Xodus says to Obelisk: the network failed, or Microsoft
@@ -546,6 +588,11 @@ impl Account {
 
     /// Readies the account's device before its sign-in page opens.
     pub async fn ready_device(&self) -> Result<(), XboxError> {
+        let account = self.clone();
+        on_xbox_runtime(async move { account.ready_device_inner().await }).await
+    }
+
+    async fn ready_device_inner(&self) -> Result<(), XboxError> {
         self.device_token().await.map(drop)
     }
 
@@ -581,6 +628,15 @@ impl Account {
     /// Hands Microsoft the proof a sign-in page gave. `approved` once the
     /// account went through the approval page Microsoft asked for.
     pub async fn sign_in(
+        &self,
+        proof: SignInProof,
+        approved: bool,
+    ) -> Result<SignInAnswer, XboxError> {
+        let account = self.clone();
+        on_xbox_runtime(async move { account.sign_in_inner(proof, approved).await }).await
+    }
+
+    async fn sign_in_inner(
         &self,
         proof: SignInProof,
         approved: bool,
@@ -965,6 +1021,11 @@ impl Account {
 
     /// The tickets the Store's licensing and collections take.
     pub async fn store_tickets(&self) -> Result<StoreTickets, XboxError> {
+        let account = self.clone();
+        on_xbox_runtime(async move { account.store_tickets_inner().await }).await
+    }
+
+    async fn store_tickets_inner(&self) -> Result<StoreTickets, XboxError> {
         self.exchange_store_tickets(self.device_token().await?)
             .await
     }
@@ -972,6 +1033,11 @@ impl Account {
     /// On a device refusal, authenticate the same registered device and
     /// exchange both tickets against its fresh token.
     pub async fn renew_store_tickets(&self) -> Result<StoreTickets, XboxError> {
+        let account = self.clone();
+        on_xbox_runtime(async move { account.renew_store_tickets_inner().await }).await
+    }
+
+    async fn renew_store_tickets_inner(&self) -> Result<StoreTickets, XboxError> {
         let token = contained(async {
             let device = self
                 .tokens
@@ -1023,6 +1089,11 @@ impl Account {
     /// authorization for them when the device code flow signed it in, else
     /// the Store's own tickets.
     pub async fn collections_tickets(&self) -> Result<CollectionsTickets, XboxError> {
+        let account = self.clone();
+        on_xbox_runtime(async move { account.collections_tickets_inner().await }).await
+    }
+
+    async fn collections_tickets_inner(&self) -> Result<CollectionsTickets, XboxError> {
         if self.oauth_tokens().is_some() {
             return Ok(CollectionsTickets::Live(
                 self.oauth_authorization(STORE_LIVE).await?,
@@ -1034,6 +1105,11 @@ impl Account {
     /// What the Store's collections take after a device refusal: the same
     /// account's fresh tickets.
     pub async fn renew_collections_tickets(&self) -> Result<CollectionsTickets, XboxError> {
+        let account = self.clone();
+        on_xbox_runtime(async move { account.renew_collections_tickets_inner().await }).await
+    }
+
+    async fn renew_collections_tickets_inner(&self) -> Result<CollectionsTickets, XboxError> {
         if self.oauth_tokens().is_some() {
             return Ok(CollectionsTickets::Live(
                 self.oauth_authorization(STORE_LIVE).await?,
@@ -1045,6 +1121,12 @@ impl Account {
     /// The account's authorization for the Xbox Live service `relying_party`
     /// names, kept until it lapses.
     pub async fn authorization(&self, relying_party: &str) -> Result<Authorization, XboxError> {
+        let account = self.clone();
+        let relying_party = relying_party.to_owned();
+        on_xbox_runtime(async move { account.authorization_inner(&relying_party).await }).await
+    }
+
+    async fn authorization_inner(&self, relying_party: &str) -> Result<Authorization, XboxError> {
         if self.oauth_tokens().is_some() {
             return self.oauth_authorization(relying_party).await;
         }
@@ -1149,6 +1231,17 @@ impl Account {
         content_id: &str,
         market: &str,
     ) -> Result<ContentKey, XboxError> {
+        let account = self.clone();
+        let content_id = content_id.to_owned();
+        let market = market.to_owned();
+        on_xbox_runtime(async move { account.content_key_inner(&content_id, &market).await }).await
+    }
+
+    async fn content_key_inner(
+        &self,
+        content_id: &str,
+        market: &str,
+    ) -> Result<ContentKey, XboxError> {
         let device = self
             .tokens
             .get_device_license()
@@ -1195,6 +1288,17 @@ impl Account {
     /// account application `client_id` names: a game's runtime asks them as
     /// its title, and Obelisk as the Xbox app.
     pub async fn sign_in_tickets(
+        &self,
+        client_id: &str,
+        full_trust: bool,
+    ) -> Result<SignInTickets, XboxError> {
+        let account = self.clone();
+        let client_id = client_id.to_owned();
+        on_xbox_runtime(async move { account.sign_in_tickets_inner(&client_id, full_trust).await })
+            .await
+    }
+
+    async fn sign_in_tickets_inner(
         &self,
         client_id: &str,
         full_trust: bool,
