@@ -6,6 +6,7 @@ pub mod cloud_status;
 pub mod diagnostics;
 mod easy_anti_cheat;
 pub mod epic;
+pub mod explain;
 mod files;
 pub mod games_folder;
 pub mod gog;

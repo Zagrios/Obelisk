@@ -1,0 +1,16 @@
+obelisk: engine=wine-macos graphics=d3dmetal ray_tracing=on voile=v26.3.0-25
+msync: bootstrapped mach port on wine-ca610a6-msync.
+msync: up and running.
+00a0:err:ntoskrnl:ZwLoadDriver failed to create driver L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\winebth": c00000e5
+0024:err:steam:setup_vr_registry Failed to load vrclient module, skipping initialization
+0120:err:ole:ensure_mta Failed, hr 0x800401f0.
+0120:err:kerberos:kerberos_LsaApInitializePackage no Kerberos support, expect problems
+002c:err:winediag:getaddrinfo Failed to resolve your host name IP
+0130:err:setupapi:SetupDefaultQueueCallbackW copy error 1812 L"@C:\\windows\\system32\\drivers\\wineusb.sys,-1" -> L"C:\\windows\\inf\\wineusb.inf"
+01a8:err:vulkan:init_vulkan Failed to load Wine graphics driver supporting Vulkan.
+01a8:err:d3d:wined3d_caps_gl_ctx_create Failed to find a suitable pixel format.
+01a8:err:d3d:wined3d_adapter_gl_init Failed to get a GL context for adapter 00007EFE7D33C450.
+neptune: D3D12CreateDevice: upgrading device to multi-ring (device was acquired before D3D12CreateDevice)
+info:  Maximum supported feature level: D3D_FEATURE_LEVEL_11_1
+info:  Using feature level D3D_FEATURE_LEVEL_11_1
+0148:err:combase:RoGetActivationFactory Failed to find library for L"Windows.Internal.System.Profile.RegionPolicyEvaluator"

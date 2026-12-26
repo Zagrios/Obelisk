@@ -1,0 +1,7 @@
+obelisk: engine=wine-macos graphics=d3dmetal ray_tracing=on voile=v26.3.0-26.beta3
+msync: bootstrapped mach port on wine-ca610a6-msync.
+msync: up and running.
+00a0:err:ntoskrnl:ZwLoadDriver failed to create driver L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\winebth": c00000e5
+0024:err:steam:setup_vr_registry Failed to load vrclient module, skipping initialization
+0130:err:module:import_dll Library MSVCP140.dll (which is needed by L"C:\\Program Files (x86)\\Steam\\steamapps\\common\\Game\\Game.exe") not found
+0130:err:module:loader_init Importing dlls for L"C:\\Program Files (x86)\\Steam\\steamapps\\common\\Game\\Game.exe" failed, status c0000135
