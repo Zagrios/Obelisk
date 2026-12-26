@@ -1166,7 +1166,7 @@ pub(crate) async fn hand_off_makes_a_windows_launch_wait_for_the_voile_release_i
     // A game whose profile names a release.
     let named = crate::launch_settings::View {
         minimum_voile: Some("v26.3.0-18"),
-        ..receipt.launch_settings(&library.locations().library)
+        ..receipt.launch_settings(&library.locations().library, &library.locations().home)
     };
     let windows = wine::Installation::new(
         library.locations(),

@@ -1,0 +1,7 @@
+obelisk: engine=wine-macos graphics=d3dmetal ray_tracing=on voile=v26.3.0-26.beta3
+0120:err:kerberos:kerberos_LsaApInitializePackage no Kerberos support, expect problems
+wine: Unhandled illegal instruction at address 00000001412A6C10 (thread 0144), starting debugger...
+preloader: Warning: failed to reserve range 00007ffffe000000-00007fffffff0000
+059c:fixme:dbghelp:elf_search_auxv can't find symbol in module
+Unhandled exception: illegal instruction in 64-bit code (0x000001412a6c10).
+059c:err:dbghelp_msc:codeview_process_info Unknown CODEVIEW signature 00000000 in module L"kernelbase"
