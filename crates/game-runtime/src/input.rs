@@ -14,6 +14,8 @@ use std::{
 
 /// Tells Wine's Obelisk bus where the service listens.
 pub(crate) const SOCKET: &str = "WINE_OBELISK_INPUT_SOCKET";
+/// Only the Linux launcher can request USB input for an individual game.
+pub(crate) const CONTROLLER_MODE: &str = "OBELISK_CONTROLLER_MODE";
 /// The service starts in a few milliseconds; a game never waits longer.
 const START_LIMIT: Duration = Duration::from_secs(2);
 /// It ends within milliseconds of SIGTERM; after this it is killed.
@@ -37,6 +39,7 @@ impl Service {
         let socket = directory.join("input.sock");
         let log = File::create(crate::diagnostics::input_log(&config.log)).ok()?;
         let child = Command::new(program)
+            .env_remove(CONTROLLER_MODE)
             .arg("--dir")
             .arg(&directory)
             .stdin(Stdio::null())

@@ -92,6 +92,12 @@ On either engine, for an Xbox game alone, each a path as the unix side of that e
 - `wineserver -p0` and `wineserver -w`
 - `--bind /run/obelisk-session=<folder>`, the folder an Xbox Game session shares with its game: the guest reads the unsealed programs there and connects to the socket it holds
 
+### Optional USB controller modes
+
+On Wine Linux, the player can choose how a game sees a DualSense Edge connected over USB. The launcher sets `OBELISK_CONTROLLER_MODE` only for that installation's `obelisk-input` process. The value `usb-edge` requests the Edge identity and `dualsense` requests the standard DualSense identity. Both require a runtime with matching USB support in its input service and Wine bus.
+
+The default leaves the variable unset and keeps Xbox input. The launcher discards inherited values, profiles cannot set the variable, and macOS engines never request a USB mode. A stock runtime ignores the variable and keeps its usual input service.
+
 ### The Steam bridge
 
 - Voile's ntdll sends the exports of `steamclient(64).dll` to lsteamclient.

@@ -8680,6 +8680,10 @@ public struct LaunchChoices: Equatable, Hashable {
      * The most frames a second, 0 for the screen's refresh rate.
      */
     public var frameCap: UInt32?
+    /**
+     * A USB controller identity on Wine Linux. None keeps the standard Xbox controller.
+     */
+    public var controllerMode: LaunchControllerMode?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8689,7 +8693,10 @@ public struct LaunchChoices: Equatable, Hashable {
          */arguments: String? = nil, engine: LaunchEngine? = nil, graphics: LaunchGraphics? = nil, rayTracing: Bool? = nil, compatibility: Bool = false, renderPercent: UInt32? = nil, metalfxSpatial: Bool = false, lowLatency: Bool = false, emulateModes: Bool = false, scrollPercent: UInt16? = nil, performanceHud: Bool = false, gameMode: Bool? = nil, 
         /**
          * The most frames a second, 0 for the screen's refresh rate.
-         */frameCap: UInt32? = nil) {
+         */frameCap: UInt32? = nil,
+        /**
+         * A USB controller identity on Wine Linux. None keeps the standard Xbox controller.
+         */controllerMode: LaunchControllerMode? = nil) {
         self.arguments = arguments
         self.engine = engine
         self.graphics = graphics
@@ -8703,6 +8710,7 @@ public struct LaunchChoices: Equatable, Hashable {
         self.performanceHud = performanceHud
         self.gameMode = gameMode
         self.frameCap = frameCap
+        self.controllerMode = controllerMode
     }
 
     
@@ -8733,7 +8741,8 @@ public struct FfiConverterTypeLaunchChoices: FfiConverterRustBuffer {
                 scrollPercent: FfiConverterOptionUInt16.read(from: &buf), 
                 performanceHud: FfiConverterBool.read(from: &buf), 
                 gameMode: FfiConverterOptionBool.read(from: &buf), 
-                frameCap: FfiConverterOptionUInt32.read(from: &buf)
+                frameCap: FfiConverterOptionUInt32.read(from: &buf),
+                controllerMode: FfiConverterOptionTypeLaunchControllerMode.read(from: &buf)
         )
     }
 
@@ -8751,6 +8760,7 @@ public struct FfiConverterTypeLaunchChoices: FfiConverterRustBuffer {
         FfiConverterBool.write(value.performanceHud, into: &buf)
         FfiConverterOptionBool.write(value.gameMode, into: &buf)
         FfiConverterOptionUInt32.write(value.frameCap, into: &buf)
+        FfiConverterOptionTypeLaunchControllerMode.write(value.controllerMode, into: &buf)
     }
 }
 
@@ -14196,6 +14206,72 @@ public func FfiConverterTypeInstallationReport_lower(_ value: InstallationReport
 
 
 
+
+public enum LaunchControllerMode: Equatable, Hashable {
+
+    case usbEdge
+    case dualSense
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LaunchControllerMode: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLaunchControllerMode: FfiConverterRustBuffer {
+    typealias SwiftType = LaunchControllerMode
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LaunchControllerMode {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .usbEdge
+
+        case 2: return .dualSense
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: LaunchControllerMode, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .usbEdge:
+            writeInt(&buf, Int32(1))
+
+
+        case .dualSense:
+            writeInt(&buf, Int32(2))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLaunchControllerMode_lift(_ buf: RustBuffer) throws -> LaunchControllerMode {
+    return try FfiConverterTypeLaunchControllerMode.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLaunchControllerMode_lower(_ value: LaunchControllerMode) -> RustBuffer {
+    return FfiConverterTypeLaunchControllerMode.lower(value)
+}
+
+
+
 /**
  * What runs a Windows game's Wine.
  */
@@ -17049,6 +17125,30 @@ fileprivate struct FfiConverterOptionTypeInstallationReport: FfiConverterRustBuf
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeInstallationReport.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeLaunchControllerMode: FfiConverterRustBuffer {
+    typealias SwiftType = LaunchControllerMode?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeLaunchControllerMode.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeLaunchControllerMode.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

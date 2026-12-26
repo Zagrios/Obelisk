@@ -1951,6 +1951,7 @@ fn a_configuration_reaches_its_game_session_whole() {
             low_latency: true,
             emulate_modes: true,
             scroll_percent: 150,
+            controller_mode: Some(crate::launch_settings::ControllerMode::DualSense),
             locale: Some("it_IT".into()),
         },
     };
@@ -2000,6 +2001,13 @@ fn a_configuration_reaches_its_game_session_whole() {
             "scroll_percent",
             Settings {
                 scroll_percent: 100,
+                ..config.settings.clone()
+            },
+        ),
+        (
+            "controller_mode",
+            Settings {
+                controller_mode: None,
                 ..config.settings.clone()
             },
         ),
