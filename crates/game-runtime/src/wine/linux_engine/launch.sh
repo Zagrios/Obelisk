@@ -189,9 +189,15 @@ if [ "$graphics" = d3dmetal ]; then
         "$server/bin/virgl_test_server" "${server_args[@]}" &
 else
     dxmt="$runtime/graphics/dxmt-native.framework/Versions/A/dxmt-native"
+    # A zero device ID makes BattleBit start a dedicated server on Apple Silicon.
+    # Apply the fallback only to its host renderer and preserve an explicit DXMT configuration.
+    adapter_config=
+    if [ "$app_name" = "BattleBit Remastered" ] && [ -z "${DXMT_CONFIG:-}" ]; then
+        adapter_config="dxgi.customDeviceId = 0001"
+    fi
     # DXMT runs outside the guest: it learns the game's program from here, and keeps its compiled shaders beside
     # Metal's for the helper's bundle rather than under the name of the render server every game shares.
-    env ${program:+"DXMT_APP_NAME=$program"} \
+    env ${adapter_config:+"DXMT_CONFIG=$adapter_config"} ${program:+"DXMT_APP_NAME=$program"} \
         DXMT_SHADER_CACHE_PATH="$(getconf DARWIN_USER_CACHE_DIR)com.zagrios.obelisk.game.$app_id.dxmt/dxmt" \
         RENDER_SERVER_EXEC_PATH="$render" NPT_BACKEND=dxmt \
         NPT_D3D11_LIBRARY_PATH="$dxmt" NPT_DXGI_LIBRARY_PATH="$dxmt" NPT_D3D12_LIBRARY_PATH="$dxmt" \
