@@ -233,6 +233,8 @@ impl Adapter for LinuxEngine {
             working_directory,
             "--graphics".to_owned(),
             config.settings.graphics.name().to_owned(),
+            "--input-layout".to_owned(),
+            config.settings.controller_layout.name().to_owned(),
         ];
         // Without it, the window server shows all of the screen's pixels.
         if config.settings.render_percent != crate::launch_settings::FULL_RENDER_PERCENT {

@@ -12,6 +12,7 @@
 #   EXECUTABLE  the guest path of the Windows program, which Wine starts with its arguments
 # Options:
 #   --graphics dxmt|d3dmetal  what renders the game's Direct3D (default dxmt)
+#   --input-layout auto|xbox|nintendo  controller face-button convention (default auto)
 #   --render-percent N        the share of the screen's pixels per axis that the game sees (default 100, all of them;
 #                             wsd keeps it from 1 to 100): macOS scales the picture up to the screen
 #   --game-mode on|off        whether macOS turns Game Mode on while the game is full screen (default on)
@@ -28,11 +29,12 @@ set -u
 unset DYLD_INSERT_LIBRARIES
 runtime=$1 home=$2 install=$3 cwd=$4
 shift 4
-graphics=dxmt render_percent= game_mode=on frame_rate= program= binds= guest_env=()
+graphics=dxmt input_layout=auto render_percent= game_mode=on frame_rate= program= binds= guest_env=()
 while [ $# -gt 0 ] && [ "$1" != "--" ]; do
     [ $# -ge 2 ] || exit 2
     case $1 in
     --graphics) graphics=$2 ;;
+    --input-layout) input_layout=$2 ;;
     --render-percent) render_percent=$2 ;;
     --game-mode) game_mode=$2 ;;
     --frame-rate) frame_rate=$2 ;;
@@ -202,7 +204,7 @@ helpers+=($!)
 # gamepads.
 input=
 if [ -x "$runtime/engine/obelisk-input" ]; then
-    "$runtime/engine/obelisk-input" --dir "$sockets" &
+    OBELISK_INPUT_LAYOUT="$input_layout" "$runtime/engine/obelisk-input" --dir "$sockets" &
     helpers+=($!)
     input=1
 fi
