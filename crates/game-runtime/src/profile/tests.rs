@@ -143,6 +143,7 @@ fn macos_s_game_mode_stays_off_only_for_a_game_whose_entry_says_so() {
     assert_eq!(helldivers.engine, Engine::Linux);
     assert_eq!(helldivers.graphics, Graphics::D3DMetal);
     assert!(!helldivers.game_mode);
+    assert_eq!(helldivers.variables["WINE_HEAP_ZERO_MEMORY"], "1");
 
     assert!(Profile::default().game_mode);
     assert!(by_id(ROCKET_LEAGUE).game_mode, "an entry that does not say");
