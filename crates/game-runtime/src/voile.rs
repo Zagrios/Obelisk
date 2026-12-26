@@ -473,7 +473,7 @@ impl Install {
 
     /// Checks `archive` (or downloads it) and extracts it into a folder of
     /// `root` that goes away unless the caller moves what it holds.
-    async fn extract(
+    pub(crate) async fn extract(
         &self,
         root: &Path,
         expected: &Release,

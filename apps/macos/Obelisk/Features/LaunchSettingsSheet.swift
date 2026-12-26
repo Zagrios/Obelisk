@@ -397,6 +397,14 @@ struct LaunchSettingsSheet: View {
                                 ObeliskCardDivider()
                                 rayTracingRow(settings)
                             }
+                            if model.graphicsOffer?.options.contains(.dlssOnMetalFx) == true {
+                                ObeliskCardDivider()
+                                dlssOnMetalfxRow(settings)
+                                if settings.dlssOnMetalfx {
+                                    ObeliskCardDivider()
+                                    upscalerRow(settings)
+                                }
+                            }
                             if model.graphicsOffer?.options.contains(.metalFxSpatial) == true {
                                 ObeliskCardDivider()
                                 metalfxSpatialRow(settings)
@@ -557,6 +565,42 @@ struct LaunchSettingsSheet: View {
                   detail: L10n.string("ui.launch_settings.ray_tracing_detail"),
                   symbol: "sparkles", colors: TileColors.gold,
                   identifier: "launch-settings-ray-tracing", isOn: settings.rayTracing) { $0.rayTracing = $1 }
+    }
+
+    private func dlssOnMetalfxRow(_ settings: LaunchSettings) -> some View {
+        toggleRow(title: L10n.string("ui.launch_settings.dlss_on_metalfx"),
+                  detail: L10n.string(settings.dlssOnMetalfxStopped && !settings.dlssOnMetalfx
+                      ? "ui.launch_settings.dlss_on_metalfx_stopped" : "ui.launch_settings.dlss_on_metalfx_detail"),
+                  symbol: "wand.and.stars", colors: TileColors.blue,
+                  identifier: "launch-settings-dlss-on-metalfx", isOn: settings.dlssOnMetalfx) { $0.dlssOnMetalfx = $1 }
+    }
+
+    /// What upscales the game whose DLSS runs on MetalFX.
+    private func upscalerRow(_ settings: LaunchSettings) -> some View {
+        ObeliskRow(title: L10n.string("ui.launch_settings.upscaler")) {
+            SymbolTile(name: "square.stack.3d.up", colors: TileColors.violet)
+        } detail: {
+            Text(L10n.string(settings.fsr4Stopped
+                ? "ui.launch_settings.dlss_on_metalfx_stopped" : "ui.launch_settings.upscaler_detail"))
+        } accessory: {
+            GlassMenuPicker(title: L10n.string("ui.launch_settings.upscaler"),
+                            value: Self.upscaler(settings.fsr4),
+                            selection: Binding(get: { settings.fsr4 },
+                                               set: { model in self.model.choose { $0.fsr4 = model } }),
+                            identifier: "launch-settings-upscaler") {
+                ForEach([nil, .reducedGrid, .full] as [LaunchFsr4?], id: \.self) { model in
+                    Text(Self.upscaler(model)).tag(model)
+                }
+            }
+        }
+    }
+
+    private static func upscaler(_ model: LaunchFsr4?) -> String {
+        switch model {
+        case nil: L10n.string("ui.launch_settings.upscaler.metalfx")
+        case .reducedGrid: L10n.string("ui.launch_settings.upscaler.fsr4_light")
+        case .full: L10n.string("ui.launch_settings.upscaler.fsr4")
+        }
     }
 
     private func metalfxSpatialRow(_ settings: LaunchSettings) -> some View {
@@ -816,4 +860,9 @@ private struct RenderPercentSlider: View {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
     }
+}
+
+extension LaunchSettings {
+    /// FSR 4 went off by itself, and the game's DLSS stays on MetalFX.
+    var fsr4Stopped: Bool { dlssOnMetalfxStopped && dlssOnMetalfx && fsr4 == nil }
 }

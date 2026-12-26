@@ -23,7 +23,7 @@
 //! screens change, so that each frame shows for about as many refreshes.
 use crate::{
     profile::{self, Profile},
-    wine::{Engine, Graphics, GraphicsOptions, Install},
+    wine::{Engine, Fsr4, Graphics, GraphicsOptions, Install},
 };
 use obelisk_core::launch::LaunchTarget;
 use serde::{Deserialize, Serialize};
@@ -171,6 +171,8 @@ impl Settings {
             graphics: Some(self.graphics),
             ray_tracing: Some(self.options.ray_tracing),
             compatibility: self.compatibility,
+            dlss_on_metalfx: None,
+            fsr4: None,
             render_percent: Some(self.render_percent),
             metalfx_spatial: self.metalfx_spatial,
             low_latency: self.low_latency,
@@ -337,13 +339,14 @@ pub fn of(
     locale: Option<&str>,
     display_rate: Option<u32>,
 ) -> View {
-    let resolved = profile::resolve(game, install.folder());
+    let choices = load(library, game, install);
+    let resolved = resolve(library, game, install, &choices);
     View::new(
         library,
         game,
         install,
         &resolved,
-        load(library, game, install),
+        choices,
         locale,
         display_rate,
     )
@@ -365,8 +368,9 @@ pub fn choose(
     display_rate: Option<u32>,
     choices: Choices,
 ) -> std::io::Result<View> {
-    let resolved = profile::resolve(game, install.folder());
-    let choices = pinned(game, install, choices).normalized(&resolved.profile);
+    let choices = pinned(game, install, choices);
+    let resolved = resolve(library, game, install, &choices);
+    let choices = choices.normalized(&resolved.profile);
     save(library, install, &choices)?;
     Ok(View::new(
         library,
@@ -377,6 +381,25 @@ pub fn choose(
         locale,
         display_rate,
     ))
+}
+
+/// The profile of `game`, installed as `install`, run with `choices`. Only a
+/// backend that takes DLSS on MetalFX, with a runtime in Obelisk's `library`
+/// that has D3DMetal's NGX, has the installation searched for DLSS, which may
+/// read thousands of folders.
+fn resolve(
+    library: &Path,
+    game: profile::Game<'_>,
+    install: Install<'_>,
+    choices: &Choices,
+) -> profile::Resolution {
+    let mut resolved = profile::resolve(game, install.folder());
+    resolved.profile.dlss = choices
+        .apply(&resolved.profile)
+        .takes(GraphicsOption::DlssOnMetalFx)
+        && crate::wine::ships_nvngx(&crate::Locations::voile(library))
+        && profile::ships_dlss(install.folder());
+    resolved
 }
 
 /// The engine the Windows installation `install` of `game` runs on from
@@ -440,6 +463,13 @@ pub struct Choices {
     /// `graphics`, so a file that keeps it still opens in an older build.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub compatibility: bool,
+    /// Only `Some(true)` is kept: no profile turns it on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dlss_on_metalfx: Option<bool>,
+    /// FSR 4 upscales in place of MetalFX's own model: kept only with DLSS
+    /// on MetalFX.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fsr4: Option<Fsr4>,
     /// A plain integer, so an older build still reads the file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub render_percent: Option<u32>,
@@ -481,6 +511,8 @@ pub enum Translator {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GraphicsOption {
     RayTracing,
+    /// For a game whose installation ships DLSS.
+    DlssOnMetalFx,
     /// MetalFX Spatial upscales the picture its swapchain presents.
     MetalFxSpatial,
     /// Its swapchain queues at most one frame ahead of the screen.
@@ -526,7 +558,11 @@ pub const ENGINES: [EngineOffer; 3] = [
         graphics: &[
             GraphicsOffer {
                 graphics: Graphics::D3DMetal,
-                options: &[GraphicsOption::RayTracing, GraphicsOption::FrameCap],
+                options: &[
+                    GraphicsOption::RayTracing,
+                    GraphicsOption::DlssOnMetalFx,
+                    GraphicsOption::FrameCap,
+                ],
             },
             GraphicsOffer {
                 graphics: Graphics::Dxmt,
@@ -618,6 +654,8 @@ impl Choices {
             graphics,
             options: GraphicsOptions {
                 ray_tracing: self.ray_tracing.unwrap_or(options.ray_tracing),
+                dlss_on_metalfx: false,
+                fsr4: None,
             },
             compatibility: self.compatibility && offered.compatibility,
             metalfx_spatial: false,
@@ -652,6 +690,10 @@ impl Choices {
         settings.metalfx_spatial =
             self.metalfx_spatial && settings.takes(GraphicsOption::MetalFxSpatial);
         settings.low_latency = self.low_latency && settings.takes(GraphicsOption::LowLatency);
+        settings.options.dlss_on_metalfx = profile.dlss
+            && self.dlss_on_metalfx.unwrap_or(options.dlss_on_metalfx)
+            && settings.takes(GraphicsOption::DlssOnMetalFx);
+        settings.options.fsr4 = self.fsr4.filter(|_| settings.options.dlss_on_metalfx);
         settings
     }
 
@@ -705,6 +747,9 @@ impl Choices {
             ray_tracing: (applied.options.ray_tracing != options.ray_tracing)
                 .then_some(applied.options.ray_tracing),
             compatibility: applied.compatibility,
+            dlss_on_metalfx: (applied.options.dlss_on_metalfx != options.dlss_on_metalfx)
+                .then_some(applied.options.dlss_on_metalfx),
+            fsr4: applied.options.fsr4,
             render_percent: (applied.render_percent != FULL_RENDER_PERCENT)
                 .then_some(applied.render_percent),
             metalfx_spatial: applied.metalfx_spatial,
@@ -785,6 +830,81 @@ fn pinned(game: profile::Game<'_>, install: Install<'_>, choices: Choices) -> Ch
     }
 }
 
+/// The player's choices for the installation `install`, with FSR 4 off, or
+/// else DLSS on MetalFX, when its game failed early with it on after its
+/// player last chose, as the file `stopped` its Game session left says, and
+/// whether it is off for that. A player who turns it on again after keeps it.
+fn without_stopped_dlss_on_metalfx(
+    library: &Path,
+    game: profile::Game<'_>,
+    install: Install<'_>,
+    stopped: &Path,
+) -> (Choices, bool) {
+    let modified = |path: &Path| fs::metadata(path).and_then(|file| file.modified()).ok();
+    let mut choices = load(library, game, install);
+    let Some(at) = modified(stopped) else {
+        return (choices, false);
+    };
+    if choices.dlss_on_metalfx != Some(true) {
+        return (choices, true);
+    }
+    let chosen = file(library, install).and_then(|file| modified(&file));
+    if chosen.is_some_and(|chosen| chosen > at) {
+        return (choices, false);
+    }
+    // FSR 4 goes first: the game may well run on MetalFX's own model, unless
+    // it already did, for want of the download.
+    let loaded = crate::fsr4::installed(&crate::fsr4::root(library)).is_some();
+    if choices.fsr4.take().is_none() || !loaded {
+        choices.dlss_on_metalfx = None;
+    }
+    (choices, true)
+}
+
+/// `of`, with DLSS on MetalFX off when the game failed early with it on, as
+/// the file `stopped` its Game session left says, and
+/// `dlss_on_metalfx_stopped` telling so. It changes no choice: the launch
+/// that reads them keeps it through `stop_dlss_on_metalfx`.
+pub(crate) fn of_after_stop(
+    library: &Path,
+    game: profile::Game<'_>,
+    install: Install<'_>,
+    locale: Option<&str>,
+    display_rate: Option<u32>,
+    stopped: &Path,
+) -> View {
+    let (choices, dlss_on_metalfx_stopped) =
+        without_stopped_dlss_on_metalfx(library, game, install, stopped);
+    let resolved = resolve(library, game, install, &choices);
+    View {
+        dlss_on_metalfx_stopped,
+        ..View::new(
+            library,
+            game,
+            install,
+            &resolved,
+            choices,
+            locale,
+            display_rate,
+        )
+    }
+}
+
+/// Keeps DLSS on MetalFX off in the choices for the installation `install`
+/// when `of_after_stop` turns it off.
+pub(crate) fn stop_dlss_on_metalfx(
+    library: &Path,
+    game: profile::Game<'_>,
+    install: Install<'_>,
+    stopped: &Path,
+) {
+    let (choices, dlss_on_metalfx_stopped) =
+        without_stopped_dlss_on_metalfx(library, game, install, stopped);
+    if dlss_on_metalfx_stopped && choices != load(library, game, install) {
+        let _ = save(library, install, &choices);
+    }
+}
+
 /// Keeps `choices` for the installation `install`, but for the engine of one
 /// pinned to it. No choice at all leaves no file.
 fn save(library: &Path, install: Install<'_>, choices: &Choices) -> std::io::Result<()> {
@@ -834,6 +954,11 @@ pub struct View {
     /// whatever the player chose: its launch waits for one when an older one
     /// is in place.
     pub minimum_voile: Option<&'static str>,
+    /// Its installation ships DLSS, and its backend and runtime can run it on
+    /// MetalFX.
+    pub dlss: bool,
+    /// DLSS on MetalFX went off by itself: the game failed early with it on.
+    pub dlss_on_metalfx_stopped: bool,
 }
 
 impl View {
@@ -868,6 +993,8 @@ impl View {
             default_engine: profile.engine,
             default_graphics: ENGINES.map(|offer| default_graphics(profile, offer.engine)),
             minimum_voile: profile.minimum_voile,
+            dlss: profile.dlss,
+            dlss_on_metalfx_stopped: false,
         }
     }
 }

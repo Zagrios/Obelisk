@@ -123,8 +123,8 @@ final class CompatibilityRatingsTests: XCTestCase {
         defer { fixture.finish() }
         let game = RatedGame(store: .steam, id: "252950", platform: .windows)
         let currentOptions = LaunchChoices(arguments: "-windowed", engine: .linux, graphics: .dxmt, rayTracing: false,
-                                           renderPercent: 100, scrollPercent: 125, performanceHud: true,
-                                           gameMode: true, frameCap: 60)
+                                           dlssOnMetalfx: true, fsr4: .full, renderPercent: 100, scrollPercent: 125,
+                                           performanceHud: true, gameMode: true, frameCap: 60)
         let played = GamePlayed(launchOptions: currentOptions, voile: "v26")
         let current = DeveloperModals.launchSettings(currentOptions)
         var failed = currentOptions
@@ -172,6 +172,8 @@ final class CompatibilityRatingsTests: XCTestCase {
         let actual = try XCTUnwrap(saved.first)
         XCTAssertEqual(LaunchProfileKey(actual), LaunchProfileKey(best))
         XCTAssertEqual(actual.arguments, "-windowed")
+        XCTAssertEqual(actual.dlssOnMetalfx, true)
+        XCTAssertEqual(actual.fsr4, .full)
         XCTAssertEqual(actual.scrollPercent, 125)
         XCTAssertTrue(actual.performanceHud)
         XCTAssertEqual(actual.frameCap, 60)
@@ -342,9 +344,9 @@ final class CompatibilityRatingsTests: XCTestCase {
         XCTAssertEqual(current.engine, .linux)
     }
 
-    func testReviewProfilePreviewsBeforeSavingAndKeepsLocalArguments() async {
+    func testReviewProfilePreviewsBeforeSavingAndKeepsWhatNoRatingTells() async {
         var saved: [LaunchChoices] = []
-        let local = LaunchChoices(arguments: "-myLocalFlag", performanceHud: true)
+        let local = LaunchChoices(arguments: "-myLocalFlag", dlssOnMetalfx: true, fsr4: .full, performanceHud: true)
         let installation = RatingInstallation(load: { DeveloperModals.launchSettings(local) }, save: {
             saved.append($0)
             return DeveloperModals.launchSettings($0)
@@ -362,7 +364,7 @@ final class CompatibilityRatingsTests: XCTestCase {
         await profile.apply()
         XCTAssertEqual(profile.phase, .saved)
         XCTAssertEqual(saved, [LaunchChoices(arguments: local.arguments, engine: .linux, graphics: .dxmt,
-                                             renderPercent: 75, lowLatency: true, scrollPercent: 100,
+                                             dlssOnMetalfx: true, fsr4: .full, renderPercent: 75, lowLatency: true, scrollPercent: 100,
                                              gameMode: true, frameCap: 60)])
     }
 
@@ -493,6 +495,28 @@ final class CompatibilityRatingsTests: XCTestCase {
         try await eventually { sessions.active == nil }
         XCTAssertEqual(reported.map(\.0), ["namespace:Sugar"], "the session's later states report nothing more")
         XCTAssertEqual(reported.first?.1, Self.windows)
+    }
+
+    func testAStrainedRunsNoteGoesOnceAnotherSessionStarts() async throws {
+        let core = FakeSessions()
+        let sessions = EpicGameSessions(core, history: LaunchHistory(cache: LibraryCache(directory: directory.path)))
+        sessions.didPlay = { [weak sessions] game, _, _ in sessions?.strainedGame = game }
+        let launch = GameSessionState.epic(account: "epic-a", appName: "Sugar", phase: .running)
+        core.show(launch)
+        try await eventually { sessions.active?.running == true }
+        var hot = launch
+        hot.phase = .finished
+        hot.played = Self.windows
+        core.publish { state in
+            state.active = nil
+            state.last = hot
+        }
+        try await eventually { sessions.active == nil }
+        XCTAssertEqual(sessions.strainedGame, "namespace:Sugar", "the ending session keeps its own note")
+
+        core.show(.epic(account: "epic-a", appName: "Sugar", phase: .preparing))
+        try await eventually { sessions.active?.phase == .preparing }
+        XCTAssertNil(sessions.strainedGame)
     }
 
     func testTheMacsHardwareReadsAsAnAppleChip() {
