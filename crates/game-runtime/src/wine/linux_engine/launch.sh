@@ -15,6 +15,7 @@
 #   --render-percent N        the share of the screen's pixels per axis that the game sees (default 100, all of them;
 #                             wsd keeps it from 1 to 100): macOS scales the picture up to the screen
 #   --game-mode on|off        whether macOS turns Game Mode on while the game is full screen (default on)
+#   --controller-mode MODE    USB identity for obelisk-input (usb-edge or dualsense, default Xbox)
 #   --frame-rate N            the most frames a second wsd shows the game, the screen's refresh rate over a whole
 #                             number of refreshes (default: every frame)
 #   --program NAME            the file name of the game's program, for DXMT's per-game options
@@ -26,6 +27,9 @@ set -u
 # The Steam host's discovery adapter is for macOS games; no process here needs it. On a Mac with SIP off, dyld also
 # inserts it into the system tools this script runs (mkdir, tr, tail), which are arm64e and abort without that slice.
 unset DYLD_INSERT_LIBRARIES
+# Only the player's choice for this installation can enable USB input.
+unset OBELISK_CONTROLLER_MODE
+controller_mode=
 runtime=$1 home=$2 install=$3 cwd=$4
 shift 4
 graphics=dxmt render_percent= game_mode=on frame_rate= program= binds= guest_env=()
@@ -35,6 +39,12 @@ while [ $# -gt 0 ] && [ "$1" != "--" ]; do
     --graphics) graphics=$2 ;;
     --render-percent) render_percent=$2 ;;
     --game-mode) game_mode=$2 ;;
+    --controller-mode)
+        case $2 in
+        usb-edge|dualsense) controller_mode=$2 ;;
+        *) exit 2 ;;
+        esac
+        ;;
     --frame-rate) frame_rate=$2 ;;
     --program) program=$2 ;;
     --bind) binds="$binds;$2" ;;
@@ -202,7 +212,7 @@ helpers+=($!)
 # gamepads.
 input=
 if [ -x "$runtime/engine/obelisk-input" ]; then
-    "$runtime/engine/obelisk-input" --dir "$sockets" &
+    env ${controller_mode:+"OBELISK_CONTROLLER_MODE=$controller_mode"} "$runtime/engine/obelisk-input" --dir "$sockets" &
     helpers+=($!)
     input=1
 fi

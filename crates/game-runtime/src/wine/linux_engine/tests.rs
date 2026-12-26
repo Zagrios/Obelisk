@@ -482,7 +482,8 @@ fn recording_runtime(root: &Path) -> PathBuf {
         r#"printf '%s\n' "$@" > "$OBELISK_TEST_ROOT/wsd.txt"
 exec /usr/bin/nc -lU "$2/wsd.sock""#,
     );
-    let server = r#"printf '%s\n' "$NPT_BACKEND $NPT_D3D12_LIBRARY_PATH" "$RENDER_SERVER_EXEC_PATH" \
+    let server = r#"[ -z "${OBELISK_CONTROLLER_MODE+set}" ] || exit 1
+printf '%s\n' "$NPT_BACKEND $NPT_D3D12_LIBRARY_PATH" "$RENDER_SERVER_EXEC_PATH" \
     "residency set ${DMN_RESIDENCY_SET-default}" "${DXMT_APP_NAME-unset}" "${DXMT_SHADER_CACHE_PATH-unset}" \
     "$@" > "$OBELISK_TEST_ROOT/server.txt"
 while [ "$#" -gt 1 ]; do
@@ -502,7 +503,8 @@ exit 2"#;
     );
     script(
         "engine/fexdarwin-run",
-        r#"sockets=${FEXDARWIN_BIND#*;/run/obelisk=}
+        r#"[ -z "${OBELISK_CONTROLLER_MODE+set}" ] || exit 1
+sockets=${FEXDARWIN_BIND#*;/run/obelisk=}
 [ -S "${sockets%%;*}/vtest.sock" ] || exit 1
 { printf '%s\n' "$FEXDARWIN_BIND" "files $(ulimit -S -n)"; printf '%s\n' "$@"; } > "$OBELISK_TEST_ROOT/engine.txt""#,
     );
@@ -540,6 +542,62 @@ fn run_launcher_of(runtime: &Path, root: &Path, options: &[&str], variables: &[(
         .envs(variables.iter().copied());
     let status = command.stdin(Stdio::null()).status().unwrap();
     assert!(status.success(), "{status:?}");
+}
+
+#[test]
+fn only_the_input_service_receives_the_games_controller_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    for (mode, expected) in [
+        (None, "unset"),
+        (Some(ControllerMode::UsbEdge), "usb-edge"),
+        (Some(ControllerMode::DualSense), "dualsense"),
+    ] {
+        let (_directory, root) = installation();
+        let runtime = recording_runtime(&root);
+        let service = runtime.join("engine/obelisk-input");
+        fs::write(
+            &service,
+            r#"#!/bin/sh
+printf '%s' "${OBELISK_CONTROLLER_MODE-unset}" > "$OBELISK_TEST_ROOT/input.txt"
+exec /usr/bin/nc -lU "$2/input.sock"
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&service, fs::Permissions::from_mode(0o755)).unwrap();
+        let install = root.join("install");
+        fs::create_dir_all(&install).unwrap();
+        let program = install.join("Game.exe");
+        fs::write(&program, pe()).unwrap();
+        let mut config = linux_config(&root);
+        config.settings.controller_mode = mode;
+        let target = wine::target::<Plain>(
+            &config,
+            &game(&install),
+            &launch_target(&program, &[]),
+            HashMap::new(),
+            None,
+        )
+        .unwrap();
+        let status = Command::new(&target.executable)
+            .args(&target.arguments)
+            .env_clear()
+            .envs(&target.environment)
+            .env("PATH", "/usr/bin:/bin")
+            .env("TMPDIR", &root)
+            .env("OBELISK_TEST_ROOT", &root)
+            .env("OBELISK_CONTROLLER_MODE", "usb-edge")
+            .stdin(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(
+            fs::read_to_string(root.join("input.txt")).unwrap(),
+            expected
+        );
+        let guest = fs::read_to_string(root.join("engine.txt")).unwrap();
+        assert!(!guest.contains("OBELISK_CONTROLLER_MODE"));
+        assert!(!guest.contains("--controller-mode"));
+    }
 }
 
 #[test]

@@ -322,7 +322,8 @@ final class RatingProfile: Identifiable {
                                     renderPercent: options.renderPercent, metalfxSpatial: options.metalfxSpatial,
                                     lowLatency: options.lowLatency, emulateModes: options.emulateModes,
                                     scrollPercent: options.scrollPercent, performanceHud: options.performanceHud,
-                                    gameMode: options.gameMode, frameCap: cap)
+                                    gameMode: options.gameMode, frameCap: cap,
+                                    controllerMode: current.choices.controllerMode)
         var changes: [Change] = []
         func change<T: Equatable>(_ key: String, _ before: T, _ after: T, _ name: (T) -> String) {
             guard before != after else { return }

@@ -10,6 +10,7 @@ use super::{
 };
 use crate::{
     launch::Error,
+    launch_settings::ControllerMode,
     supervisor::{Target, architecture::Architecture},
 };
 use obelisk_core::launch::LaunchTarget;
@@ -102,6 +103,7 @@ static FACTS: Facts = Facts {
             "NPT_WSD_PACING",
             "NPT_MAX_FRAME_LATENCY",
             super::SCROLL_PERCENT,
+            crate::input::CONTROLLER_MODE,
             // The launcher sets them for DXMT's render server alone.
             "DXMT_APP_NAME",
             "DXMT_SHADER_CACHE_PATH",
@@ -245,6 +247,13 @@ impl Adapter for LinuxEngine {
         }
         if let Some(cap) = config.settings.frame_cap {
             arguments.extend(["--frame-rate".to_owned(), cap.to_string()]);
+        }
+        if let Some(mode) = config.settings.controller_mode {
+            let value = match mode {
+                ControllerMode::UsbEdge => "usb-edge",
+                ControllerMode::DualSense => "dualsense",
+            };
+            arguments.extend(["--controller-mode".to_owned(), value.to_owned()]);
         }
         // DXMT picks its fixes for a game by its program's name, which its
         // render server, outside the guest, cannot see.

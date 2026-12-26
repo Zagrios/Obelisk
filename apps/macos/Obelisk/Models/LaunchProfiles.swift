@@ -214,6 +214,7 @@ struct LaunchRecommendation: Equatable {
             controls.arguments = choices.arguments
             controls.performanceHud = choices.performanceHud
             controls.scrollPercent = choices.scrollPercent
+            controls.controllerMode = choices.controllerMode
             controls.frameCap = choices.frameCap
             return controls
         }

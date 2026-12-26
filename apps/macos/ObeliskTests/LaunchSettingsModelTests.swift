@@ -99,6 +99,30 @@ final class LaunchSettingsModelTests: XCTestCase {
     }
 
     @MainActor
+    func testControllerModeSurvivesOtherEditsAndResetsToXbox() async throws {
+        var saved = LaunchChoices()
+        let model = LaunchSettingsModel(
+            load: { Self.settings(choices: saved, engine: .linux) },
+            save: { choices in
+                saved = choices
+                return Self.settings(choices: choices, engine: .linux)
+            }
+        )
+        await model.appear()
+        model.choose { $0.controllerMode = .usbEdge }
+        try await waitUntil { model.settings?.choices.controllerMode == .usbEdge }
+        XCTAssertTrue(model.isCustomized)
+        model.choose { $0.controllerMode = .dualSense }
+        model.choose { $0.performanceHud = true }
+        try await waitUntil { saved == LaunchChoices(performanceHud: true, controllerMode: .dualSense) }
+        await model.appear()
+        XCTAssertEqual(model.settings?.choices.controllerMode, .dualSense)
+        model.reset()
+        try await waitUntil { !model.isCustomized }
+        XCTAssertNil(saved.controllerMode)
+    }
+
+    @MainActor
     func testAChoiceKeepsTheOthersAndTheOffersFollowTheEngineRustReturns() async throws {
         var saved: [LaunchChoices] = []
         let saving = expectation(description: "saved")
