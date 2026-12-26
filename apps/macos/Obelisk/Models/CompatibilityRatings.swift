@@ -317,12 +317,16 @@ final class RatingProfile: Identifiable {
         // An absent or fully filtered list cannot tell us whether the author used any arguments.
         let arguments = RatingArgumentImport(options.customArguments ?? [])
         let launchArguments = arguments.line ?? current.choices.arguments
+        // No rating tells whether its author ran DLSS on MetalFX, nor their variables
+        // and DLL overrides: the player's stay.
         let choices = LaunchChoices(arguments: launchArguments, engine: engine, graphics: graphics,
                                     rayTracing: rayTracing, compatibility: options.compatibility,
+                                    dlssOnMetalfx: current.choices.dlssOnMetalfx,
                                     renderPercent: options.renderPercent, metalfxSpatial: options.metalfxSpatial,
                                     lowLatency: options.lowLatency, emulateModes: options.emulateModes,
                                     scrollPercent: options.scrollPercent, performanceHud: options.performanceHud,
-                                    gameMode: options.gameMode, frameCap: cap)
+                                    gameMode: options.gameMode, frameCap: cap,
+                                    variables: current.choices.variables, dllOverrides: current.choices.dllOverrides)
         var changes: [Change] = []
         func change<T: Equatable>(_ key: String, _ before: T, _ after: T, _ name: (T) -> String) {
             guard before != after else { return }

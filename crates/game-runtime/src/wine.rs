@@ -22,6 +22,7 @@ use std::{
 pub(crate) mod linux_engine;
 mod macos;
 mod prerequisites;
+pub(crate) use macos::dll_not_found;
 
 pub(crate) use macos::process::EpicRelaunch;
 
@@ -112,11 +113,16 @@ impl Graphics {
 pub struct GraphicsOptions {
     /// Direct3D 12 offers DirectX Raytracing, as D3DMetal does by default.
     pub ray_tracing: bool,
+    /// The game's DLSS runs on MetalFX, through D3DMetal's nvngx.dll.
+    pub dlss_on_metalfx: bool,
 }
 
 impl Default for GraphicsOptions {
     fn default() -> Self {
-        Self { ray_tracing: true }
+        Self {
+            ray_tracing: true,
+            dlss_on_metalfx: false,
+        }
     }
 }
 
@@ -217,7 +223,7 @@ impl Config {
             .map(|path| self.runtime.join(path))
     }
 
-    /// Wine's `own` DLL overrides, then the profile's.
+    /// Wine's `own` DLL overrides, then the profile's and the player's.
     fn with_profile_overrides(&self, own: &str) -> String {
         std::iter::once(own.to_owned())
             .chain(self.profile_overrides())
@@ -225,7 +231,8 @@ impl Config {
             .join(";")
     }
 
-    /// The profile's DLL overrides, each as `WINEDLLOVERRIDES` spells it.
+    /// The profile's and the player's DLL overrides, each as
+    /// `WINEDLLOVERRIDES` spells it.
     fn profile_overrides(&self) -> impl Iterator<Item = String> + '_ {
         self.settings
             .dll_overrides
@@ -241,6 +248,12 @@ impl Config {
             .and_then(|channels| channels.lines().next().map(str::to_owned))
             .filter(|channels| !channels.is_empty())
             .unwrap_or_else(|| "err+all,fixme-all".into())
+    }
+
+    /// Whether the game's DLSS runs on MetalFX: chosen, and the runtime has
+    /// D3DMetal's NGX. Only Rosetta's Wine offers it.
+    pub(crate) fn runs_dlss_on_metalfx(&self) -> bool {
+        macos::nvngx(self).is_some()
     }
 
     /// The line the game's log starts with: how Obelisk runs it, for whoever
@@ -265,6 +278,9 @@ impl Config {
                 "off"
             };
             header.push_str(&format!(" ray_tracing={state}"));
+        }
+        if self.runs_dlss_on_metalfx() {
+            header.push_str(" dlss_on_metalfx=on");
         }
         if self.settings.render_percent != crate::launch_settings::FULL_RENDER_PERCENT {
             header.push_str(&format!(" render_percent={}", self.settings.render_percent));
@@ -765,6 +781,54 @@ pub(crate) fn forget_prerequisites(
     };
     prerequisites::forget(&rosetta, &forget)?;
     prerequisites::forget(&macos::arm_prefix(&rosetta)?, forget)
+}
+
+/// Whether the prefix of `config`'s game ran any prerequisite.
+pub(crate) fn prerequisites_ran(config: &Config) -> bool {
+    prerequisites::ran(&config.prefix)
+}
+
+/// Whether the runtime in `voile` that Rosetta's Wine runs in has D3DMetal's
+/// NGX, which runs a game's DLSS on MetalFX.
+pub(crate) fn ships_nvngx(voile: &Path) -> bool {
+    crate::voile::runtime(voile).is_some_and(|runtime| macos::ships_nvngx(&runtime))
+}
+
+/// Whether the Wine for macOS in `config`'s runtime carries `dll`: a launch
+/// that did not find it puts its placeholder back by itself.
+pub(crate) fn carries(config: &Config, dll: &str) -> bool {
+    config.settings.engine != Engine::Linux && macos::carries(config, dll)
+}
+
+/// The command printing the backtrace of every thread of `config`'s game,
+/// which runs with `environment`; only on Rosetta's Wine.
+pub(crate) fn backtrace_command(
+    config: &Config,
+    environment: &HashMap<String, String>,
+) -> Option<Command> {
+    (config.settings.engine == Engine::Rosetta)
+        .then(|| macos::backtrace_command(config, environment))
+}
+
+/// Runs `command` to its end, its output written to `file`, which only the
+/// player reads, as the game's log. winedbg is never killed: Wine ends what
+/// a debugger was attached to when the debugger goes, so the game would go
+/// with it. Stopping the game ends every process of the prefix, winedbg too.
+pub(crate) fn backtrace(mut command: Command, file: &Path) -> Result<(), Error> {
+    use std::os::unix::fs::OpenOptionsExt;
+    // An older file would keep its own mode.
+    let _ = fs::remove_file(file);
+    let output = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(file)?;
+    command
+        .stdin(Stdio::null())
+        .stdout(output.try_clone()?)
+        .stderr(output)
+        .status()?;
+    Ok(())
 }
 
 /// Deletes the prefixes of the uninstalled Windows installation `install`,
