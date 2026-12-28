@@ -17,9 +17,8 @@ const BUILTINS: [&str; 3] = ["nptunix.dll", "advapi32.dll", "cryptbase.dll"];
 const WINE_DLLS_I386: &str = "wine/lib/wine/i386-windows";
 
 fn usable_for(path: &Path, machine: Machine) -> bool {
-    Program::open(path).is_some_and(|program| {
-        program.machine() == machine && program.has_complete_sections()
-    })
+    Program::open(path)
+        .is_some_and(|program| program.machine() == machine && program.has_complete_sections())
 }
 
 fn usable(path: &Path) -> bool {
@@ -53,7 +52,7 @@ pub(super) fn furnish(config: &Config) -> Result<(), Error> {
                 continue;
             }
             let source = config.runtime.join(folder).join(name);
-            crate::files::copy_library(&source, &destination)?;
+            stage_library(&source, &destination)?;
         }
     }
     Ok(())
@@ -87,9 +86,9 @@ pub(super) fn furnish_optional_direct3d(config: &Config) -> Result<(), Error> {
         }
         install::ensure_directory(&config.prefix, system).map_err(|_| Error::Storage)?;
         let relative = system.join(file);
-        let destination = install::checked_file_path(&config.prefix, &relative)
-            .map_err(|_| Error::Storage)?;
-        crate::files::copy_library(&source, &destination)?;
+        let destination =
+            install::checked_file_path(&config.prefix, &relative).map_err(|_| Error::Storage)?;
+        stage_library(&source, &destination)?;
     }
     Ok(())
 }
@@ -121,7 +120,7 @@ pub(super) fn furnish_wow64(config: &Config) -> Result<(), Error> {
         }
         let destination = install::checked_file_path(&config.prefix, &syswow64.join(name))
             .map_err(|_| Error::Storage)?;
-        crate::files::copy_library(&source, &destination)?;
+        stage_library(&source, &destination)?;
     }
 
     for name in BUILTINS {
@@ -140,7 +139,94 @@ pub(super) fn furnish_wow64(config: &Config) -> Result<(), Error> {
         if usable_for(&destination, Machine::X86) {
             continue;
         }
-        crate::files::copy_library(&source, &destination)?;
+        stage_library(&source, &destination)?;
     }
     Ok(())
 }
+
+/// Remember successful byte comparisons within the launcher process. Only
+/// regular files qualify. Replacing or modifying either file invalidates the
+/// entry, even when its length and modification time are preserved.
+#[cfg(unix)]
+mod staging {
+    use std::collections::HashMap;
+    use std::fs;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::{Path, PathBuf};
+    use std::sync::{LazyLock, Mutex};
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    struct Stamp {
+        device: u64,
+        inode: u64,
+        length: u64,
+        modified: (i64, i64),
+        changed: (i64, i64),
+    }
+
+    fn stamp(path: &Path) -> Option<Stamp> {
+        let m = fs::symlink_metadata(path).ok()?;
+        m.is_file().then(|| Stamp {
+            device: m.dev(),
+            inode: m.ino(),
+            length: m.len(),
+            modified: (m.mtime(), m.mtime_nsec()),
+            changed: (m.ctime(), m.ctime_nsec()),
+        })
+    }
+
+    type Cache = HashMap<PathBuf, (Stamp, Stamp)>;
+    static VERIFIED: LazyLock<Mutex<Cache>> = LazyLock::new(|| Mutex::new(Cache::new()));
+
+    pub(super) fn stage_library(source: &Path, destination: &Path) -> std::io::Result<()> {
+        let before = stamp(source).zip(stamp(destination));
+        if let Some(pair) = before
+            && VERIFIED
+                .lock()
+                .is_ok_and(|cache| cache.get(destination) == Some(&pair))
+        {
+            return Ok(());
+        }
+        crate::files::copy_library(source, destination)?;
+        // Only cache a stable comparison. A freshly replaced DLL gets its
+        // first verification on the next launch.
+        if let Some(pair) = before
+            && stamp(source).zip(stamp(destination)) == Some(pair)
+            && let Ok(mut cache) = VERIFIED.lock()
+        {
+            if cache.len() >= 512 {
+                cache.clear();
+            }
+            cache.insert(destination.to_owned(), pair);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rechecks_changed_libraries_and_replaced_destinations() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("runtime");
+        let dest = dir.path().join("prefix");
+        fs::write(&source, b"old").unwrap();
+        fs::write(&dest, b"old").unwrap();
+        stage_library(&source, &dest).unwrap();
+        assert!(VERIFIED.lock().unwrap().contains_key(&dest));
+        stage_library(&source, &dest).unwrap();
+        fs::write(&source, b"new").unwrap();
+        stage_library(&source, &dest).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"new");
+        stage_library(&source, &dest).unwrap();
+        fs::write(&dest, b"bad").unwrap();
+        stage_library(&source, &dest).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"new");
+        stage_library(&source, &dest).unwrap();
+        fs::remove_file(&dest).unwrap();
+        std::os::unix::fs::symlink(&source, &dest).unwrap();
+        stage_library(&source, &dest).unwrap();
+        assert!(fs::symlink_metadata(&dest).unwrap().is_file());
+    }
+}
+#[cfg(not(unix))]
+use crate::files::copy_library as stage_library;
+#[cfg(unix)]
+use staging::stage_library;
