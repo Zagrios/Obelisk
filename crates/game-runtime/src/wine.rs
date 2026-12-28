@@ -418,9 +418,9 @@ struct Facts {
 enum Programs {
     /// 32-bit and 64-bit ones, and .NET ones through Wine Mono.
     All,
-    /// x86-64 ones only, and no .NET one: its Wine has neither 32-bit
-    /// support nor Wine Mono.
-    X86_64,
+    /// Native 32-bit (WoW64) and 64-bit Windows programs, skipping .NET
+    /// launchers in favor of a game's Easy Anti-Cheat bootstrapper.
+    Native,
 }
 
 /// Names Obelisk sets in an engine's Wine. A profile could still replace one
@@ -510,8 +510,8 @@ impl Engine {
     pub(crate) fn runs(self, path: &Path) -> bool {
         match self.adapter().facts().programs {
             Programs::All => true,
-            Programs::X86_64 => crate::pe::Program::open(path).is_none_or(|program| {
-                program.machine() == crate::pe::Machine::X86_64 && !program.is_dotnet()
+            Programs::Native => crate::pe::Program::open(path).is_none_or(|program| {
+                program.machine().runs_in_wine() && !program.is_dotnet()
             }),
         }
     }

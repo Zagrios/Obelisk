@@ -1075,3 +1075,139 @@ fn smoke() {
     );
     assert!(output.status.success(), "{:?}", output.status);
 }
+
+#[test]
+fn optional_d3d9_and_d3d10core_are_furnished_and_enabled_when_present() {
+    let (_directory, root) = installation();
+    let install = root.join("install");
+    fs::create_dir_all(&install).unwrap();
+    let executable = install.join("Game.exe");
+    fs::write(&executable, pe()).unwrap();
+    let config = linux_config(&root);
+    let launched = launch_target(&executable, &[]);
+
+    libraries::furnish_optional_direct3d(&config).unwrap();
+    let target_without =
+        wine::target::<Plain>(&config, &game(&install), &launched, HashMap::new(), None).unwrap();
+    let ov_without = options(&target_without, "--env")
+        .into_iter()
+        .find_map(|entry| entry.strip_prefix("WINEDLLOVERRIDES=").map(str::to_owned))
+        .unwrap();
+    assert_eq!(
+        ov_without,
+        "mscoree,mshtml=;winemenubuilder.exe=d;d3d11,dxgi,d3d12=n"
+    );
+
+    fs::create_dir_all(&config.prefix).unwrap();
+    let win_dir = config.runtime.join("windows");
+    fs::create_dir_all(&win_dir).unwrap();
+    fs::write(win_dir.join("d3d9.dll"), pe()).unwrap();
+    fs::write(win_dir.join("d3d10core.dll"), pe()).unwrap();
+
+    libraries::furnish_optional_direct3d(&config).unwrap();
+    let sys32 = config.prefix.join("drive_c/windows/system32");
+    assert!(sys32.join("d3d9.dll").is_file());
+    assert!(sys32.join("d3d10core.dll").is_file());
+
+    let target_with =
+        wine::target::<Plain>(&config, &game(&install), &launched, HashMap::new(), None).unwrap();
+    let ov_with = options(&target_with, "--env")
+        .into_iter()
+        .find_map(|entry| entry.strip_prefix("WINEDLLOVERRIDES=").map(str::to_owned))
+        .unwrap();
+    assert_eq!(
+        ov_with,
+        "mscoree,mshtml=;winemenubuilder.exe=d;d3d11,dxgi,d3d12,d3d9,d3d10core=n"
+    );
+}
+
+#[test]
+fn wow64_32bit_libraries_are_furnished_into_syswow64_when_present() {
+    let (_directory, root) = installation();
+    let config = linux_config(&root);
+    fs::create_dir_all(&config.prefix).unwrap();
+
+    let pe32 = crate::pe::tests::Fixture {
+        machine: crate::pe::tests::I386,
+        ..crate::pe::tests::Fixture::default()
+    }
+    .bytes();
+
+    libraries::furnish_wow64(&config).unwrap();
+    let syswow64 = config.prefix.join("drive_c/windows/syswow64");
+    assert!(!syswow64.exists());
+
+    let win32 = config.runtime.join("windows/i386");
+    let wine32 = config.runtime.join("wine/lib/wine/i386-windows");
+    fs::create_dir_all(&win32).unwrap();
+    fs::create_dir_all(&wine32).unwrap();
+    for dll in ["d3d11.dll", "dxgi.dll", "d3d12.dll", "d3d9.dll", "d3d10core.dll"] {
+        fs::write(win32.join(dll), &pe32).unwrap();
+    }
+    for dll in ["nptunix.dll", "advapi32.dll", "cryptbase.dll"] {
+        fs::write(wine32.join(dll), &pe32).unwrap();
+    }
+
+    libraries::furnish_wow64(&config).unwrap();
+    for dll in [
+        "d3d11.dll",
+        "dxgi.dll",
+        "d3d12.dll",
+        "d3d9.dll",
+        "d3d10core.dll",
+        "nptunix.dll",
+        "advapi32.dll",
+        "cryptbase.dll",
+    ] {
+        assert!(syswow64.join(dll).is_file(), "missing syswow64/{dll}");
+    }
+}
+
+#[test]
+fn x87_reduced_precision_is_enabled_only_for_32_bit_games() {
+    let (_directory, root) = installation();
+    let install = root.join("install");
+    fs::create_dir_all(&install).unwrap();
+
+    let pe32 = crate::pe::tests::Fixture {
+        machine: crate::pe::tests::I386,
+        ..crate::pe::tests::Fixture::default()
+    }
+    .bytes();
+    let exe32 = install.join("Game32.exe");
+    let exe64 = install.join("Game64.exe");
+    fs::write(&exe32, &pe32).unwrap();
+    fs::write(&exe64, pe()).unwrap();
+
+    let config = linux_config(&root);
+    let target32 = wine::target::<Plain>(
+        &config,
+        &game(&install),
+        &launch_target(&exe32, &[]),
+        HashMap::new(),
+        None,
+    )
+    .unwrap();
+    let target64 = wine::target::<Plain>(
+        &config,
+        &game(&install),
+        &launch_target(&exe64, &[]),
+        HashMap::new(),
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(options(&target32, "--x87-reduced-precision"), ["on"]);
+    assert!(options(&target64, "--x87-reduced-precision").is_empty());
+
+    let (args, _) = run_launcher(&root, &["--x87-reduced-precision", "on"], &[]);
+    assert!(
+        args.contains("--fex-config\nX87REDUCEDPRECISION=1\n"),
+        "expected --fex-config X87REDUCEDPRECISION=1 in fexdarwin-run args: {args}"
+    );
+    let (args_off, _) = run_launcher(&root, &[], &[]);
+    assert!(
+        !args_off.contains("X87REDUCEDPRECISION"),
+        "unexpected X87REDUCEDPRECISION when flag is omitted: {args_off}"
+    );
+}

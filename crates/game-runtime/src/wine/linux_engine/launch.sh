@@ -17,6 +17,8 @@
 #   --game-mode on|off        whether macOS turns Game Mode on while the game is full screen (default on)
 #   --frame-rate N            the most frames a second wsd shows the game, the screen's refresh rate over a whole
 #                             number of refreshes (default: every frame)
+#   --x87-reduced-precision on|off
+#                             run FEX x87 floating-point in hardware FP64 for 32-bit games (default off)
 #   --program NAME            the file name of the game's program, for DXMT's per-game options
 #   --bind GUEST=HOST[:ro]    a folder the guest also sees, at GUEST, whose parent exists in the root
 #   --env NAME=VALUE          a variable of the guest
@@ -28,7 +30,7 @@ set -u
 unset DYLD_INSERT_LIBRARIES
 runtime=$1 home=$2 install=$3 cwd=$4
 shift 4
-graphics=dxmt render_percent= game_mode=on frame_rate= program= binds= guest_env=()
+graphics=dxmt render_percent= game_mode=on frame_rate= x87_reduced_precision=off program= binds= guest_env=()
 while [ $# -gt 0 ] && [ "$1" != "--" ]; do
     [ $# -ge 2 ] || exit 2
     case $1 in
@@ -36,6 +38,12 @@ while [ $# -gt 0 ] && [ "$1" != "--" ]; do
     --render-percent) render_percent=$2 ;;
     --game-mode) game_mode=$2 ;;
     --frame-rate) frame_rate=$2 ;;
+    --x87-reduced-precision)
+        case $2 in
+        on|off) x87_reduced_precision=$2 ;;
+        *) exit 2 ;;
+        esac
+        ;;
     --program) program=$2 ;;
     --bind) binds="$binds;$2" ;;
     --env) guest_env+=(--env "$2") ;;
@@ -216,7 +224,9 @@ export FEXDARWIN_LKD=1 FEXDARWIN_ROOT="$runtime/root" FEXDARWIN_ROOT_RO=1 FEXDAR
 export FEXDARWIN_BIND="/opt/wine=$runtime/wine:ro;/home/user=$home;/opt/game=$install;/run/obelisk=$sockets_root/$sockets$binds"
 # wineserver writes the registry only when it exits: wait for it inside the guest before the game ends. Started
 # with -p0, it stops Wine's own processes as soon as the game's last process ends, instead of 3 seconds later.
-"$runtime/engine/fexdarwin-run" --cwd "$cwd" ${guest_env[@]+"${guest_env[@]}"} \
+fex_args=(--cwd "$cwd")
+[ "$x87_reduced_precision" = on ] && fex_args+=(--fex-config X87REDUCEDPRECISION=1)
+"$runtime/engine/fexdarwin-run" "${fex_args[@]}" ${guest_env[@]+"${guest_env[@]}"} \
     /bin/sh -c '/opt/wine/bin/wineserver -p0; /opt/wine/bin/wine "$@"; status=$?; /opt/wine/bin/wineserver -w; exit $status' sh "$@" &
 game=$!
 wait "$game"

@@ -116,7 +116,7 @@ static FACTS: Facts = Facts {
             "d3d12",
         ],
     },
-    programs: Programs::X86_64,
+    programs: Programs::Native,
 };
 
 impl Adapter for LinuxEngine {
@@ -181,6 +181,8 @@ impl Adapter for LinuxEngine {
         }
         storefront.furnish_prefix(config)?;
         libraries::furnish(config)?;
+        libraries::furnish_optional_direct3d(config)?;
+        libraries::furnish_wow64(config)?;
         prerequisites::install(
             &config.prefix,
             install,
@@ -245,6 +247,14 @@ impl Adapter for LinuxEngine {
         }
         if let Some(cap) = config.settings.frame_cap {
             arguments.extend(["--frame-rate".to_owned(), cap.to_string()]);
+        }
+        // Legacy 32-bit Windows games rely heavily on x87 FPU math (Windows D3D9 lowers x87
+        // precision to 24-bit anyway); hardware FP64 in FEX avoids 80-bit software emulation
+        // without changing 64-bit launches.
+        if crate::pe::Program::open(&program)
+            .is_some_and(|pe| pe.machine() == crate::pe::Machine::X86)
+        {
+            arguments.extend(["--x87-reduced-precision".to_owned(), "on".to_owned()]);
         }
         // DXMT picks its fixes for a game by its program's name, which its
         // render server, outside the guest, cannot see.
@@ -404,6 +414,12 @@ fn guest_environment(config: &Config) -> Vec<(String, String)> {
         .locale
         .as_deref()
         .map(|locale| ("LC_ALL".to_owned(), format!("{locale}.UTF-8")));
+    let mut native_d3d = vec!["d3d11", "dxgi", "d3d12"];
+    native_d3d.extend(libraries::optional_direct3d_overrides(&config.runtime));
+    let overrides = format!(
+        "mscoree,mshtml=;winemenubuilder.exe=d;{}=n",
+        native_d3d.join(",")
+    );
     let own = [
         ("HOME", HOME.into()),
         ("USER", "user".into()),
@@ -415,8 +431,7 @@ fn guest_environment(config: &Config) -> Vec<(String, String)> {
         ("WINEDEBUG", config.debug_channels()),
         (
             "WINEDLLOVERRIDES",
-            config
-                .with_profile_overrides("mscoree,mshtml=;winemenubuilder.exe=d;d3d11,dxgi,d3d12=n"),
+            config.with_profile_overrides(&overrides),
         ),
         ("VTEST_SOCKET_NAME", "/run/obelisk/vtest.sock".into()),
         ("NPT_DEBUG", "force_vtest".into()),
