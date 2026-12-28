@@ -5,7 +5,7 @@ use game_runtime::{
     launch_settings::{
         self, Choices, ENGINES, EngineOffer, GraphicsOffer, GraphicsOption, Translator, View,
     },
-    wine::{Engine, Graphics},
+    wine::{Engine, Fsr4, Graphics},
 };
 
 /// How a Windows game runs from its next launch, and what its player can
@@ -20,6 +20,18 @@ pub struct LaunchSettings {
     /// `graphics`.
     #[uniffi(default = false)]
     pub compatibility: bool,
+    /// The game's DLSS runs on MetalFX, on D3DMetal for a game that ships
+    /// DLSS in a runtime that has D3DMetal's NGX: the backend then offers it.
+    #[uniffi(default = false)]
+    pub dlss_on_metalfx: bool,
+    /// DLSS on MetalFX, or FSR 4 alone when the game ran with it, went off by
+    /// itself: the game failed early with it on.
+    #[uniffi(default = false)]
+    pub dlss_on_metalfx_stopped: bool,
+    /// FSR 4 upscales in place of MetalFX's own model, where the game's DLSS
+    /// runs on MetalFX.
+    #[uniffi(default = None)]
+    pub fsr4: Option<LaunchFsr4>,
     /// The share of the screen's pixels the game renders at, in whole percent.
     pub render_percent: u32,
     /// MetalFX Spatial upscales the game's picture on its way to the screen.
@@ -69,6 +81,10 @@ pub struct LaunchChoices {
     #[uniffi(default = false)]
     pub compatibility: bool,
     #[uniffi(default = None)]
+    pub dlss_on_metalfx: Option<bool>,
+    #[uniffi(default = None)]
+    pub fsr4: Option<LaunchFsr4>,
+    #[uniffi(default = None)]
     pub render_percent: Option<u32>,
     #[uniffi(default = false)]
     pub metalfx_spatial: bool,
@@ -105,6 +121,14 @@ pub enum LaunchGraphics {
     Dxmt,
 }
 
+/// The FSR 4 model that upscales a game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum LaunchFsr4 {
+    /// It works on a reduced grid, for less GPU time.
+    ReducedGrid,
+    Full,
+}
+
 /// What translates a game's x86 code on one engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum LaunchTranslator {
@@ -115,6 +139,7 @@ pub enum LaunchTranslator {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum LaunchGraphicsOption {
     RayTracing,
+    DlssOnMetalFx,
     MetalFxSpatial,
     LowLatency,
     FrameCap,
@@ -155,6 +180,9 @@ impl From<View> for LaunchSettings {
             graphics: view.settings.graphics.into(),
             ray_tracing: view.settings.options.ray_tracing,
             compatibility: view.settings.compatibility,
+            dlss_on_metalfx: view.settings.options.dlss_on_metalfx,
+            dlss_on_metalfx_stopped: view.dlss_on_metalfx_stopped,
+            fsr4: view.settings.options.fsr4.map(Into::into),
             render_percent: view.settings.render_percent,
             metalfx_spatial: view.settings.metalfx_spatial,
             low_latency: view.settings.low_latency,
@@ -170,13 +198,15 @@ impl From<View> for LaunchSettings {
                 .iter()
                 .zip(view.default_graphics)
                 .filter(|(offer, _)| offer.engine != Engine::Arm64 || view.arm64_available)
-                .map(|(offer, default)| engine_offer(offer, default))
+                .map(|(offer, default)| engine_offer(offer, default, view.dlss))
                 .collect(),
         }
     }
 }
 
-fn engine_offer(offer: &EngineOffer, default: Graphics) -> LaunchEngineOffer {
+/// `offer`, with DLSS on MetalFX only where the game can run it, as `dlss`
+/// says.
+fn engine_offer(offer: &EngineOffer, default: Graphics, dlss: bool) -> LaunchEngineOffer {
     LaunchEngineOffer {
         engine: offer.engine.into(),
         translator: match offer.translator {
@@ -184,7 +214,11 @@ fn engine_offer(offer: &EngineOffer, default: Graphics) -> LaunchEngineOffer {
             Translator::Fex => LaunchTranslator::Fex,
         },
         default_graphics: default.into(),
-        graphics: offer.graphics.iter().map(graphics_offer).collect(),
+        graphics: offer
+            .graphics
+            .iter()
+            .map(|graphics| graphics_offer(graphics, dlss))
+            .collect(),
         lowest_render_percent: offer.lowest_render_percent,
         game_mode: offer.game_mode,
         compatibility: offer.compatibility,
@@ -192,17 +226,20 @@ fn engine_offer(offer: &EngineOffer, default: Graphics) -> LaunchEngineOffer {
     }
 }
 
-fn graphics_offer(offer: &GraphicsOffer) -> LaunchGraphicsOffer {
+fn graphics_offer(offer: &GraphicsOffer, dlss: bool) -> LaunchGraphicsOffer {
     LaunchGraphicsOffer {
         graphics: offer.graphics.into(),
         options: offer
             .options
             .iter()
-            .map(|option| match option {
-                GraphicsOption::RayTracing => LaunchGraphicsOption::RayTracing,
-                GraphicsOption::MetalFxSpatial => LaunchGraphicsOption::MetalFxSpatial,
-                GraphicsOption::LowLatency => LaunchGraphicsOption::LowLatency,
-                GraphicsOption::FrameCap => LaunchGraphicsOption::FrameCap,
+            .filter_map(|option| match option {
+                GraphicsOption::RayTracing => Some(LaunchGraphicsOption::RayTracing),
+                GraphicsOption::DlssOnMetalFx => {
+                    dlss.then_some(LaunchGraphicsOption::DlssOnMetalFx)
+                }
+                GraphicsOption::MetalFxSpatial => Some(LaunchGraphicsOption::MetalFxSpatial),
+                GraphicsOption::LowLatency => Some(LaunchGraphicsOption::LowLatency),
+                GraphicsOption::FrameCap => Some(LaunchGraphicsOption::FrameCap),
             })
             .collect(),
     }
@@ -216,6 +253,8 @@ impl From<Choices> for LaunchChoices {
             graphics: choices.graphics.map(Into::into),
             ray_tracing: choices.ray_tracing,
             compatibility: choices.compatibility,
+            dlss_on_metalfx: choices.dlss_on_metalfx,
+            fsr4: choices.fsr4.map(Into::into),
             render_percent: choices.render_percent,
             metalfx_spatial: choices.metalfx_spatial,
             low_latency: choices.low_latency,
@@ -236,6 +275,8 @@ impl From<LaunchChoices> for launch_settings::Choices {
             graphics: choices.graphics.map(Into::into),
             ray_tracing: choices.ray_tracing,
             compatibility: choices.compatibility,
+            dlss_on_metalfx: choices.dlss_on_metalfx,
+            fsr4: choices.fsr4.map(Into::into),
             render_percent: choices.render_percent,
             metalfx_spatial: choices.metalfx_spatial,
             low_latency: choices.low_latency,
@@ -289,6 +330,24 @@ impl From<LaunchGraphics> for Graphics {
         match graphics {
             LaunchGraphics::D3dMetal => Self::D3DMetal,
             LaunchGraphics::Dxmt => Self::Dxmt,
+        }
+    }
+}
+
+impl From<Fsr4> for LaunchFsr4 {
+    fn from(model: Fsr4) -> Self {
+        match model {
+            Fsr4::ReducedGrid => Self::ReducedGrid,
+            Fsr4::Full => Self::Full,
+        }
+    }
+}
+
+impl From<LaunchFsr4> for Fsr4 {
+    fn from(model: LaunchFsr4) -> Self {
+        match model {
+            LaunchFsr4::ReducedGrid => Self::ReducedGrid,
+            LaunchFsr4::Full => Self::Full,
         }
     }
 }
@@ -523,5 +582,62 @@ mod tests {
         assert_eq!(linux.choices.render_percent, Some(50));
         assert_eq!(rosetta.render_percent, 100);
         assert_eq!(rosetta.choices, LaunchChoices::default());
+    }
+
+    #[test]
+    fn dlss_on_metalfx_is_offered_and_crosses_both_ways_only_for_a_game_that_ships_dlss() {
+        // A runtime with D3DMetal's NGX.
+        let library = tempfile::tempdir().unwrap();
+        let runtime = library.path().join("Voile/current");
+        for file in ["bin/wine", "lib/d3dmetal/x86_64-windows/nvngx.dll"] {
+            std::fs::create_dir_all(runtime.join(file).parent().unwrap()).unwrap();
+            std::fs::write(runtime.join(file), "").unwrap();
+        }
+        let install = tempfile::tempdir().unwrap();
+        let choose = |choices: LaunchChoices| {
+            let view = launch_settings::choose(
+                library.path(),
+                profile::Game::Steam { app_id: 42 },
+                game_runtime::wine::Install::new(install.path()),
+                None,
+                None,
+                choices.into(),
+            )
+            .unwrap();
+            LaunchSettings::from(view)
+        };
+        let on = LaunchChoices {
+            dlss_on_metalfx: Some(true),
+            ..LaunchChoices::default()
+        };
+
+        let without = choose(on.clone());
+        assert!(!without.dlss_on_metalfx);
+        assert_eq!(
+            without.engines[0].graphics[0].options,
+            [
+                LaunchGraphicsOption::RayTracing,
+                LaunchGraphicsOption::FrameCap
+            ]
+        );
+
+        std::fs::write(install.path().join("nvngx_dlss.dll"), b"").unwrap();
+        let with = choose(on);
+        assert!(with.dlss_on_metalfx);
+        assert_eq!(with.choices.dlss_on_metalfx, Some(true));
+        assert_eq!(
+            with.engines[0].graphics[0].options,
+            [
+                LaunchGraphicsOption::RayTracing,
+                LaunchGraphicsOption::DlssOnMetalFx,
+                LaunchGraphicsOption::FrameCap,
+            ]
+        );
+        assert!(
+            with.engines[1]
+                .graphics
+                .iter()
+                .all(|offer| !offer.options.contains(&LaunchGraphicsOption::DlssOnMetalFx))
+        );
     }
 }

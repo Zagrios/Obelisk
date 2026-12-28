@@ -79,6 +79,7 @@ pub(crate) fn runtime_name(runtime: Runtime) -> String {
     match runtime {
         Runtime::Voile => "voile".into(),
         Runtime::SteamComponents => "steam components".into(),
+        Runtime::Fsr4 => "fsr 4".into(),
     }
 }
 
@@ -541,4 +542,28 @@ async fn a_launch_cancelled_before_or_by_the_player_s_answer_downloads_nothing()
         .await;
     assert_eq!(declined, Err(Failure::Cancelled), "the player cancelled");
     assert!(events.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn fsr_4_downloads_once_and_its_failure_stops_no_launch() {
+    let (events, record) = recorded();
+    let fake = FakeRuntimes::new(&[], record);
+    fake.fail(Failure::Failed("backend.voile.downloadFailed".into()));
+    let runtimes = Runtimes::from_source(fake.clone());
+    let cancel = CancelToken::new();
+    assert_eq!(runtimes.get_fsr4(&cancel, |_| {}).await, Ok(()));
+    assert_eq!(*events.lock().unwrap(), ["fsr 4"]);
+
+    let (events, record) = recorded();
+    let runtimes = Runtimes::from_source(FakeRuntimes::new(&[], record));
+    for _ in 0..2 {
+        assert_eq!(runtimes.get_fsr4(&cancel, |_| {}).await, Ok(()));
+    }
+    assert_eq!(*events.lock().unwrap(), ["fsr 4"]);
+
+    cancel.cancel();
+    assert_eq!(
+        runtimes.get_fsr4(&cancel, |_| {}).await,
+        Err(Failure::Cancelled)
+    );
 }

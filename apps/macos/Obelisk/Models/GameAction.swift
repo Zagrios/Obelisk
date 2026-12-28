@@ -345,6 +345,7 @@ extension GameAction.Kind {
         case .step(.cloudSync): L10n.string("ui.cloud.sync_short")
         case .step(.runtime(.voile)): L10n.string("model.game.installingVoile")
         case .step(.runtime(.steamComponents)): L10n.string("model.game.installingSteamComponents")
+        case .step(.runtime(.fsr4)): L10n.string("model.game.installingFsr4")
         case let .running(stage): stage?.title ?? L10n.string("model.game.running")
         }
     }

@@ -8,6 +8,7 @@ fn linux_config(root: &Path) -> wine::Config {
         runtime: root.join("runtime"),
         prefix: root.join("Prefixes/game-linux/prefix"),
         log: root.join("logs/wine-game.log"),
+        fsr4: None,
         settings: Settings {
             engine: wine::Engine::Linux,
             graphics: wine::Graphics::Dxmt,
@@ -1037,6 +1038,7 @@ fn smoke() {
         runtime,
         prefix: root.join("Prefixes/game-linux/prefix"),
         log: root.join("logs/game.log"),
+        fsr4: None,
         settings: Settings {
             engine: wine::Engine::Linux,
             graphics: match std::env::var("OBELISK_LINUX_ENGINE_GRAPHICS").as_deref() {

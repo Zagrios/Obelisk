@@ -1196,6 +1196,19 @@ impl<P: Storefront> Admission<P> {
                     |update| admission.offer_voile_update(update),
                 )
                 .await;
+            let got = match got {
+                Ok(())
+                    if handover
+                        .windows()
+                        .is_some_and(crate::wine::Installation::wants_fsr4) =>
+                {
+                    let shown = |progress: crate::runtimes::Progress| {
+                        admission.runtime_install(Some(progress.into()));
+                    };
+                    admission.shared.runtimes.get_fsr4(&cancel, shown).await
+                }
+                got => got,
+            };
             admission.runtime_install(None);
             got.map_err(Handoff::Refused)?;
             let prepared = handover.prepare().await.map_err(Handoff::Refused)?;

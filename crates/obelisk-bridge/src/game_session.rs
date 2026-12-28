@@ -40,12 +40,15 @@ pub enum RuntimeComponent {
     Voile,
     /// Valve's Steam components, which Obelisk's Steam host loads.
     SteamComponents,
+    /// FSR 4, for a game whose launch settings ask for it.
+    Fsr4,
 }
 impl From<runtimes::Runtime> for RuntimeComponent {
     fn from(runtime: runtimes::Runtime) -> Self {
         match runtime {
             runtimes::Runtime::Voile => Self::Voile,
             runtimes::Runtime::SteamComponents => Self::SteamComponents,
+            runtimes::Runtime::Fsr4 => Self::Fsr4,
         }
     }
 }
@@ -642,7 +645,9 @@ impl GameFailureStage {
     fn classify(played: &supervisor::Played) -> Option<Self> {
         let abnormal =
             played.exit_signal.is_some() || played.exit_code.is_some_and(|code| code != 0);
-        if played.ended_by_obelisk || !abnormal {
+        // DLSS on MetalFX goes off first: its failure says nothing about the
+        // engine and backend it ran on.
+        if played.ended_by_obelisk || played.dlss_on_metalfx || !abnormal {
             None
         } else if played.seconds <= Self::STARTUP_SECONDS {
             Some(Self::Startup)
@@ -1076,7 +1081,10 @@ mod tests {
             voile: None,
             profile_arguments: vec![],
             custom_arguments: vec![],
+            dlss_on_metalfx: true,
         };
+        assert_eq!(GameFailureStage::classify(&run), None);
+        run.dlss_on_metalfx = false;
         assert_eq!(
             GameFailureStage::classify(&run),
             Some(GameFailureStage::Startup)

@@ -64,6 +64,8 @@ pub(crate) const BEGIN_DEADLINE: Duration = Duration::from_secs(120);
 const WORKERS: usize = 16;
 /// How long a game asked to stop gets to quit before it is killed.
 const STOP_GRACE: Duration = Duration::from_secs(5);
+/// A game with DLSS on MetalFX that fails sooner than this failed with it.
+const DLSS_ON_METALFX_TRIAL_SECONDS: u64 = 180;
 
 /// What the client handed over, as the core needs it.
 pub(crate) struct Opening<P: Provider> {
@@ -813,6 +815,14 @@ async fn run_game<L: Launch>(
         .prepare_host(session, &target, cloud.as_ref())
         .await?;
     let wine = session.wine.as_ref();
+    // What the last run went wrong on holds only until this one.
+    if let (Some(wine), Some(install)) = (wine, &target.installation) {
+        crate::explain::forget(&wine.log, install);
+        // DLSS on MetalFX turned off for the last run's early failure holds
+        // from here on, where the launch read its settings.
+        let stopped = crate::diagnostics::dlss_on_metalfx_stopped(&wine.log, install);
+        let _ = std::fs::remove_file(stopped);
+    }
     // A game in Wine for macOS reads the Mac's gamepads through the input
     // service while it runs.
     let input = wine
@@ -829,6 +839,9 @@ async fn run_game<L: Launch>(
             crate::metal_hud::environment()
                 .map(|(name, value)| (name.to_owned(), value.to_owned())),
         );
+    }
+    if let Some(wine) = wine {
+        wine.load_fsr4(&mut prepared.environment);
     }
     let host = Arc::new(prepared.host);
     let log_header = wine.map(crate::wine::Config::log_header);
@@ -857,7 +870,7 @@ async fn run_game<L: Launch>(
             let mut state = session.state.lock().unwrap();
             state.spawned = true;
             state.game = game.pid();
-            state.launched = Some(launched);
+            state.launched = Some(launched.clone());
         }
         let admitted = game.admit(inspect, |starting| {
             session.update(|r| r.starting = Some(starting))
@@ -902,8 +915,13 @@ async fn run_game<L: Launch>(
         });
     }
     let watching = launch.watch(&host, session);
+    // A game frozen in Rosetta's Wine leaves the backtrace of its threads.
+    let freeze = wine
+        .filter(|_| started)
+        .and_then(|wine| crate::freeze::watch(wine, &launched.environment));
     let began = Instant::now();
     let status = game.exit().await;
+    drop(freeze);
     let seconds = began.elapsed().as_secs();
     let exit = status.code().unwrap_or(-1);
     drop(input);
@@ -928,7 +946,15 @@ async fn run_game<L: Launch>(
     // Even a failed journal write must release the host and join its watcher.
     let next = next?;
     if next == Next::Finish {
-        finalize::<L>(session, cloud.as_mut(), status, seconds, execution).await;
+        finalize::<L>(
+            session,
+            cloud.as_mut(),
+            &launched,
+            status,
+            seconds,
+            execution,
+        )
+        .await;
     }
     Ok(next)
 }
@@ -937,6 +963,7 @@ async fn run_game<L: Launch>(
 async fn finalize<L: Launch>(
     session: &Session<L::P>,
     cloud: Option<&mut L::Cloud>,
+    game: &quit::Game,
     status: std::process::ExitStatus,
     seconds: u64,
     execution: exec::Execution,
@@ -962,7 +989,30 @@ async fn finalize<L: Launch>(
             .map(|config| config.settings.rating_custom_arguments())
             .unwrap_or_default(),
         voile: wine.and_then(|config| crate::voile::release_of(&config.runtime)),
+        dlss_on_metalfx: wine.is_some_and(crate::wine::Config::runs_dlss_on_metalfx),
     });
+    if let Some(wine) = wine.cloned()
+        && let Some(install) = game.installation.clone()
+    {
+        let end = crate::explain::End {
+            started,
+            seconds,
+            exit_code: status.code(),
+            exit_signal: std::os::unix::process::ExitStatusExt::signal(&status),
+            ended_by_obelisk: session.ended_by_obelisk.load(Ordering::Acquire),
+        };
+        // A game that fails early with DLSS on MetalFX runs without it from
+        // the next launch, unless its player turns it on again.
+        if wine.runs_dlss_on_metalfx() && end.failed_within(DLSS_ON_METALFX_TRIAL_SECONDS) {
+            let stopped = crate::diagnostics::dlss_on_metalfx_stopped(&wine.log, &install);
+            let _ = std::fs::write(stopped, []);
+        }
+        let program = game.program.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::explain::record(&wine, &install, program.as_deref(), end)
+        })
+        .await;
+    }
     // After exit every write is best effort: finalization always runs, and a
     // success never turns into a failure.
     let _ = session.update(|r| {

@@ -30,6 +30,8 @@ pub enum Runtime {
     Voile,
     /// Valve's Steam components, which Obelisk's Steam host loads.
     SteamComponents,
+    /// FSR 4, for a game whose launch settings ask for it.
+    Fsr4,
 }
 
 /// What a launch makes of a runtime in place.
@@ -197,6 +199,25 @@ impl Runtimes {
         Ok(())
     }
 
+    /// Gets FSR 4 for a launch whose game asks for it. Only cancelling fails
+    /// it: without FSR 4 the game still runs, on MetalFX.
+    pub(crate) async fn get_fsr4(
+        &self,
+        cancel: &CancelToken,
+        shown: impl Fn(Progress) + Send,
+    ) -> Result<(), Failure> {
+        if matches!(
+            self.standing(Runtime::Fsr4, None).await,
+            Ok(Standing::Missing)
+        ) {
+            let _ = self.download(Runtime::Fsr4, cancel, &shown).await;
+        }
+        match cancel.is_cancelled() {
+            true => Err(Failure::Cancelled),
+            false => Ok(()),
+        }
+    }
+
     async fn standing(
         &self,
         runtime: Runtime,
@@ -279,7 +300,7 @@ fn needed<P: sessions::Storefront>(platform: Platform) -> Vec<Runtime> {
 
 fn storage_failed(runtime: Runtime) -> String {
     match runtime {
-        Runtime::Voile => crate::voile::Failure::Storage.to_string(),
+        Runtime::Voile | Runtime::Fsr4 => crate::voile::Failure::Storage.to_string(),
         Runtime::SteamComponents => crate::valve::Failure::Storage.to_string(),
     }
 }
@@ -297,6 +318,10 @@ impl RuntimeSource for Downloads {
                     false => Standing::Missing,
                 }
             }
+            Runtime::Fsr4 => match crate::fsr4::installed(&crate::fsr4::root(&self.0.library)) {
+                Some(_) => Standing::Current,
+                None => Standing::Missing,
+            },
         }
     }
     fn download(&self, runtime: Runtime) -> Arc<dyn RuntimeDownload> {
@@ -308,6 +333,10 @@ impl RuntimeSource for Downloads {
             Runtime::SteamComponents => Arc::new(Download {
                 install: crate::valve::Install::new(),
                 path: self.0.steam_runtime_package.clone(),
+            }),
+            Runtime::Fsr4 => Arc::new(Download {
+                install: crate::fsr4::Install::default(),
+                path: crate::fsr4::root(&self.0.library),
             }),
         }
     }
@@ -350,6 +379,18 @@ impl RuntimeDownload for Download<crate::voile::Install> {
 }
 
 impl RuntimeDownload for Download<crate::valve::Install> {
+    fn progress(&self) -> (u64, u64) {
+        self.install.progress()
+    }
+    fn cancel(&self) {
+        self.install.cancel();
+    }
+    fn run(&self) -> BoxFuture<'_, Result<(), Failure>> {
+        Box::pin(async move { self.install.run(&self.path).await.map_err(Into::into) })
+    }
+}
+
+impl RuntimeDownload for Download<crate::fsr4::Install> {
     fn progress(&self) -> (u64, u64) {
         self.install.progress()
     }

@@ -153,7 +153,8 @@ final class AppModel {
 
     private func observeExit<Store: GameStorefront>(_ sessions: GameSessions<Store>,
                                                     title: @escaping (Store.GameID) -> String?) {
-        sessions.didPlay = { [ratings] game, account, played in
+        sessions.didPlay = { [ratings, thermal, weak sessions] game, account, played in
+            sessions?.strainedGame = thermal.takeLastRunStrained() ? game : nil
             guard let id = Store.storeGameID(game) else { return }
             ratings.finished(played, id: id, title: title(game), store: Store.storefront,
                              player: String(describing: account))

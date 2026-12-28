@@ -81,6 +81,7 @@ pub(crate) fn config(root: &Path) -> Config {
         runtime: root.join("runtime"),
         prefix: root.join("prefix"),
         log: root.join("logs/wine-game.log"),
+        fsr4: None,
         settings: Settings::default(),
     }
 }
@@ -420,7 +421,11 @@ fn every_variable_and_dll_an_engine_sets_is_one_it_reserves() {
         let config = Config {
             settings: Settings {
                 graphics: Graphics::D3DMetal,
-                options: GraphicsOptions { ray_tracing: false },
+                options: GraphicsOptions {
+                    ray_tracing: false,
+                    dlss_on_metalfx: true,
+                    fsr4: None,
+                },
                 ..config.settings.clone()
             },
             ..config
@@ -431,6 +436,11 @@ fn every_variable_and_dll_an_engine_sets_is_one_it_reserves() {
         }
         backends_runtime(&config);
         fs::write(config.runtime.join("guest/steam-hostpid.so"), b"elf").unwrap();
+        fs::write(
+            config.runtime.join("lib/d3dmetal/x86_64-windows/nvngx.dll"),
+            b"pe",
+        )
+        .unwrap();
 
         let started =
             super::target::<Client>(&config, &plain(&install), &launched, HashMap::new(), None)
@@ -1243,7 +1253,10 @@ fn compatibility_mode_leaves_direct3d_to_wine_s_own_over_opengl() {
     let compatibility = Config {
         settings: Settings {
             compatibility: true,
-            options: GraphicsOptions { ray_tracing: false },
+            options: GraphicsOptions {
+                ray_tracing: false,
+                ..GraphicsOptions::default()
+            },
             ..config.settings.clone()
         },
         ..config
@@ -1293,7 +1306,10 @@ fn turning_ray_tracing_off_reaches_d3dmetal_alone() {
 
     let options = Config {
         settings: Settings {
-            options: GraphicsOptions { ray_tracing: false },
+            options: GraphicsOptions {
+                ray_tracing: false,
+                ..GraphicsOptions::default()
+            },
             ..config.settings.clone()
         },
         ..config
@@ -1401,7 +1417,10 @@ fn the_game_s_log_starts_with_how_obelisk_runs_it_and_only_the_player_s_argument
     let (_directory, root) = installation();
     let config = Config {
         settings: Settings {
-            options: GraphicsOptions { ray_tracing: false },
+            options: GraphicsOptions {
+                ray_tracing: false,
+                ..GraphicsOptions::default()
+            },
             profile_arguments: vec!["-secret".into()],
             arguments: vec!["-dx11".into(), "+exec auto exec.cfg".into(), String::new()],
             ..Settings::default()
@@ -1928,6 +1947,7 @@ fn a_configuration_reaches_its_game_session_whole() {
         runtime: "/Voile/v1/linux".into(),
         prefix: "/Prefixes/game-linux/prefix".into(),
         log: "/logs/game.log".into(),
+        fsr4: None,
         settings: Settings {
             engine: Engine::Linux,
             graphics: Graphics::Dxmt,
@@ -2717,4 +2737,20 @@ fn rdr2_epic_starts_playrdr2_under_the_epic_parent_on_both_mac_engines() -> Resu
         );
     }
     Ok(())
+}
+
+#[test]
+fn a_backtrace_is_as_private_as_the_game_s_log() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("wine-42.backtrace.log");
+    fs::write(&file, "older").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    let mut command = std::process::Command::new("/bin/echo");
+    command.arg("bt all");
+
+    backtrace(command, &file).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), "bt all\n");
+    let mode = fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
 }

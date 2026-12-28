@@ -5,14 +5,15 @@
 //! names them: a Steam app id, an Epic `namespace:app` pair or a GOG product
 //! id; installations as their receipt's id.
 use crate::{
-    CloudChoice, CloudIndicator, GameSessionError, GameTransfer, LaunchChoices, LaunchSettings,
-    ObeliskLocations, SteamCredentials, SteamSession, StorefrontSessions, WebAccountSession,
+    CloudChoice, CloudIndicator, GameSessionError, GameTransfer, LaunchChoices, LaunchEngine,
+    LaunchGraphics, LaunchSettings, ObeliskLocations, SteamCredentials, SteamSession,
+    StorefrontSessions, WebAccountSession,
     game_session::{Storefronts, blocking, shares_runtimes},
     steam_chat::SteamGameInvite,
     web_account,
 };
 use game_runtime::{
-    Locations, epic, gog,
+    Locations, epic, explain, gog,
     installations::{self, Installations, Report},
     sessions::{Sessions, Storefront as _},
     steam, xbox,
@@ -566,9 +567,10 @@ const NOT_SAVED: &str = "backend.launchSettings.notSaved";
 async fn launch_settings<S: Named>(
     installations: Installations<S>,
     installation: String,
+    home: std::path::PathBuf,
 ) -> Result<Option<LaunchSettings>, GameSessionError> {
     let view = blocking(FAILED, move || {
-        Ok(installations.launch_settings(&installation))
+        Ok(installations.launch_settings(&installation, &home))
     })
     .await?;
     Ok(view.map(Into::into))
@@ -577,11 +579,12 @@ async fn launch_settings<S: Named>(
 async fn set_launch_settings<S: Named>(
     installations: Installations<S>,
     installation: String,
+    home: std::path::PathBuf,
     choices: LaunchChoices,
 ) -> Result<Option<LaunchSettings>, GameSessionError> {
     let view = blocking(NOT_SAVED, move || {
         installations
-            .set_launch_settings(&installation, choices.into())
+            .set_launch_settings(&installation, &home, choices.into())
             .map_err(|_| game_runtime::sessions::Failure::Failed(NOT_SAVED.into()))
     })
     .await?;
@@ -614,6 +617,68 @@ async fn indicators<S: Named>(
             indicator: indicator.into(),
         })
         .collect())
+}
+
+/// What a Windows game's last run went wrong on, as its log says, and the
+/// one change that may fix it.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct RunFinding {
+    pub cause: RunCause,
+    pub fix: Option<RunFix>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum RunCause {
+    /// Wine found no `dll`, which the game imports.
+    MissingDll {
+        dll: String,
+    },
+    IllegalInstruction,
+    DeviceRemoved,
+    OutOfMemory,
+    /// The game asked DXMT for Direct3D 12.
+    Direct3D12,
+}
+
+/// A change applied from the game's next launch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum RunFix {
+    /// The prefix runs its prerequisites again.
+    Prerequisites,
+    Graphics {
+        graphics: LaunchGraphics,
+    },
+    /// The game moves to `engine`, which starts it in its own Wine prefix.
+    Engine {
+        engine: LaunchEngine,
+    },
+    RenderPercent {
+        percent: u32,
+    },
+}
+
+impl From<explain::Finding> for RunFinding {
+    fn from(finding: explain::Finding) -> Self {
+        Self {
+            cause: match finding.cause {
+                explain::Cause::MissingDll { dll } => RunCause::MissingDll { dll },
+                explain::Cause::IllegalInstruction => RunCause::IllegalInstruction,
+                explain::Cause::DeviceRemoved => RunCause::DeviceRemoved,
+                explain::Cause::OutOfMemory => RunCause::OutOfMemory,
+                explain::Cause::Direct3D12 => RunCause::Direct3D12,
+            },
+            fix: finding.fix.map(|fix| match fix {
+                explain::Fix::Prerequisites => RunFix::Prerequisites,
+                explain::Fix::Graphics { graphics } => RunFix::Graphics {
+                    graphics: graphics.into(),
+                },
+                explain::Fix::Engine { engine } => RunFix::Engine {
+                    engine: engine.into(),
+                },
+                explain::Fix::RenderPercent { percent } => RunFix::RenderPercent { percent },
+            }),
+        }
+    }
 }
 
 fn account<S: Named>(
@@ -670,6 +735,7 @@ macro_rules! each {
 #[derive(uniffi::Object)]
 pub struct AccountInstallations {
     account: Account,
+    locations: Locations,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -702,6 +768,7 @@ impl AccountInstallations {
         let installations = account(content, sessions.clone(), steam_id, receipts, &locations);
         Ok(Arc::new(Self {
             account: Account::Steam(installations),
+            locations,
         }))
     }
 
@@ -777,7 +844,7 @@ impl AccountInstallations {
                 ))
             }
         };
-        Ok(Arc::new(Self { account }))
+        Ok(Arc::new(Self { account, locations }))
     }
 
     pub fn state(&self) -> InstallationsState {
@@ -869,19 +936,52 @@ impl AccountInstallations {
         &self,
         installation: String,
     ) -> Result<Option<LaunchSettings>, GameSessionError> {
-        each!(self, installations => launch_settings(installations.clone(), installation).await)
+        let home = self.locations.home.clone();
+        each!(self, installations => {
+            launch_settings(installations.clone(), installation, home).await
+        })
     }
 
     /// Keeps `choices` as the player's launch settings of the Windows
     /// `installation`, from its game's next launch, and returns them as they
-    /// then apply.
+    /// then apply. Its last run's finding goes.
     pub async fn set_launch_settings(
         &self,
         installation: String,
         choices: LaunchChoices,
     ) -> Result<Option<LaunchSettings>, GameSessionError> {
+        let home = self.locations.home.clone();
         each!(self, installations => {
-            set_launch_settings(installations.clone(), installation, choices).await
+            set_launch_settings(installations.clone(), installation, home, choices).await
+        })
+    }
+
+    /// What the last run of the Windows `installation` went wrong on, until
+    /// its game launches again; `None` when its log told nothing plain.
+    pub async fn run_finding(&self, installation: String) -> Option<RunFinding> {
+        let home = self.locations.home.clone();
+        each!(self, installations => {
+            let installations = installations.clone();
+            blocking(FAILED, move || Ok(installations.run_finding(&installation, &home)))
+                .await
+                .ok()
+                .flatten()
+                .map(Into::into)
+        })
+    }
+
+    /// Applies the fix of that finding from the game's next launch, and
+    /// forgets the finding. Returns whether there was one.
+    pub async fn fix_run(&self, installation: String) -> Result<bool, GameSessionError> {
+        let locations = self.locations.clone();
+        each!(self, installations => {
+            let installations = installations.clone();
+            blocking(NOT_SAVED, move || {
+                installations
+                    .fix_run(&installation, &locations)
+                    .map_err(|_| game_runtime::sessions::Failure::Failed(NOT_SAVED.into()))
+            })
+            .await
         })
     }
 
