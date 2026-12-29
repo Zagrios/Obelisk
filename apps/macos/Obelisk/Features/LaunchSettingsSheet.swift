@@ -385,7 +385,13 @@ struct LaunchSettingsSheet: View {
                         }
                     }
                     if settings.engine != .arm64 {
-                        ObeliskCard { scrollPercentRow(settings) }
+                        ObeliskCard {
+                            if settings.engine == .linux {
+                                controllerRow(settings)
+                                ObeliskCardDivider()
+                            }
+                            scrollPercentRow(settings)
+                        }
                     }
                     SheetSection(title: L10n.string("ui.launch_settings.cpu")) {
                         ObeliskCard { translatorRow }
@@ -564,6 +570,33 @@ struct LaunchSettingsSheet: View {
                   detail: L10n.string("ui.launch_settings.metalfx_spatial_detail"),
                   symbol: "arrow.up.left.and.arrow.down.right", colors: TileColors.blue,
                   identifier: "launch-settings-metalfx-spatial", isOn: settings.metalfxSpatial) { $0.metalfxSpatial = $1 }
+    }
+
+    private func controllerRow(_ settings: LaunchSettings) -> some View {
+        let title = L10n.string("ui.launch_settings.controller_mode")
+        let modes: [LaunchControllerMode?] = [nil, .usbEdge, .dualSense]
+        return ObeliskRow(title: title) {
+            SymbolTile(name: "gamecontroller", colors: TileColors.blue)
+        } detail: {
+            Text(L10n.string("ui.launch_settings.controller_detail"))
+        } accessory: {
+            GlassMenuPicker(title: title, value: controllerName(settings.choices.controllerMode),
+                            selection: Binding(get: { settings.choices.controllerMode },
+                                               set: { mode in model.choose { $0.controllerMode = mode } }),
+                            identifier: "launch-settings-controller-mode") {
+                ForEach(modes, id: \.self) { mode in
+                    Text(controllerName(mode)).tag(mode)
+                }
+            }
+        }
+    }
+
+    private func controllerName(_ mode: LaunchControllerMode?) -> String {
+        switch mode {
+        case nil: marked(L10n.string("ui.launch_settings.controller_xbox"), isDefault: true)
+        case .usbEdge: L10n.string("ui.launch_settings.controller_edge")
+        case .dualSense: L10n.string("ui.launch_settings.controller_dualsense")
+        }
     }
 
     private func scrollPercentRow(_ settings: LaunchSettings) -> some View {

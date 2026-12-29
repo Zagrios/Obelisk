@@ -326,6 +326,7 @@ fn every_kind_of_choices() -> [Choices; 5] {
             low_latency: false,
             emulate_modes: false,
             scroll_percent: Some(100),
+            controller_mode: None,
         },
         Choices {
             arguments: Some("-dx11 \"+exec autoexec.cfg\"".into()),
@@ -442,6 +443,7 @@ fn choices_are_kept_per_installation_folder_and_none_leaves_no_file() {
         engine: Some(Engine::Linux),
         ray_tracing: Some(false),
         render_percent: Some(73),
+        controller_mode: Some(ControllerMode::UsbEdge),
         ..Choices::default()
     };
 
@@ -462,7 +464,8 @@ fn choices_are_kept_per_installation_folder_and_none_leaves_no_file() {
             "arguments": "-windowed",
             "engine": "Linux",
             "ray_tracing": false,
-            "render_percent": 73
+            "render_percent": 73,
+            "controller_mode": "UsbEdge"
         })
     );
     assert_eq!(
@@ -491,6 +494,33 @@ fn choices_are_kept_per_installation_folder_and_none_leaves_no_file() {
     .unwrap();
     assert!(!file.exists());
     remove(library, Install::new(install)).unwrap();
+}
+
+#[test]
+fn controller_mode_follows_the_effective_engine_on_load_preview_and_reset() {
+    let directory = tempfile::tempdir().unwrap();
+    let library = directory.path();
+    let install = Install::new(Path::new("/games/game"));
+    let read = |game| of(library, game, install, None, None);
+    let write = |choices| choose(library, ROCKET_LEAGUE, install, None, None, choices).unwrap();
+    assert_eq!(read(ROCKET_LEAGUE).settings.controller_mode, None);
+    let mode = Some(ControllerMode::DualSense);
+    let changed = write(Choices {
+        controller_mode: mode,
+        graphics: Some(Graphics::D3DMetal),
+        ..Default::default()
+    });
+    assert_eq!(read(ROCKET_LEAGUE), changed);
+    assert_eq!(changed.choices.controller_mode, mode);
+    assert_eq!(changed.settings.controller_mode, mode);
+    assert_eq!(changed.recommended.unwrap().controller_mode, mode);
+
+    // The same choices on disk can meet a different engine after a profile update.
+    let mac = read(OTHER);
+    assert_eq!(mac.settings.controller_mode, None);
+    assert_eq!(mac.choices.controller_mode, None);
+    assert_eq!(write(Choices::default()).settings.controller_mode, None);
+    assert!(!library.join("LaunchSettings/game.json").exists());
 }
 
 #[test]
@@ -1365,6 +1395,7 @@ fn every_choice() -> Choices {
         low_latency: true,
         emulate_modes: true,
         scroll_percent: Some(150),
+        controller_mode: Some(ControllerMode::UsbEdge),
     }
 }
 

@@ -94,6 +94,9 @@ pub struct Settings {
     /// How far a mouse wheel's notch scrolls, in whole percent of Wine's own.
     #[serde(default = "normal_scroll_percent")]
     pub scroll_percent: u16,
+    /// The Linux input service's USB mode. None keeps the standard Xbox controller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub controller_mode: Option<ControllerMode>,
     /// macOS may turn its Game Mode on for the game; false only on an engine
     /// that can keep it off.
     #[serde(default = "game_mode")]
@@ -176,6 +179,7 @@ impl Settings {
             low_latency: self.low_latency,
             emulate_modes: self.emulate_modes,
             scroll_percent: Some(self.scroll_percent),
+            controller_mode: self.controller_mode,
             performance_hud: self.performance_hud,
             game_mode: Some(self.game_mode),
             frame_cap: self.frame_cap,
@@ -456,6 +460,8 @@ pub struct Choices {
     /// integer, so an older build still reads the file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scroll_percent: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub controller_mode: Option<ControllerMode>,
     /// Metal's Performance HUD shows over the game, whatever renders it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub performance_hud: bool,
@@ -468,6 +474,13 @@ pub struct Choices {
     /// the game starts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame_cap: Option<u32>,
+}
+
+/// How a DualSense Edge connected over USB appears to a Windows game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ControllerMode {
+    UsbEdge,
+    DualSense,
 }
 
 /// What translates a game's x86 code on one engine.
@@ -623,6 +636,7 @@ impl Choices {
             metalfx_spatial: false,
             low_latency: false,
             emulate_modes: self.emulate_modes && offered.emulate_modes,
+            controller_mode: self.controller_mode.filter(|_| engine == Engine::Linux),
             scroll_percent: self
                 .scroll_percent
                 .filter(|percent| SCROLL_PERCENTS.contains(percent))
@@ -710,6 +724,7 @@ impl Choices {
             metalfx_spatial: applied.metalfx_spatial,
             low_latency: applied.low_latency,
             emulate_modes: applied.emulate_modes,
+            controller_mode: applied.controller_mode,
             scroll_percent: (applied.scroll_percent != NORMAL_SCROLL_PERCENT)
                 .then_some(applied.scroll_percent),
             performance_hud: self.performance_hud,
@@ -852,6 +867,11 @@ impl View {
     ) -> Self {
         let profile = &resolved.profile;
         let mut settings = choices.for_display(profile, display_rate);
+        // A profile update can move an installation off Linux between launches.
+        let choices = Choices {
+            controller_mode: settings.controller_mode,
+            ..choices
+        };
         let recommended = resolved
             .recommendation(install.engine())
             .and_then(|entry| choices.preview(entry, &settings, display_rate));

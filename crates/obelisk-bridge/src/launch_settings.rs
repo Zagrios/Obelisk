@@ -3,7 +3,8 @@
 //! Engine, CPU and GPU choices each engine allows without asking again.
 use game_runtime::{
     launch_settings::{
-        self, Choices, ENGINES, EngineOffer, GraphicsOffer, GraphicsOption, Translator, View,
+        self, Choices, ControllerMode, ENGINES, EngineOffer, GraphicsOffer, GraphicsOption,
+        Translator, View,
     },
     wine::{Engine, Graphics},
 };
@@ -85,6 +86,15 @@ pub struct LaunchChoices {
     /// The most frames a second, 0 for the screen's refresh rate.
     #[uniffi(default = None)]
     pub frame_cap: Option<u32>,
+    /// A USB controller identity on Wine Linux. None keeps the standard Xbox controller.
+    #[uniffi(default = None)]
+    pub controller_mode: Option<LaunchControllerMode>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum LaunchControllerMode {
+    UsbEdge,
+    DualSense,
 }
 
 /// What runs a Windows game's Wine.
@@ -224,6 +234,10 @@ impl From<Choices> for LaunchChoices {
             performance_hud: choices.performance_hud,
             game_mode: choices.game_mode,
             frame_cap: choices.frame_cap,
+            controller_mode: choices.controller_mode.map(|mode| match mode {
+                ControllerMode::UsbEdge => LaunchControllerMode::UsbEdge,
+                ControllerMode::DualSense => LaunchControllerMode::DualSense,
+            }),
         }
     }
 }
@@ -244,6 +258,10 @@ impl From<LaunchChoices> for launch_settings::Choices {
             performance_hud: choices.performance_hud,
             game_mode: choices.game_mode,
             frame_cap: choices.frame_cap,
+            controller_mode: choices.controller_mode.map(|mode| match mode {
+                LaunchControllerMode::UsbEdge => ControllerMode::UsbEdge,
+                LaunchControllerMode::DualSense => ControllerMode::DualSense,
+            }),
         }
     }
 }
@@ -372,6 +390,27 @@ mod tests {
         )
         .unwrap();
         LaunchSettings::from(view)
+    }
+
+    #[test]
+    fn controller_modes_cross_both_ways_only_on_linux() {
+        for mode in [
+            LaunchControllerMode::UsbEdge,
+            LaunchControllerMode::DualSense,
+        ] {
+            let with = |engine| LaunchChoices {
+                engine: Some(engine),
+                controller_mode: Some(mode),
+                ..LaunchChoices::default()
+            };
+            assert_eq!(
+                chosen(with(LaunchEngine::Linux)).choices.controller_mode,
+                Some(mode)
+            );
+            for engine in [LaunchEngine::Rosetta, LaunchEngine::Arm64] {
+                assert_eq!(chosen(with(engine)).choices.controller_mode, None);
+            }
+        }
     }
 
     #[test]

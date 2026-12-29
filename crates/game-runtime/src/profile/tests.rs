@@ -192,6 +192,11 @@ fn an_entry_that_sets_what_a_profile_may_not_is_left_out() {
             Some(json!({"WINEPREFIX": "/tmp"})),
         ),
         (
+            "the player's controller mode",
+            "variables",
+            Some(json!({"OBELISK_CONTROLLER_MODE": "usb-edge"})),
+        ),
+        (
             "a variable the macOS loader reads",
             "variables",
             Some(json!({"DYLD_INSERT_LIBRARIES": "/tmp/x.dylib"})),
