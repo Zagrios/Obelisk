@@ -5,6 +5,7 @@ use crate::wine::tests::{installation, pe, target as launch_target};
 
 fn linux_config(root: &Path) -> wine::Config {
     wine::Config {
+        eos_overlay: None,
         runtime: root.join("runtime"),
         prefix: root.join("Prefixes/game-linux/prefix"),
         log: root.join("logs/wine-game.log"),
@@ -1035,6 +1036,7 @@ fn smoke() {
     fs::copy(&program, &executable).unwrap();
     let config = wine::Config {
         runtime,
+        eos_overlay: None,
         prefix: root.join("Prefixes/game-linux/prefix"),
         log: root.join("logs/game.log"),
         settings: Settings {
@@ -1074,4 +1076,54 @@ fn smoke() {
             .join("\n")
     );
     assert!(output.status.success(), "{:?}", output.status);
+}
+
+#[test]
+fn the_guest_mounts_the_shared_overlay_read_only_while_available() {
+    let (_directory, root) = installation();
+    let install = root.join("install");
+    fs::create_dir(&install).unwrap();
+    let executable = install.join("Game.exe");
+    fs::write(&executable, pe()).unwrap();
+    let mut config = linux_config(&root);
+    let folder = root.join("Epic Runtime");
+    fs::create_dir(&folder).unwrap();
+    assert!(Guest::of(&config, false).environment.is_empty());
+    config.eos_overlay = Some(folder.clone());
+    let launch = || {
+        wine::target::<Plain>(
+            &config,
+            &game(&install),
+            &launch_target(&executable, &[]),
+            HashMap::new(),
+            None,
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        options(&launch(), "--bind"),
+        [format!("/opt/eos={}:ro", folder.display())]
+    );
+    let target = launch();
+    let rules = options(&target, "--env")
+        .into_iter()
+        .find_map(|value| value.strip_prefix("WINE_OBELISK_PROCESSES="))
+        .unwrap();
+    let switches = "--disable-gpu --disable-gpu-compositing --disable-remote-fonts";
+    assert_eq!(
+        rules.lines().collect::<Vec<_>>(),
+        ["Win32", "Win64"].map(|arch| {
+            format!("\\opt\\eos\\EOSOverlayRenderer-{arch}-Shipping.exe\t\t{switches}")
+        })
+    );
+    assert!(
+        Guest::of(&config, true)
+            .binds
+            .contains(&(EOS_OVERLAY, folder.clone()))
+    );
+    fs::remove_dir(&folder).unwrap();
+    assert!(options(&launch(), "--bind").is_empty());
+    assert!(Guest::of(&config, false).environment.is_empty());
+    std::os::unix::fs::symlink(&install, &folder).unwrap();
+    assert!(options(&launch(), "--bind").is_empty());
 }

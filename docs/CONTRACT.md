@@ -28,6 +28,12 @@ The presence of `lib/obelisk/process-v1/EpicGamesLauncher.exe` identifies the ma
 
 These keys belong to the game session. They are reserved against overrides from the profile table. Wineboot and prerequisite installers run without them.
 
+## Optional Epic overlay, version 1
+
+Each compatible engine ships an empty `eos-overlay-v1` file in its runtime directory (the release root for Rosetta, `linux/` for Linux, `arm64/` for Mach9). Development builds follow the same layout.
+
+For Epic Windows games, Obelisk checks the selected engine after the player accepts or skips a Voile update and again when preparing the Wine prefix. Without the file, the launch skips the overlay download and ignores any cached copy. On downgrade, Obelisk removes only the Wine registration it owns. The game can still launch.
+
 ## What it covers
 
 ### Paths inside a release

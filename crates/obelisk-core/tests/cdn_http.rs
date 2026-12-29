@@ -191,18 +191,25 @@ async fn a_request_is_sent_and_read_through_a_socket_the_way_every_storefront_ex
     // The speed limit of the player holds a request that went through a
     // socket, for as long as it is set: 700 kB at 625 kB/s take over a second.
     let answers = || Answer::Body(vec![0; 700_000]);
-    let server = Server::start(vec![answers(), answers(), answers()]);
+    let server = Server::start(vec![answers(), answers(), answers(), answers()]);
     let before = timed(&client, &server.url, size).await;
     set_speed_limit(625_000);
+    let runtime = CdnClient::for_runtime(reqwest::Client::new());
+    let independent = timed(&runtime, &server.url, size).await;
     let held = timed(&client, &server.url, size).await;
     set_speed_limit(0);
     let after = timed(&client, &server.url, size).await;
     assert!(held.1 >= Duration::from_secs(1), "{:?}", held.1);
+    assert!(
+        independent.1 < Duration::from_secs(1),
+        "the runtime was held for {:?} under the game speed limit",
+        independent.1
+    );
     // Unlimited requests are not held: each is quicker than the limited one,
     // whatever the load of the machine.
     assert!(before.1 < held.1, "{:?} against {:?}", before.1, held.1);
     assert!(after.1 < held.1, "{:?} against {:?}", after.1, held.1);
-    for (body, _) in [before, held, after] {
+    for (body, _) in [before, independent, held, after] {
         assert_eq!(body.map(|body| body.len()), Ok(700_000));
     }
 }

@@ -135,6 +135,8 @@ Obelisk is signed and notarized by Apple, so it opens without a security warning
 
 Press **Shift+Tab** during a game to open the overlay without leaving it; Settings lets you pick other keys. It shows your friends, the game's achievements, its store page and the invitations you received. Steam games can also ask you there to authorize an in-game purchase.
 
+Obelisk automatically installs Epic's social overlay the first time you launch a Windows game from Epic Games with a compatible version of Voile. Older versions of Voile still launch the game without the Epic overlay. All your Windows games from Epic share that copy. Press **Shift+F3** in supported games to see friends and invitations. **Shift+Tab** still opens Obelisk's overlay. If installation fails, the game still starts and Obelisk tries again on the next launch.
+
 <img src="https://github.com/user-attachments/assets/77b7c3f4-f817-4640-be39-c06bd8f6d4c0" />
 
 

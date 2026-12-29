@@ -25,6 +25,7 @@ mod cloud_api;
 pub use achievements::Achievement;
 mod download;
 mod launch;
+pub(crate) use download::PreparedDownload;
 pub use download::{
     Installation, Prerequisite, TransferProgress, TransferState, installation_directory_name,
 };

@@ -40,12 +40,15 @@ pub enum RuntimeComponent {
     Voile,
     /// Valve's Steam components, which Obelisk's Steam host loads.
     SteamComponents,
+    /// Epic's optional social overlay for Windows games.
+    EosOverlay,
 }
 impl From<runtimes::Runtime> for RuntimeComponent {
     fn from(runtime: runtimes::Runtime) -> Self {
         match runtime {
             runtimes::Runtime::Voile => Self::Voile,
             runtimes::Runtime::SteamComponents => Self::SteamComponents,
+            runtimes::Runtime::EosOverlay => Self::EosOverlay,
         }
     }
 }

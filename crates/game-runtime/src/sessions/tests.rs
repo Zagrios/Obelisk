@@ -1413,6 +1413,34 @@ async fn a_runtime_that_fails_to_download_refuses_the_launch_before_it_prepares(
     assert!(!sessions.state().busy());
 }
 
+#[tokio::test]
+async fn an_unlisted_game_reaches_its_supervisor_when_the_overlay_fails_to_install() {
+    use crate::{profile, wine};
+    let (events, record) = recorded();
+    let runtimes = FakeRuntimes::new(&[Runtime::Voile], record);
+    runtimes.fail(Failure::Failed("offline".into()));
+    let (sessions, store) = epic_launches(Runtimes::from_source(runtimes)).await;
+    let (_temp, root) = wine::tests::installation();
+    let locations = wine::tests::locations(&root);
+    let install = root.join("game");
+    let title = profile::Game::Epic {
+        namespace: &store.namespace,
+        app_name: &store.app_name,
+    };
+    let game = Fake::<Epic>::with("account".into(), store.clone(), Phase::Preparing);
+    let mut handover = Scripted::starting(Ok(game.clone() as Arc<dyn Supervised<Epic>>));
+    handover.platform = Platform::Windows;
+    handover.windows = Some(wine::tests::windows_of(&locations, title, &install));
+    let admission = sessions.admit(store, "account".into()).unwrap();
+
+    let launch = tokio::spawn(admission.hand_off(handover));
+    eventually(|| game.read(|state| state.begins) == 1).await;
+    assert!(events.lock().unwrap().iter().any(|e| e == "EOS overlay"));
+    assert_eq!(sessions.state().active.unwrap().runtime_install, None);
+    game.finish(false);
+    assert_eq!(launch.await.unwrap(), Ok(()));
+}
+
 /// Rocket League's Windows build as a launch resolves it, whose profile
 /// names the oldest Voile release it runs in.
 fn rocket_league_on_windows() -> crate::wine::Installation {

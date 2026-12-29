@@ -1,10 +1,9 @@
 //! The request every storefront makes to its CDN.
 //!
-//! Epic, GOG, Steam and Xbox differ in which URL they ask, which answers they
-//! give another try and whom they count the bytes for. Everything else about
-//! the request is the same, and lives here once: the headers, the deadline,
-//! the stall limit, the status check, the body bound, the speed limit and the
-//! byte counting.
+//! Epic, GOG, Steam and Xbox choose their URLs, retries and progress counters.
+//! All share the headers, deadline, stall limit, status check and body bound.
+//! The player's speed limit applies across game downloads. Runtimes needed
+//! at launch use an independent client.
 
 use std::{ops::Range, sync::Arc, time::Duration};
 
@@ -44,9 +43,7 @@ pub const NETWORK_RETRY_WAITS: [Duration; 6] = [
     Duration::from_secs(30),
 ];
 
-/// A storefront's way to request what its CDN serves: whatever the store, a
-/// request has the same headers, deadline, stall limit, speed limit and byte
-/// counting.
+/// A CDN client for [game content](Self::new) or a [runtime](Self::for_runtime).
 #[derive(Clone)]
 pub struct CdnClient {
     transport: Arc<dyn Transport>,
@@ -59,6 +56,19 @@ impl CdnClient {
         Self {
             transport: Arc::new(client),
             pace: pace::process(),
+        }
+    }
+
+    /// Runtime downloads leave the player's shared game download limit untouched.
+    pub fn for_runtime(client: reqwest::Client) -> Self {
+        Self::over(Arc::new(client))
+    }
+
+    /// An independent client starts without a speed limit.
+    pub(crate) fn over(transport: Arc<dyn Transport>) -> Self {
+        Self {
+            transport,
+            pace: Arc::new(Pace::new()),
         }
     }
 
@@ -133,16 +143,6 @@ impl CdnClient {
 
 #[cfg(any(test, feature = "testing"))]
 impl CdnClient {
-    /// Requests go through `transport`, held to a speed limit of the client's
-    /// own, which is none until [`Self::limited_to`] sets one: the player's is
-    /// left alone.
-    pub(crate) fn over(transport: Arc<dyn Transport>) -> Self {
-        Self {
-            transport,
-            pace: Arc::new(Pace::new()),
-        }
-    }
-
     /// This client with a speed limit of its own.
     pub fn limited_to(self, bytes_per_second: u64) -> Self {
         let pace = Pace::new();

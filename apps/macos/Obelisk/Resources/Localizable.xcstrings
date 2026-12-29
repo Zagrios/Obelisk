@@ -27193,6 +27193,59 @@
         }
       }
     },
+    "ui.settings.overlay_epic_shortcut_conflict": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Umschalt+F3 öffnet auch das Epic-Overlay. Wählen Sie einen anderen Kurzbefehl, um beide Overlays zu verwenden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shift+F3 also opens the Epic overlay. Choose another shortcut to use both overlays."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mayús+F3 también abre la interfaz superpuesta de Epic. Elige otro atajo para usar ambas."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maj+F3 ouvre aussi l’overlay Epic. Choisissez un autre raccourci pour utiliser les deux overlays."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maiusc+F3 apre anche l’overlay di Epic. Scegli un’altra scorciatoia per usare entrambi gli overlay."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shift＋F3はEpicオーバーレイでも使われます。両方を使うには別のショートカットを選んでください。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shift + F3 também abre o painel da Epic. Escolha outro atalho para usar os dois painéis."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shift+F3 也用于打开 Epic 叠加界面。若要同时使用这两个叠加界面，请选择其他快捷键。"
+          }
+        }
+      }
+    },
     "ui.settings.overlay_shortcut": {
       "extractionState": "manual",
       "localizations": {
@@ -37701,6 +37754,59 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在获取 Steam 组件…"
+          }
+        }
+      }
+    },
+    "model.game.installingEosOverlay": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Epic-Overlay wird geladen …"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Getting the Epic overlay…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descargando la interfaz de Epic…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Téléchargement de l’overlay Epic…"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download dell’overlay di Epic…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Epicオーバーレイを取得中…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Baixando o painel da Epic…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在下载 Epic 叠加界面…"
           }
         }
       }

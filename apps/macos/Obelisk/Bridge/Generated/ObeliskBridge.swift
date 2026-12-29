@@ -14592,6 +14592,10 @@ public enum RuntimeComponent: Equatable, Hashable {
      * Valve's Steam components, which Obelisk's Steam host loads.
      */
     case steamComponents
+    /**
+     * Epic's optional social overlay for Windows games.
+     */
+    case eosOverlay
 
 
 
@@ -14617,6 +14621,8 @@ public struct FfiConverterTypeRuntimeComponent: FfiConverterRustBuffer {
         
         case 2: return .steamComponents
         
+        case 3: return .eosOverlay
+
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -14631,6 +14637,10 @@ public struct FfiConverterTypeRuntimeComponent: FfiConverterRustBuffer {
         
         case .steamComponents:
             writeInt(&buf, Int32(2))
+
+
+        case .eosOverlay:
+            writeInt(&buf, Int32(3))
         
         }
     }

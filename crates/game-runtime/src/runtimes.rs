@@ -1,7 +1,8 @@
 //! The runtimes a game needs beside its own files: Voile for a build that
-//! runs in Wine, Valve's Steam components for every Steam game. A Transfer
-//! gets the missing ones before the game's files. A launch that still misses
-//! one gets it after its Admission, before its game is prepared. Each shows
+//! runs in Wine, Valve's Steam components for every Steam game, and Epic's
+//! social overlay for its Windows games. A Transfer gets missing required
+//! runtimes before the game's files. A launch gets any still missing and
+//! tries to install the overlay after Admission, before preparing the game. Each shows
 //! the download its own way. A launch that finds a newer Voile release than
 //! the one in place asks the player first, with what it brings: to take it
 //! before the game starts, or to start in the release in place, unless the
@@ -22,6 +23,9 @@ use tokio::sync::oneshot;
 
 /// How often a download under way shows its progress.
 const PACE: Duration = Duration::from_millis(250);
+/// Give up on a stalled optional download without limiting a slow connection
+/// that is still making progress.
+const OVERLAY_STALL: Duration = Duration::from_secs(45);
 
 /// A runtime a build needs to launch, beside its own files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,11 +34,22 @@ pub enum Runtime {
     Voile,
     /// Valve's Steam components, which Obelisk's Steam host loads.
     SteamComponents,
+    /// Epic's social overlay, shared by its Windows installations.
+    EosOverlay,
+}
+
+/// The Windows runtimes selected by the storefront and the game's profile.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Windows {
+    pub voile: crate::voile::Requirement,
+    pub eos_overlay: bool,
 }
 
 /// What a launch makes of a runtime in place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Standing {
+    /// The selected engine cannot use this optional runtime.
+    Unsupported,
     /// In place, and nothing newer is offered.
     Current,
     /// In place, while a newer release is offered: the player takes it
@@ -68,7 +83,7 @@ pub enum Answer {
     Cancel,
 }
 
-/// How much of a runtime has downloaded: the bytes received, and the total.
+/// The byte counts shown to the player. For the overlay these are installed bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress {
     pub runtime: Runtime,
@@ -76,11 +91,29 @@ pub struct Progress {
     pub total: u64,
 }
 
+/// Epic assembles chunks in order. Other chunks can still be arriving while
+/// the first one holds up installation, so track both counts for the timeout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DownloadProgress {
+    completed: u64,
+    total: u64,
+    network: u64,
+}
+
+impl DownloadProgress {
+    fn received((received, total): (u64, u64)) -> Self {
+        Self {
+            completed: received,
+            total,
+            network: received,
+        }
+    }
+}
+
 /// One runtime's download, which the one waiting for it runs, cancels and
 /// watches.
 pub(crate) trait RuntimeDownload: Send + Sync {
-    /// The bytes received so far, and the total.
-    fn progress(&self) -> (u64, u64);
+    fn progress(&self) -> DownloadProgress;
     fn cancel(&self);
     /// A failure is the runtime's own localization key.
     fn run(&self) -> BoxFuture<'_, Result<(), Failure>>;
@@ -150,9 +183,7 @@ impl Runtimes {
         shown: impl Fn(Progress) + Send,
     ) -> Result<(), Failure> {
         for runtime in needed::<P>(platform) {
-            if matches!(self.standing(runtime, None).await?, Standing::Missing) {
-                self.download(runtime, cancel, &shown).await?;
-            }
+            self.get_missing(runtime, None, cancel, &shown).await?;
         }
         match cancel.is_cancelled() {
             true => Err(Failure::Cancelled),
@@ -160,8 +191,8 @@ impl Runtimes {
         }
     }
 
-    /// Gets the runtimes as `get` does, for a game whose profile needs
-    /// `voile` or a newer Voile release. A newer release than the one in
+    /// Gets the runtimes as `get` does, with a Windows game's minimum Voile
+    /// release and optional overlay. A newer release than the one in
     /// place goes to `ask` first, and downloads only once the answer its
     /// receiver gets takes it; Cancel, or no answer, cancels the launch.
     /// Then, for a build that needs Voile, removes the releases a
@@ -170,14 +201,15 @@ impl Runtimes {
     pub(crate) async fn get_for_launch<P: sessions::Storefront>(
         &self,
         platform: Platform,
-        voile: Option<crate::voile::Requirement>,
+        windows: Option<Windows>,
         cancel: &CancelToken,
         shown: impl Fn(Progress) + Send,
         ask: impl Fn(Update) -> oneshot::Receiver<Answer> + Send,
     ) -> Result<(), Failure> {
+        let voile = windows.map(|game| game.voile);
         for runtime in needed::<P>(platform) {
             let take = match self.standing(runtime, voile).await? {
-                Standing::Current => false,
+                Standing::Current | Standing::Unsupported => false,
                 Standing::Missing => true,
                 Standing::Outdated(update) => {
                     answered(ask(update), cancel).await? == Answer::Update
@@ -187,12 +219,35 @@ impl Runtimes {
                 self.download(runtime, cancel, &shown).await?;
             }
         }
+        if windows.is_some_and(|game| game.eos_overlay)
+            && let Err(error) = self
+                .get_missing(Runtime::EosOverlay, voile, cancel, &shown)
+                .await
+            && !cancel.is_cancelled()
+        {
+            crate::diagnostics::log(&format!(
+                "Epic overlay unavailable ({error}), continuing launch"
+            ));
+        }
         if cancel.is_cancelled() {
             return Err(Failure::Cancelled);
         }
         if needed::<P>(platform).contains(&Runtime::Voile) && !self.may_run() {
             let source = self.source.clone();
             let _ = tokio::task::spawn_blocking(move || source.remove_replaced()).await;
+        }
+        Ok(())
+    }
+
+    async fn get_missing(
+        &self,
+        runtime: Runtime,
+        voile: Option<crate::voile::Requirement>,
+        cancel: &CancelToken,
+        shown: &(impl Fn(Progress) + Send),
+    ) -> Result<(), Failure> {
+        if self.standing(runtime, voile).await? == Standing::Missing {
+            self.download(runtime, cancel, shown).await?;
         }
         Ok(())
     }
@@ -222,12 +277,23 @@ impl Runtimes {
         }
         let download = self.source.download(runtime);
         let mut run = download.run();
+        let mut last = DownloadProgress::default();
+        let mut advanced = tokio::time::Instant::now();
         let outcome = loop {
-            let (received, total) = download.progress();
+            let progress = download.progress();
+            if runtime == Runtime::EosOverlay {
+                if last != progress {
+                    last = progress;
+                    advanced = tokio::time::Instant::now();
+                } else if advanced.elapsed() >= OVERLAY_STALL {
+                    download.cancel();
+                    break (&mut run).await;
+                }
+            }
             shown(Progress {
                 runtime,
-                received,
-                total,
+                received: progress.completed,
+                total: progress.total,
             });
             tokio::select! {
                 outcome = &mut run => break outcome,
@@ -281,6 +347,7 @@ fn storage_failed(runtime: Runtime) -> String {
     match runtime {
         Runtime::Voile => crate::voile::Failure::Storage.to_string(),
         Runtime::SteamComponents => crate::valve::Failure::Storage.to_string(),
+        Runtime::EosOverlay => crate::launch::Error::Storage.to_string(),
     }
 }
 
@@ -297,6 +364,15 @@ impl RuntimeSource for Downloads {
                     false => Standing::Missing,
                 }
             }
+            Runtime::EosOverlay
+                if !voile.is_some_and(|game| game.engine.supports_eos_overlay(&self.0.voile)) =>
+            {
+                Standing::Unsupported
+            }
+            Runtime::EosOverlay => match epic_kit::overlay::installed(&self.0.epic_runtime()) {
+                Some(_) => Standing::Current,
+                None => Standing::Missing,
+            },
         }
     }
     fn download(&self, runtime: Runtime) -> Arc<dyn RuntimeDownload> {
@@ -308,6 +384,10 @@ impl RuntimeSource for Downloads {
             Runtime::SteamComponents => Arc::new(Download {
                 install: crate::valve::Install::new(),
                 path: self.0.steam_runtime_package.clone(),
+            }),
+            Runtime::EosOverlay => Arc::new(Download {
+                install: epic_kit::overlay::Install::default(),
+                path: self.0.epic_runtime(),
             }),
         }
     }
@@ -331,8 +411,8 @@ struct Download<I> {
 }
 
 impl RuntimeDownload for Download<crate::voile::Install> {
-    fn progress(&self) -> (u64, u64) {
-        self.install.progress()
+    fn progress(&self) -> DownloadProgress {
+        DownloadProgress::received(self.install.progress())
     }
     fn cancel(&self) {
         self.install.cancel();
@@ -350,14 +430,32 @@ impl RuntimeDownload for Download<crate::voile::Install> {
 }
 
 impl RuntimeDownload for Download<crate::valve::Install> {
-    fn progress(&self) -> (u64, u64) {
-        self.install.progress()
+    fn progress(&self) -> DownloadProgress {
+        DownloadProgress::received(self.install.progress())
     }
     fn cancel(&self) {
         self.install.cancel();
     }
     fn run(&self) -> BoxFuture<'_, Result<(), Failure>> {
         Box::pin(async move { self.install.run(&self.path).await.map_err(Into::into) })
+    }
+}
+
+impl RuntimeDownload for Download<epic_kit::overlay::Install> {
+    fn progress(&self) -> DownloadProgress {
+        self.install
+            .progress()
+            .map_or_else(DownloadProgress::default, |p| DownloadProgress {
+                completed: p.completed_bytes,
+                total: p.total_bytes,
+                network: p.network_bytes,
+            })
+    }
+    fn cancel(&self) {
+        self.install.cancel();
+    }
+    fn run(&self) -> BoxFuture<'_, Result<(), Failure>> {
+        Box::pin(async move { self.install.run(&self.path).await.map(drop).map_err(failed) })
     }
 }
 

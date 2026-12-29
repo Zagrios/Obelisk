@@ -6,7 +6,7 @@
 //! every other Windows game keeps Rosetta's Wine.
 use super::{
     Adapter, Additions, Config, Facts, Furnisher, Game, Graphics, Prerequisite, Program, Programs,
-    prerequisites,
+    overlay, prerequisites,
 };
 use crate::{
     launch::Error,
@@ -58,6 +58,8 @@ const HOME: &str = "/home/user";
 const SESSION: &str = "/run/obelisk-session";
 /// The runtime's Steam folder, where linux64 holds Valve's Linux steamclient.
 const STEAM: &str = "/opt/steam";
+/// Wine's Z: drive sees the shared overlay here, regardless of the host path.
+const EOS_OVERLAY: &str = "/opt/eos";
 /// The runtime's guest libraries.
 const LIBRARIES: &str = "/opt/obelisk";
 /// The library that gives Valve's steamclient the macOS pid of its process.
@@ -193,6 +195,23 @@ impl Adapter for LinuxEngine {
             None => return Err(Error::Storage),
         }
         translate_d3dmetal(config, &locations.helpers);
+        Ok(())
+    }
+
+    fn configure_overlay(
+        &self,
+        config: &Config,
+        _home: &Path,
+        folder: Option<&Path>,
+    ) -> Result<(), Error> {
+        let run = |args: &[&str]| reg(config, args, overlay::TIMEOUT);
+        overlay::register(&config.prefix, folder, Some(EOS_OVERLAY), run)?;
+        if folder.is_some() {
+            let fonts = Path::new("/System/Library/Fonts/Supplemental");
+            if let Err(error) = overlay::install_fonts(&config.prefix, fonts, run) {
+                crate::diagnostics::log(&format!("Could not prepare Epic overlay fonts ({error})"));
+            }
+        }
         Ok(())
     }
 
@@ -495,6 +514,27 @@ fn run_directx(
     Ok(status.success())
 }
 
+/// Run reg.exe in the prefix's guest, passing its arguments outside the
+/// shell script. Wine flushes the registry when the server exits.
+fn reg(config: &Config, args: &[&str], timeout: Duration) -> Result<(), Error> {
+    let status = guest(config, None, HOME, timeout)?
+        .args([
+            "/bin/sh",
+            "-c",
+            r#"wineserver -p0; wine reg "$@"; result=$?; wineserver -w && exit "$result""#,
+            "reg",
+        ])
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(Error::Storage)
+    }
+}
+
 /// A bounded Wine command. The timeout wrapper owns every guest process,
 /// including any descendants still running when the command exits.
 fn guest(
@@ -644,6 +684,29 @@ impl Guest {
     /// where it gives that pid to Valve's steamclient alone.
     fn of(config: &Config, steam_client: bool) -> Self {
         let mut guest = Self::default();
+        // An optional mount that disappeared after preparation would prevent
+        // the guest itself from starting.
+        if let Some(folder) = &config.eos_overlay
+            && folder.is_absolute()
+            && folder.to_str().is_some_and(|path| !path.contains(';'))
+            && obelisk_core::install::existing_plain_directory(folder).unwrap_or(false)
+        {
+            guest.binds.push((EOS_OVERLAY, folder.clone()));
+            // Chromium's GPU compositor requires cross-process NT handles.
+            // Its web fonts also leave names blank under Wine. Use software
+            // painting and local fonts only for the mounted renderers.
+            let rules = epic_kit::overlay::RENDERERS.map(|name| {
+                let image = format!("{}/{name}", EOS_OVERLAY.trim_start_matches('/'));
+                crate::profile::Processes::row(
+                    &image,
+                    None,
+                    "--disable-gpu --disable-gpu-compositing --disable-remote-fonts",
+                )
+            });
+            guest
+                .environment
+                .push((super::PROCESS_RULES, rules.join("\n")));
+        }
         if !steam_client {
             return guest;
         }

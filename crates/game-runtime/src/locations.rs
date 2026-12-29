@@ -34,6 +34,11 @@ pub struct Locations {
 }
 
 impl Locations {
+    /// The shared download, independent of the games folder, account and Wine engine.
+    pub(crate) fn epic_runtime(&self) -> PathBuf {
+        self.library.join("EpicRuntime")
+    }
+
     pub(crate) fn voile(library: &Path) -> PathBuf {
         library.join("Voile")
     }

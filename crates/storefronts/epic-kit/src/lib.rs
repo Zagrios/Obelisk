@@ -8,6 +8,7 @@ mod content_manifest;
 mod details;
 pub mod friends;
 mod manifest;
+pub mod overlay;
 mod social;
 mod stomp;
 

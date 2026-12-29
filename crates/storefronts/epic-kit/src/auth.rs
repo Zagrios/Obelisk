@@ -184,11 +184,36 @@ impl Api {
         Ok(session)
     }
 
-    async fn token(&self, grant: &str, key: &str, secret: &str) -> Result<Session, EpicError> {
-        let response = self
-            .http
+    fn token_request(&self) -> reqwest::RequestBuilder {
+        self.http
             .post(format!("{}/account/api/oauth/token", self.account))
             .basic_auth(CLIENT_ID, Some(CLIENT_SECRET))
+    }
+
+    /// Epic's public launcher assets need only the launcher's own identity.
+    pub(crate) async fn launcher_token(&self) -> Result<String, EpicError> {
+        #[derive(Deserialize)]
+        struct LauncherToken {
+            access_token: String,
+        }
+
+        let response = self
+            .token_request()
+            .form(&[("grant_type", "client_credentials"), ("token_type", "eg1")])
+            .send()
+            .await
+            .map_err(|_| EpicError::Network)?;
+        check_status(response.status())?;
+        let token: LauncherToken = bounded_json(response, 1024 * 1024).await?;
+        if !valid_secret(&token.access_token) {
+            return Err(EpicError::Protocol);
+        }
+        Ok(token.access_token)
+    }
+
+    async fn token(&self, grant: &str, key: &str, secret: &str) -> Result<Session, EpicError> {
+        let response = self
+            .token_request()
             .form(&[("grant_type", grant), (key, secret), ("token_type", "eg1")])
             .send()
             .await

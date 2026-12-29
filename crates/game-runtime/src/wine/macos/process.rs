@@ -13,7 +13,6 @@ use std::{
 };
 
 const EPIC_PARENT: &str = "lib/obelisk/process-v1/EpicGamesLauncher.exe";
-pub(super) const RULES: &str = "WINE_OBELISK_PROCESSES";
 pub(super) const AGILITY: &str = "WINE_OBELISK_AGILITY";
 pub(super) const EPIC_APP: &str = "WINE_OBELISK_EPIC_APP";
 pub(super) const EPIC_SIGNAL: &str = "WINE_OBELISK_EPIC_SIGNAL";
@@ -60,7 +59,7 @@ pub(super) fn apply(
         Rendering::PerProcess
     };
     if let Some(table) = processes.table(rendering) {
-        environment.insert(RULES.into(), table);
+        environment.insert(wine::PROCESS_RULES.into(), table);
     }
     if let Some(executable) = &processes.agility_sdk
         && super::active_graphics(config) == Some("d3dmetal")

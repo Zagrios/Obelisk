@@ -1188,9 +1188,7 @@ impl<P: Storefront> Admission<P> {
                 .runtimes
                 .get_for_launch::<P>(
                     handover.platform(),
-                    handover
-                        .windows()
-                        .map(crate::wine::Installation::requirement),
+                    handover.windows().map(crate::wine::Installation::runtimes),
                     &cancel,
                     |progress| admission.runtime_install(Some(progress.into())),
                     |update| admission.offer_voile_update(update),

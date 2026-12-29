@@ -18,6 +18,8 @@ struct FakeRuntime {
     /// Downloads wait until they are cancelled, or until the test releases
     /// them.
     held: Option<CancelToken>,
+    /// Network progress while the first chunk still awaits assembly.
+    network_bytes: u64,
     record: Arc<dyn Fn(String) + Send + Sync>,
 }
 
@@ -42,6 +44,7 @@ impl FakeRuntimes {
             outdated: Vec::new(),
             failure: None,
             held: None,
+            network_bytes: 0,
             record: Arc::new(record),
         }))))
     }
@@ -70,7 +73,11 @@ impl FakeRuntimes {
 /// Runtimes whose every runtime is in place.
 pub(crate) fn ready() -> Arc<Runtimes> {
     Runtimes::from_source(FakeRuntimes::new(
-        &[Runtime::SteamComponents, Runtime::Voile],
+        &[
+            Runtime::SteamComponents,
+            Runtime::Voile,
+            Runtime::EosOverlay,
+        ],
         |_| {},
     ))
 }
@@ -79,6 +86,7 @@ pub(crate) fn runtime_name(runtime: Runtime) -> String {
     match runtime {
         Runtime::Voile => "voile".into(),
         Runtime::SteamComponents => "steam components".into(),
+        Runtime::EosOverlay => "EOS overlay".into(),
     }
 }
 
@@ -117,8 +125,12 @@ struct FakeDownload {
 }
 
 impl RuntimeDownload for FakeDownload {
-    fn progress(&self) -> (u64, u64) {
-        (5, 10)
+    fn progress(&self) -> DownloadProgress {
+        DownloadProgress {
+            completed: 5,
+            total: 10,
+            network: self.state.lock().unwrap().network_bytes,
+        }
     }
     fn cancel(&self) {
         self.cancel.cancel();
@@ -480,8 +492,11 @@ async fn a_launch_whose_game_needs_a_newer_voile_offers_it_as_required() {
     runtimes
         .get_for_launch::<Epic>(
             Platform::Windows,
-            Some(crate::voile::Requirement {
-                minimum: Some("v26.3.0-16"),
+            Some(Windows {
+                voile: crate::voile::Requirement {
+                    minimum: Some("v26.3.0-16"),
+                    ..Default::default()
+                },
                 ..Default::default()
             }),
             &CancelToken::new(),
@@ -541,4 +556,220 @@ async fn a_launch_cancelled_before_or_by_the_player_s_answer_downloads_nothing()
         .await;
     assert_eq!(declined, Err(Failure::Cancelled), "the player cancelled");
     assert!(events.lock().unwrap().is_empty());
+}
+
+fn windows(game: crate::profile::Game<'_>) -> Windows {
+    let (_temp, root) = crate::wine::tests::installation();
+    crate::wine::tests::windows_of(
+        &crate::wine::tests::locations(&root),
+        game,
+        &root.join("game"),
+    )
+    .runtimes()
+}
+
+fn epic_windows(app_name: &str) -> Windows {
+    windows(crate::profile::Game::Epic {
+        namespace: "unlisted",
+        app_name,
+    })
+}
+
+#[tokio::test]
+async fn skipping_a_voile_update_uses_the_selected_engines_overlay_support() {
+    use crate::wine::{
+        Engine,
+        tests::{engine_runtime, installation, locations},
+    };
+    use std::fs;
+
+    let (_temp, root) = installation();
+    let locations = locations(&root);
+    let release = locations.voile.join("v1.0.0-1");
+    fs::create_dir_all(release.join("bin")).unwrap();
+    fs::write(release.join("bin/wine"), "").unwrap();
+    fs::write(release.join("runtime.json"), r#"{"version":"v1.0.0-1"}"#).unwrap();
+    let runtimes = Runtimes::new(&locations);
+    let mut game = epic_windows("unlisted");
+    game.voile.engine = Engine::Rosetta;
+    let (asked, ask) = answering(Answer::Skip);
+    runtimes
+        .get_for_launch::<Epic>(
+            Platform::Windows,
+            Some(game),
+            &CancelToken::new(),
+            |_| panic!("unexpected download"),
+            ask,
+        )
+        .await
+        .unwrap();
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    assert!(!locations.epic_runtime().exists());
+
+    // A development engine can coexist with a different installed release.
+    let linux = engine_runtime(&locations);
+    let status = |engine| {
+        runtimes.source.standing(
+            Runtime::EosOverlay,
+            Some(crate::voile::Requirement {
+                engine,
+                minimum: None,
+            }),
+        )
+    };
+    fs::write(linux.join("eos-overlay-v1"), "").unwrap();
+    assert_eq!(status(Engine::Rosetta), Standing::Unsupported);
+    assert_eq!(status(Engine::Linux), Standing::Missing);
+    fs::remove_file(linux.join("eos-overlay-v1")).unwrap();
+    fs::write(release.join("eos-overlay-v1"), "").unwrap();
+    assert_eq!(status(Engine::Rosetta), Standing::Missing);
+    assert_eq!(status(Engine::Linux), Standing::Unsupported);
+}
+
+#[tokio::test]
+async fn an_epic_launch_gets_the_overlay_after_updating_voile() {
+    let OutdatedVoile {
+        events, runtimes, ..
+    } = outdated_voile();
+    let (_, ask) = answering(Answer::Update);
+    runtimes
+        .get_for_launch::<Epic>(
+            Platform::Windows,
+            Some(epic_windows("unlisted")),
+            &CancelToken::new(),
+            |_| {},
+            ask,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        *events.lock().unwrap(),
+        ["voile", "EOS overlay", "remove replaced"]
+    );
+}
+
+#[tokio::test]
+async fn only_epic_windows_installations_request_the_overlay() {
+    use crate::profile::Game;
+    let fake = FakeRuntimes::new(&[Runtime::Voile, Runtime::SteamComponents], |_| {});
+    let runtimes = Runtimes::from_source(fake.clone());
+    let cancel = CancelToken::new();
+    let unexpected = |_| panic!("unexpected download");
+    runtimes
+        .get_for_launch::<Epic>(Platform::Mac, None, &cancel, unexpected, never_asked)
+        .await
+        .unwrap();
+    for other in [
+        Game::Steam { app_id: 42 },
+        Game::Gog { product_id: "42" },
+        Game::Xbox { product_id: "42" },
+        Game::Added { id: "42" },
+    ] {
+        assert!(!windows(other).eos_overlay);
+    }
+    assert!(epic_windows("game").eos_overlay);
+}
+
+#[tokio::test]
+async fn epic_games_retry_after_an_overlay_failure_then_reuse_the_same_download() {
+    let fake = FakeRuntimes::new(&[Runtime::Voile], |_| {});
+    let runtimes = Runtimes::from_source(fake.clone());
+    let cancel = CancelToken::new();
+    let unexpected = |_| panic!("unexpected download");
+    fake.fail(Failure::Failed("offline".into()));
+    let progress = Mutex::new(Vec::new());
+    let shown = |p: Progress| progress.lock().unwrap().push(p.runtime);
+    runtimes
+        .get_for_launch::<Epic>(
+            Platform::Windows,
+            Some(epic_windows("first")),
+            &cancel,
+            shown,
+            never_asked,
+        )
+        .await
+        .unwrap();
+    assert_eq!(fake.in_place(), [Runtime::Voile]);
+    assert!(progress.lock().unwrap().contains(&Runtime::EosOverlay));
+
+    runtimes
+        .get_for_launch::<Epic>(
+            Platform::Windows,
+            Some(epic_windows("second")),
+            &cancel,
+            shown,
+            never_asked,
+        )
+        .await
+        .unwrap();
+    assert_eq!(fake.in_place(), [Runtime::Voile, Runtime::EosOverlay]);
+    runtimes
+        .get_for_launch::<Epic>(
+            Platform::Windows,
+            Some(epic_windows("first")),
+            &cancel,
+            unexpected,
+            never_asked,
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn overlay_bytes_on_the_wire_keep_a_slow_download_alive_without_inflating_installed_bytes() {
+    let fake = FakeRuntimes::new(&[Runtime::Voile], |_| {});
+    let runtimes = Runtimes::from_source(fake.clone());
+    fake.hold();
+    let started = tokio::time::Instant::now();
+    runtimes
+        .get_for_launch::<Epic>(
+            Platform::Windows,
+            Some(epic_windows("slow")),
+            &CancelToken::new(),
+            |progress| {
+                assert_eq!(progress.runtime, Runtime::EosOverlay);
+                assert_eq!((progress.received, progress.total), (5, 10));
+                if started.elapsed() > OVERLAY_STALL {
+                    fake.release();
+                } else if started.elapsed() >= OVERLAY_STALL / 2 {
+                    fake.0.lock().unwrap().network_bytes = 1;
+                }
+            },
+            never_asked,
+        )
+        .await
+        .unwrap();
+    assert!(fake.in_place().contains(&Runtime::EosOverlay));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stalled_overlay_download_lets_the_game_start_but_the_player_can_cancel_the_launch() {
+    let fake = FakeRuntimes::new(&[Runtime::Voile], |_| {});
+    let runtimes = Runtimes::from_source(fake.clone());
+    fake.hold();
+    let cancel = CancelToken::new();
+    let started = tokio::time::Instant::now();
+    runtimes
+        .get_for_launch::<Epic>(
+            Platform::Windows,
+            Some(epic_windows("first")),
+            &cancel,
+            |_| {},
+            never_asked,
+        )
+        .await
+        .unwrap();
+    assert!(started.elapsed() >= OVERLAY_STALL);
+    assert!(!cancel.is_cancelled());
+    assert!(!fake.in_place().contains(&Runtime::EosOverlay));
+    let cancelled = runtimes
+        .get_for_launch::<Epic>(
+            Platform::Windows,
+            Some(epic_windows("first")),
+            &cancel,
+            |_| cancel.cancel(),
+            never_asked,
+        )
+        .await;
+    assert_eq!(cancelled, Err(Failure::Cancelled));
 }

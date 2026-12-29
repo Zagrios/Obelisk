@@ -2413,6 +2413,7 @@ fn shown(game: &str, progress: runtimes::Progress) -> TransferProgress {
         message: match progress.runtime {
             Runtime::Voile => "model.game.installingVoile",
             Runtime::SteamComponents => "model.game.installingSteamComponents",
+            Runtime::EosOverlay => "model.game.installingEosOverlay",
         }
         .into(),
         ..TransferProgress::new(game)

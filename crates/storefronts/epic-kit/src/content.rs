@@ -103,8 +103,7 @@ impl ContentClient {
         }
     }
 
-    /// Requests go through `cdn`, such as CDNs in memory.
-    #[cfg(test)]
+    /// Use a dedicated CDN client for a runtime or an in-memory test.
     pub(crate) fn over(cdn: CdnClient) -> Self {
         Self { cdn }
     }

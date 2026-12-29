@@ -23,6 +23,7 @@ final class GameOverlayTests: XCTestCase {
         XCTAssertNil(OverlayShortcut(try pressed(48, [], "\t")), "Tab alone")
         XCTAssertNil(OverlayShortcut(try pressed(46, [], "m")), "A letter alone")
         XCTAssertEqual(OverlayShortcut(try pressed(48, .shift, "\t")), .shiftTab)
+        XCTAssertEqual(OverlayShortcut(try pressed(99, .shift, "\u{F706}")), .shiftF3)
         XCTAssertEqual(OverlayShortcut(try pressed(48, .option, "\t"))?.name, "⌥⇥")
         XCTAssertEqual(OverlayShortcut(try pressed(100, [], "\u{F70B}"))?.name, "F8", "A function key alone")
         let controlShiftReturn = try XCTUnwrap(OverlayShortcut(try pressed(36, [.control, .shift], "\r")))

@@ -78,6 +78,7 @@ pub(crate) fn engine_runtime(locations: &crate::Locations) -> PathBuf {
 
 pub(crate) fn config(root: &Path) -> Config {
     Config {
+        eos_overlay: None,
         runtime: root.join("runtime"),
         prefix: root.join("prefix"),
         log: root.join("logs/wine-game.log"),
@@ -1925,6 +1926,7 @@ fn each_engine_keeps_its_prefix_of_an_installation_where_its_launch_runs() {
 #[test]
 fn a_configuration_reaches_its_game_session_whole() {
     let config = Config {
+        eos_overlay: Some("/lib/EpicRuntime/overlay".into()),
         runtime: "/Voile/v1/linux".into(),
         prefix: "/Prefixes/game-linux/prefix".into(),
         log: "/logs/game.log".into(),

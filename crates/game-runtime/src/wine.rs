@@ -21,9 +21,13 @@ use std::{
 
 pub(crate) mod linux_engine;
 mod macos;
+mod overlay;
 mod prerequisites;
 
 pub(crate) use macos::process::EpicRelaunch;
+
+/// Voile's per-image launch rules, applied by Wine when a process starts.
+const PROCESS_RULES: &str = "WINE_OBELISK_PROCESSES";
 
 /// The Windows account every engine uses for its saves.
 const USER: &str = "crossover";
@@ -46,6 +50,10 @@ pub struct Config {
     pub prefix: PathBuf,
     pub log: PathBuf,
     pub settings: crate::launch_settings::Settings,
+    /// The shared folder registered for this launch. The Linux guest needs
+    /// its own read-only view of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eos_overlay: Option<PathBuf>,
 }
 
 /// What runs a Windows game's Wine.
@@ -342,6 +350,14 @@ trait Adapter {
         install: &Path,
         storefront: &dyn Furnisher,
     ) -> Result<(), Error>;
+    /// Register the shared overlay as this engine sees it, or remove our
+    /// registration when the folder is no longer available.
+    fn configure_overlay(
+        &self,
+        config: &Config,
+        home: &Path,
+        folder: Option<&Path>,
+    ) -> Result<(), Error>;
     /// How `program`, checked inside `game.install`, starts with
     /// `launched`'s arguments and working directory, behind the storefront's
     /// helper, with `environment`, the Game session's own, and reads what
@@ -498,6 +514,14 @@ impl Engine {
             .adapter()
             .runtime(&crate::Locations::voile(library))
             .is_some()
+    }
+
+    /// Resolve the engine after the player has accepted or skipped the Voile update.
+    pub(crate) fn supports_eos_overlay(self, voile: &Path) -> bool {
+        self.adapter()
+            .runtime(voile)
+            .as_deref()
+            .is_some_and(overlay::supported)
     }
 
     /// The names Obelisk sets in this engine's Wine.
@@ -679,6 +703,8 @@ pub struct Installation {
     settings: crate::launch_settings::Settings,
     /// The oldest Voile release its game runs in, as its profile says.
     minimum_voile: Option<&'static str>,
+    /// Epic installations share one overlay across engines and accounts.
+    eos_overlay: bool,
 }
 
 impl Installation {
@@ -697,6 +723,7 @@ impl Installation {
             log: log(locations, game),
             settings,
             minimum_voile: launch_settings.minimum_voile,
+            eos_overlay: matches!(game, crate::profile::Game::Epic { .. }),
         })
     }
 
@@ -706,10 +733,13 @@ impl Installation {
         self.minimum_voile
     }
 
-    pub(crate) fn requirement(&self) -> crate::voile::Requirement {
-        crate::voile::Requirement {
-            engine: self.settings.engine,
-            minimum: self.minimum_voile(),
+    pub(crate) fn runtimes(&self) -> crate::runtimes::Windows {
+        crate::runtimes::Windows {
+            voile: crate::voile::Requirement {
+                engine: self.settings.engine,
+                minimum: self.minimum_voile(),
+            },
+            eos_overlay: self.eos_overlay,
         }
     }
 
@@ -738,6 +768,11 @@ impl Installation {
         let mut config = self.runtime(locations)?;
         let target = config.settings.prepare(&self.install, target);
         prepare(&config, locations, &self.install, &target, storefront)?;
+        if self.eos_overlay {
+            overlay::prepare(&mut config, &locations.home, || {
+                epic_kit::overlay::installed(&locations.epic_runtime())
+            });
+        }
         Ok(config)
     }
 
@@ -749,6 +784,7 @@ impl Installation {
             prefix: self.prefix.clone(),
             log: self.log.clone(),
             settings: self.settings.clone(),
+            eos_overlay: None,
         })
     }
 }

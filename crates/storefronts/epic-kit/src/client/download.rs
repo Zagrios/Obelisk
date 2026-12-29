@@ -13,7 +13,7 @@ use sha1::{Digest, Sha1};
 
 use super::{Client, PLATFORM, validate_identity, write_platform};
 pub use crate::content_manifest::Prerequisite;
-use crate::{EpicError, details};
+use crate::{EpicError, content::ContentClient, content_manifest::ManifestFile, details};
 
 pub use obelisk_core::{installation::TransferProgress, transfer::TransferState};
 
@@ -74,9 +74,9 @@ impl TransferError for EpicError {
 }
 
 /// Everything fetched before the installation lock is taken.
-struct PreparedDownload {
-    fetched: details::FetchedManifest,
-    account_id: String,
+pub(crate) struct PreparedDownload<R> {
+    pub(crate) fetched: details::FetchedManifest,
+    pub(crate) receipt: R,
 }
 
 impl Client {
@@ -159,40 +159,74 @@ impl Client {
                 Ok(prepared)
             },
             |prepared, destination, transfer| async move {
-                self.install_files(
-                    namespace,
-                    catalog_item_id,
-                    app_name,
-                    platform,
-                    prepared,
-                    &destination,
-                    &transfer,
-                )
-                .await
+                let installed = prepared
+                    .install_files(&self.content, &destination, &transfer)
+                    .await?;
+                self.session.check().await?;
+                Ok(installed)
             },
         )
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn install_files(
+    async fn prepare_download(
         &self,
         namespace: &str,
         catalog_item_id: &str,
         app_name: &str,
         platform: Platform,
-        prepared: PreparedDownload,
+        destination: &Path,
+    ) -> Result<PreparedDownload<Installation>, EpicError> {
+        let mut fetched = self
+            .with_access_token(|token| async move {
+                self.ensure_owned(&token, namespace, catalog_item_id, app_name)
+                    .await?;
+                details::fetch_manifest(
+                    &self.api,
+                    &token,
+                    namespace,
+                    catalog_item_id,
+                    app_name,
+                    platform,
+                    Some(destination),
+                    |key| self.build_choice.take(key),
+                )
+                .await
+            })
+            .await?;
+        let manifest = fetched.manifest.as_ref().ok_or(EpicError::Protocol)?;
+        let receipt = Installation {
+            app_name: app_name.into(),
+            namespace: namespace.into(),
+            catalog_item_id: catalog_item_id.into(),
+            account_id: self.credentials().await?.account_id,
+            directory: destination.to_string_lossy().into_owned(),
+            platform,
+            total_bytes: manifest.files.iter().map(ManifestFile::size).sum(),
+            build_version: manifest.build_version.clone(),
+            launch_executable: manifest.launch_executable.clone(),
+            launch_command: manifest.launch_command.clone(),
+            deployment_id: fetched.deployment_id.take(),
+            prerequisite: manifest.prerequisite.clone(),
+        };
+        Ok(PreparedDownload { fetched, receipt })
+    }
+}
+
+impl<R> PreparedDownload<R> {
+    /// Games and the overlay have different receipts. Both publish theirs
+    /// only after the content engine verifies every file under the same lock.
+    pub(crate) async fn install_files(
+        self,
+        content: &ContentClient,
         destination: &Path,
         transfer: &TransferContext<TransferProgress>,
-    ) -> Result<InstalledFiles<Installation>, EpicError> {
+    ) -> Result<InstalledFiles<R>, EpicError> {
         let cancel = transfer.cancel_token();
-        let PreparedDownload {
-            mut fetched,
-            account_id,
-        } = prepared;
+        let Self { fetched, receipt } = self;
         let network_bytes = fetched.network_bytes;
-        let manifest = Arc::new(fetched.manifest.take().ok_or(EpicError::Protocol)?);
-        if fetched.network_bytes != 0
+        let manifest = fetched.manifest.ok_or(EpicError::Protocol)?;
+        if network_bytes != 0
             && let Some(key) = &fetched.cache_key
         {
             // This bounded atomic write remains under the installation lock;
@@ -203,10 +237,10 @@ impl Client {
         drop(fetched.bytes);
 
         let progress = transfer.clone();
-        let summary = self
-            .content
+        let file_count = manifest.files.len();
+        let summary = content
             .download(
-                Arc::clone(&manifest),
+                Arc::new(manifest),
                 &fetched.base_urls,
                 destination,
                 cancel,
@@ -221,58 +255,13 @@ impl Client {
             )
             .await?;
         cancel.check()?;
-        self.session.check().await?;
         debug_assert!(summary.reused_bytes <= summary.total_bytes);
-        debug_assert_eq!(summary.completed_files as usize, manifest.files.len());
+        debug_assert_eq!(summary.completed_files as usize, file_count);
         Ok(InstalledFiles {
-            receipt: Installation {
-                app_name: app_name.into(),
-                namespace: namespace.into(),
-                catalog_item_id: catalog_item_id.into(),
-                account_id,
-                directory: destination.to_string_lossy().into_owned(),
-                platform,
-                total_bytes: summary.total_bytes,
-                build_version: manifest.build_version.clone(),
-                launch_executable: manifest.launch_executable.clone(),
-                launch_command: manifest.launch_command.clone(),
-                deployment_id: fetched.deployment_id,
-                prerequisite: manifest.prerequisite.clone(),
-            },
+            receipt,
             total_bytes: summary.total_bytes,
             network_bytes: network_bytes.saturating_add(summary.downloaded_bytes),
             content_bytes: summary.content_bytes,
-        })
-    }
-
-    async fn prepare_download(
-        &self,
-        namespace: &str,
-        catalog_item_id: &str,
-        app_name: &str,
-        platform: Platform,
-        cache_directory: &Path,
-    ) -> Result<PreparedDownload, EpicError> {
-        let fetched = self
-            .with_access_token(|token| async move {
-                self.ensure_owned(&token, namespace, catalog_item_id, app_name)
-                    .await?;
-                details::fetch_manifest(
-                    &self.api,
-                    &token,
-                    namespace,
-                    catalog_item_id,
-                    app_name,
-                    platform,
-                    Some(cache_directory),
-                    |key| self.build_choice.take(key),
-                )
-                .await
-            })
-            .await?;
-        Ok(PreparedDownload {
-            fetched,
-            account_id: self.credentials().await?.account_id,
         })
     }
 }

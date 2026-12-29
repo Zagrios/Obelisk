@@ -40,22 +40,20 @@ final class GameActionTests: XCTestCase {
         try await eventually { installations.isLaunching }
 
         var session = GameSessionState.steam(appID: 620, phase: .preparing, observed: false)
-        session.runtimeInstall = RuntimeInstallState(component: .steamComponents, fraction: 0.25)
-        fixture.sessions.fake.show(session)
-        try await eventually { installations.selectedAction?.stepFraction() == 0.25 }
-        for action in try everyPlace(fixture) {
-            XCTAssertEqual(action.kind, .step(.runtime(.steamComponents)))
-            XCTAssertEqual(action.title, L10n.string("model.game.installingSteamComponents"))
-            XCTAssertEqual(action.stepFraction(), 0.25)
-        }
-
-        session.runtimeInstall = RuntimeInstallState(component: .voile, fraction: 0.5)
-        fixture.sessions.fake.show(session)
-        try await eventually { installations.selectedAction?.stepFraction() == 0.5 }
-        for action in try everyPlace(fixture) {
-            XCTAssertEqual(action.kind, .step(.runtime(.voile)))
-            XCTAssertEqual(action.title, L10n.string("model.game.installingVoile"))
-            XCTAssertEqual(action.stepFraction(), 0.5)
+        let downloads: [(RuntimeComponent, String, Double)] = [
+            (.steamComponents, "model.game.installingSteamComponents", 0.25),
+            (.voile, "model.game.installingVoile", 0.5),
+            (.eosOverlay, "model.game.installingEosOverlay", 0.75),
+        ]
+        for (component, message, fraction) in downloads {
+            session.runtimeInstall = RuntimeInstallState(component: component, fraction: fraction)
+            fixture.sessions.fake.show(session)
+            try await eventually { installations.selectedAction?.stepFraction() == fraction }
+            for action in try everyPlace(fixture) {
+                XCTAssertEqual(action.kind, .step(.runtime(component)))
+                XCTAssertEqual(action.title, L10n.string(message))
+                XCTAssertEqual(action.stepFraction(), fraction)
+            }
         }
 
         session.runtimeInstall = nil

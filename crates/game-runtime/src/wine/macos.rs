@@ -3,7 +3,7 @@
 //! the signed Wine bundle.
 use super::{
     Adapter, Additions, Config, Engine, Facts, Furnisher, Game, Graphics, Prerequisite, Program,
-    Programs, prerequisites,
+    Programs, overlay, prerequisites,
 };
 use crate::{
     launch::Error,
@@ -90,7 +90,7 @@ const ROSETTA: Facts = Facts {
             "CX_APPLEGPTK_LIBD3DSHARED_PATH",
             "D3DMETAL_FRAMEWORK_PATH",
             "WINEDLLPATH_PREPEND",
-            process::RULES,
+            super::PROCESS_RULES,
             process::AGILITY,
             process::EPIC_APP,
             process::EPIC_SIGNAL,
@@ -215,6 +215,17 @@ impl Adapter for MacWine {
             Some(logs) => Ok(crate::files::private_directory(logs)?),
             None => Err(Error::Storage),
         }
+    }
+
+    fn configure_overlay(
+        &self,
+        config: &Config,
+        home: &Path,
+        folder: Option<&Path>,
+    ) -> Result<(), Error> {
+        overlay::register(&config.prefix, folder, None, |args| {
+            reg(config, home, args, overlay::TIMEOUT)
+        })
     }
 
     fn target(
@@ -923,6 +934,38 @@ fn visual_cpp_installer(program: &Path) -> bool {
         .file_name()
         .map(|name| name.to_string_lossy().to_ascii_lowercase())
         .is_some_and(|name| name.starts_with("vc_redist") || name.starts_with("vcredist"))
+}
+
+/// Run reg.exe with the prefix's own Wine, bounding the wait for the
+/// registry to reach disk as well as the command itself.
+fn reg(
+    config: &Config,
+    home: &Path,
+    args: &[&str],
+    timeout: std::time::Duration,
+) -> Result<(), Error> {
+    let mut command = Command::new(wine(config));
+    command
+        .arg("reg")
+        .args(args)
+        .env_clear()
+        .envs(crate::native::environment(home))
+        .envs(environment(config));
+    let mut server = Command::new(config.runtime.join("bin/wineserver"));
+    server
+        .arg("-w")
+        .env_clear()
+        .env("WINEPREFIX", &config.prefix);
+    let result = super::run(command, timeout)?;
+    if result.is_none() || super::run(server, timeout)?.is_none() {
+        super::kill(config);
+        return Err(Error::Storage);
+    }
+    if result == Some(0) {
+        Ok(())
+    } else {
+        Err(Error::Storage)
+    }
 }
 
 /// Waits for, or stops, the Wine server of `prefix`. Neither starts a server,

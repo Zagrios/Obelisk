@@ -36,7 +36,7 @@ struct Rule {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
-enum Backend {
+pub(crate) enum Backend {
     WineD3D,
     Dxmt,
 }
@@ -81,17 +81,25 @@ impl Rule {
     }
 
     fn row(&self, rendering: Rendering) -> String {
-        let backend = match (rendering, self.graphics) {
-            (Rendering::PerProcess, Some(Backend::WineD3D)) => "wined3d",
-            (Rendering::PerProcess, Some(Backend::Dxmt)) => "dxmt",
-            _ => "",
+        let backend = match rendering {
+            Rendering::PerProcess => self.graphics,
+            Rendering::Compatibility => None,
         };
-        let path = suffix(&self.path_suffix);
-        format!("{path}\t{backend}\t{}", self.arguments.join(" "))
+        Processes::row(&self.path_suffix, backend, &self.arguments.join(" "))
     }
 }
 
 impl Processes {
+    /// Encode one rule for an image relative to its Windows drive or install folder.
+    pub(crate) fn row(image: &str, backend: Option<Backend>, arguments: &str) -> String {
+        let backend = match backend {
+            Some(Backend::WineD3D) => "wined3d",
+            Some(Backend::Dxmt) => "dxmt",
+            None => "",
+        };
+        format!("{}\t{backend}\t{arguments}", suffix(image))
+    }
+
     /// Resolve the rules once, before the launch settings go to the supervisor.
     /// Mach9 runs the Epic parent but lacks Wine's per-image overrides and
     /// Agility SDK loader. A profile requiring that loader stays disabled.
@@ -162,5 +170,38 @@ impl Processes {
 
     pub(crate) fn epic_updater(&self) -> Option<String> {
         self.epic_updater.as_deref().map(suffix)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compatibility_keeps_the_switches_and_empties_only_the_backend_column() {
+        let processes: Processes = serde_json::from_str(
+            r#"{"rules":[
+                {"path_suffix":"Vendor/Launcher.exe","graphics":"WineD3D"},
+                {"path_suffix":"Game.exe","graphics":"Dxmt","arguments":["-a","-b"]},
+                {"path_suffix":"Helper.exe","arguments":["--silent"]}
+            ]}"#,
+        )
+        .expect("valid process rules");
+        assert_eq!(
+            processes.table(Rendering::PerProcess).as_deref(),
+            Some(concat!(
+                "\\Vendor\\Launcher.exe\twined3d\t\n",
+                "\\Game.exe\tdxmt\t-a -b\n",
+                "\\Helper.exe\t\t--silent"
+            ))
+        );
+        assert_eq!(
+            processes.table(Rendering::Compatibility).as_deref(),
+            Some(concat!(
+                "\\Vendor\\Launcher.exe\t\t\n",
+                "\\Game.exe\t\t-a -b\n",
+                "\\Helper.exe\t\t--silent"
+            ))
+        );
     }
 }

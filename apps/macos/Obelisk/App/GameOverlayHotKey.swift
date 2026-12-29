@@ -13,6 +13,7 @@ struct OverlayShortcut: Equatable {
     let key: String
 
     static let shiftTab = OverlayShortcut(keyCode: UInt32(kVK_Tab), modifiers: UInt32(shiftKey), key: "⇥")
+    static let shiftF3 = OverlayShortcut(keyCode: UInt32(kVK_F3), modifiers: UInt32(shiftKey), key: "F3")
     private static let preference = "overlay.shortcut"
 
     /// The modifiers in the order macOS shows them: the event's flag, the

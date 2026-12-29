@@ -231,7 +231,11 @@ struct SettingsView: View {
         ObeliskRow(title: L10n.string("ui.settings.overlay")) {
             SymbolTile(name: "rectangle.on.rectangle", colors: TileColors.violet)
         } detail: {
-            Text(L10n.string("ui.settings.overlay_description", AppIdentity.name))
+            if model.overlay.shortcut == .shiftF3 {
+                Text(L10n.string("ui.settings.overlay_epic_shortcut_conflict"))
+            } else {
+                Text(L10n.string("ui.settings.overlay_description", AppIdentity.name))
+            }
         } accessory: {
             OverlayShortcutRecorder(shortcut: Bindable(model.overlay).shortcut)
         }

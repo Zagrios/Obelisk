@@ -15,6 +15,8 @@ use serde_json::{Value, json};
 use super::*;
 use crate::friends::Activity;
 
+mod overlay;
+
 struct Reply {
     path: String,
     status: u16,

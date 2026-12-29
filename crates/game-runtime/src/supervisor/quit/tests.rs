@@ -74,6 +74,7 @@ fn each_engine_scopes_the_sweep_to_the_game_and_spares_obelisk() {
     );
 
     let rosetta = wine::Config {
+        eos_overlay: None,
         runtime: "/lib/Voile/v1".into(),
         prefix: "/lib/Prefixes/Peak".into(),
         log: "/logs/wine-Peak.log".into(),
