@@ -28,6 +28,13 @@
       "graphics": "D3DMetal"
     },
     {
+      "name": "The Isle",
+      "note": "Its Evrima branch uses Easy Anti-Cheat with Linux support turned on and only renders with Direct3D 12 (Unreal Engine 5.6), which D3DMetal renders and DXMT does not. First launch compiles shaders for ~3-4 minutes on a black screen before TitleMap appears; subsequent launches load in seconds.",
+      "steam": 376210,
+      "engine": "Linux",
+      "graphics": "D3DMetal"
+    },
+    {
       "name": "Fall Guys",
       "note": "Easy Anti-Cheat, as Rocket League's, with its Linux support turned on. Unity renders it with Direct3D 11, through DXMT as Rocket League. Its publisher executable, RunFallGuys.exe, is a 32-bit .NET program that checks the Visual C++ runtimes and starts FallGuys_client.exe, a 32-bit EOS bootstrapper, and the engine's Wine only runs 64-bit programs: the game starts with the Easy Anti-Cheat bootstrapper those two would start, with the same arguments. Its sockets need Voile v26.3.0-16, whose Linux engine keeps their path MTU options, and its locked mouse the empty clip rectangle that release reads.",
       "epic": {
