@@ -24,6 +24,11 @@ struct ThermalSnapshot {
         return "thermal=\(state) low_power_mode=\(lowPowerMode) power=\(power)"
     }
 
+    /// macOS slows the Mac down: it runs hot, or in Low Power Mode.
+    var isStrained: Bool {
+        thermalState == .serious || thermalState == .critical || lowPowerMode
+    }
+
     static var current: ThermalSnapshot {
         ThermalSnapshot(thermalState: ProcessInfo.processInfo.thermalState,
                         lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
@@ -52,6 +57,9 @@ final class ThermalLog {
     private let heartbeat: Duration
     /// Notes the running game; there is one while a game runs.
     private var beating: Task<Void, Never>?
+    /// Whether a note while the last game ran found the Mac slowed down,
+    /// until that run is reported.
+    private var lastRunStrained = false
 
     /// A game that runs is noted every `heartbeat`, so that the last hour of
     /// the log a report carries says how the Mac was even if nothing changed.
@@ -78,7 +86,7 @@ final class ThermalLog {
     func follow(running: Bool) {
         guard running != (beating != nil) else { return }
         if running {
-            note("game started")
+            lastRunStrained = false
             let interval = heartbeat
             beating = Task { [weak self] in
                 while (try? await Task.sleep(for: interval)) != nil {
@@ -86,6 +94,7 @@ final class ThermalLog {
                     note("game running")
                 }
             }
+            note("game started")
         } else {
             beating?.cancel()
             beating = nil
@@ -93,7 +102,17 @@ final class ThermalLog {
         }
     }
 
+    /// Whether a note while the last game ran found the Mac slowed down,
+    /// told once, for the run that is reported: a run that ended before it was
+    /// seen running had no note.
+    func takeLastRunStrained() -> Bool {
+        defer { lastRunStrained = false }
+        return lastRunStrained
+    }
+
     private func note(_ event: String) {
-        write("\(event): \(snapshot().text)")
+        let now = snapshot()
+        if beating != nil, now.isStrained { lastRunStrained = true }
+        write("\(event): \(now.text)")
     }
 }

@@ -77,4 +77,39 @@ final class ThermalLogTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(lines.values.count, count, "a game that exited is no longer noted")
     }
+
+    func testARunIsStrainedWhenTheMacRanHotOrSavedPowerWhileTheGameRan() async throws {
+        let log = makeLog()
+        defer { withExtendedLifetime(log) {} }
+        log.start()
+        state = ThermalSnapshot(thermalState: .critical, lowPowerMode: false, onBattery: false)
+        center.post(name: ProcessInfo.thermalStateDidChangeNotification, object: nil)
+        try await eventually { lines.values.count == 2 }
+        XCTAssertFalse(log.takeLastRunStrained(), "no game ran")
+
+        state = ThermalSnapshot(thermalState: .nominal, lowPowerMode: false, onBattery: false)
+        log.follow(running: true)
+        log.follow(running: false)
+        XCTAssertFalse(log.takeLastRunStrained())
+
+        log.follow(running: true)
+        state = ThermalSnapshot(thermalState: .fair, lowPowerMode: true, onBattery: true)
+        center.post(name: .NSProcessInfoPowerStateDidChange, object: nil)
+        try await eventually { lines.values.count == 6 }
+        state = ThermalSnapshot(thermalState: .nominal, lowPowerMode: false, onBattery: false)
+        log.follow(running: false)
+        XCTAssertTrue(log.takeLastRunStrained(), "the run that ended")
+        // A short game reported without ever being seen running is not the
+        // last one's.
+        XCTAssertFalse(log.takeLastRunStrained())
+
+        // A run that was never reported leaves nothing to the next.
+        state = ThermalSnapshot(thermalState: .serious, lowPowerMode: false, onBattery: false)
+        log.follow(running: true)
+        log.follow(running: false)
+        state = ThermalSnapshot(thermalState: .nominal, lowPowerMode: false, onBattery: false)
+        log.follow(running: true)
+        log.follow(running: false)
+        XCTAssertFalse(log.takeLastRunStrained())
+    }
 }
