@@ -49,6 +49,7 @@ fn app(depots: Vec<DepotInfo>) -> AppInfo {
         free_to_download: false,
         branches: Vec::new(),
         os_list: vec!["windows".into(), "macos".into()],
+        extended_os_list: Vec::new(),
         launch_configs: vec![],
         cloud: None,
         tree: crate::kv::Kv::Object(Vec::new()),
@@ -121,6 +122,55 @@ fn a_selection_is_empty_unless_the_licenses_grant_a_depot_of_the_platform() {
     let neither = licenses([1], []);
     assert!(empty(&neither, Platform::Mac));
     assert!(empty(&neither, Platform::Windows));
+}
+
+#[test]
+fn a_platform_of_the_extended_list_is_selected_only_on_a_chosen_branch() {
+    let app = AppInfo {
+        os_list: vec!["windows".into()],
+        extended_os_list: vec!["macos".into()],
+        depots: vec![
+            depot(2, "windows", None, None),
+            depot(3, "macos", None, None),
+        ],
+        ..app(vec![])
+    };
+    let owned = licenses([1], [2, 3]);
+    assert!(!Selection::of(&app, &owned, Platform::Windows, "english").is_empty());
+    assert!(Selection::of(&app, &owned, Platform::Mac, "english").is_empty());
+    assert!(!Selection::on(&app, &owned, Platform::Mac, "english", Some("beta")).is_empty());
+    // A branch with only a stub Mac depot offers no Mac build.
+    let on_beta = |size: u64| {
+        let mut app = app.clone();
+        app.depots[1].branch_manifests.insert(
+            "beta".into(),
+            crate::cm::BranchManifest {
+                manifest_id: 10,
+                size_bytes: Some(size),
+            },
+        );
+        app
+    };
+    assert!(Selection::on(&on_beta(7), &owned, Platform::Mac, "english", Some("beta")).is_empty());
+    assert!(
+        !Selection::on(
+            &on_beta(260_252_697),
+            &owned,
+            Platform::Mac,
+            "english",
+            Some("beta")
+        )
+        .is_empty()
+    );
+    // A shared depot takes its manifest from its source app: not a stub here.
+    let mut shared = app;
+    let template = shared.depots[1].clone();
+    shared.depots[1] = DepotInfo {
+        shared_from_app: Some(99),
+        public_manifest: None,
+        ..template
+    };
+    assert!(!Selection::on(&shared, &owned, Platform::Mac, "english", Some("beta")).is_empty());
 }
 
 #[test]
@@ -200,6 +250,7 @@ fn selection_respects_platform_language_and_dlc_ownership() {
         free_to_download: false,
         branches: Vec::new(),
         os_list: vec!["windows".into(), "macos".into()],
+        extended_os_list: Vec::new(),
         launch_configs: vec![],
         cloud: None,
         tree: crate::kv::Kv::Object(Vec::new()),

@@ -893,6 +893,122 @@ mod game_page {
         assert_eq!(branches[1].branch.build_id, Some(20));
         assert_eq!(branches[1].branch.updated_at, Some(1_800));
     }
+
+    /// Garry's Mod (4000), from Steam's appinfo of 10 December 2026: its store
+    /// page names Windows and Linux, its extended list adds macOS, and its
+    /// `x86-64` beta is open. The page offers Windows alone; the sheet offers
+    /// the beta's Mac build, which a player must choose.
+    #[tokio::test]
+    async fn garrys_mods_x86_64_beta_is_offered_for_both_builds_on_its_branch() {
+        let gmod = AppSpec::new(4_000, "Garry's Mod")
+            .platforms("windows,linux")
+            .extended_platforms("macos,windows")
+            .launching("gmod.exe", "windows")
+            .launching("hl2.sh", "linux")
+            .launching("hl2_osx", "macos")
+            .depot(
+                depot(4_001)
+                    .manifest(5_543_352_901_394_791_871)
+                    .size(6_825_303_065)
+                    .on_branch("x86-64", 7_094_046_929_239_321_343, 6_779_594_295),
+            )
+            .depot(
+                windows_depot(4_002)
+                    .manifest(7_548_564_378_877_286_248)
+                    .size(505_205_698)
+                    .on_branch("x86-64", 6_042_508_867_462_708_229, 503_792_582),
+            )
+            .depot(
+                mac_depot(4_004)
+                    .manifest(5_143_526_130_592_293_759)
+                    .size(160_071_162)
+                    .on_branch("x86-64", 3_581_013_300_882_680_377, 260_252_697),
+            )
+            .branch("public", 27_128_702, 1_796_337_110)
+            .branch("x86-64", 27_328_213, 1_797_023_929);
+        let world = World::new(
+            vec![gmod],
+            vec![PackageSpec::new(17, &[4_000], &[4_001, 4_002, 4_004])],
+        );
+        let (client, mut steam) = Steam::account(world).await;
+        let branches = steam.during(client.branches(4_000, ENGLISH)).await.unwrap();
+        let beta = branches
+            .iter()
+            .find(|offered| offered.branch.name == "x86-64")
+            .expect("the open x86-64 branch");
+        assert_eq!(beta.branch.build_id, Some(27_328_213));
+        assert_eq!(beta.windows_bytes, Some(6_779_594_295 + 503_792_582));
+        assert_eq!(beta.macos_bytes, Some(6_779_594_295 + 260_252_697));
+        // The public page keeps the page's platforms: Windows alone. The
+        // beta offers its Mac build, which its player chooses.
+        let public = branches
+            .iter()
+            .find(|offered| offered.branch.is_public())
+            .expect("the public branch");
+        assert_eq!(public.macos_bytes, None);
+        assert_eq!(public.windows_bytes, Some(6_825_303_065 + 505_205_698));
+        let details = steam.during(client.details(4_000, ENGLISH)).await.unwrap();
+        assert_eq!(details.platform, Some(Platform::Windows));
+        assert!(!details.both_builds);
+        assert_eq!(details.macos_bytes, 0);
+    }
+
+    /// Counter-Strike 2 (730), from the same cache: its page names Windows
+    /// and Linux, its extended list adds macOS, and its public Mac depots
+    /// hold stubs. Only its `csgo_legacy` branch has the Mac build: its patch
+    /// branches hold a 7-byte Mac stub and offer no Mac build.
+    #[tokio::test]
+    async fn counter_strikes_stub_mac_build_is_offered_only_on_its_legacy_branch() {
+        let cs2 = AppSpec::new(730, "Counter-Strike 2")
+            .platforms("windows,linux")
+            .extended_platforms("macos,windows")
+            .launching("game/bin/win64/cs2.exe", "windows")
+            .launching("game/cs2.sh", "linux")
+            .launching("game/cs2.sh", "macos")
+            .depot(
+                windows_depot(732)
+                    .manifest(8_558_600_035_293_116_888)
+                    .size(8),
+            )
+            .depot(
+                mac_depot(733)
+                    .manifest(5_625_958_560_970_086_087)
+                    .size(8)
+                    .on_branch("csgo_legacy", 7_818_492_753_742_006_607, 276_643_099)
+                    .on_branch("1.40.8.8", 1_589_531_587_714_900_852, 7),
+            )
+            .branch("public", 27_215_354, 1_796_684_159)
+            .branch("csgo_legacy", 12_426_195, 1_697_161_396)
+            .branch("1.40.8.8", 11_894_281, 1_698_000_000);
+        let world = World::new(vec![cs2], vec![PackageSpec::new(18, &[730], &[732, 733])]);
+        let (client, mut steam) = Steam::account(world).await;
+        // The public page does not offer the 8-byte Mac stub.
+        let details = steam.during(client.details(730, ENGLISH)).await.unwrap();
+        assert_eq!(details.platform, Some(Platform::Windows));
+        assert!(!details.both_builds);
+        assert_eq!(details.macos_bytes, 0);
+        // Only the legacy branch holds the Mac build, so the sheet offers it
+        // there and keeps the patch branch to Windows.
+        let branches = steam.during(client.branches(730, ENGLISH)).await.unwrap();
+        let listed: Vec<_> = branches
+            .iter()
+            .map(|offered| {
+                (
+                    offered.branch.name.as_str(),
+                    offered.windows_bytes,
+                    offered.macos_bytes,
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("public", Some(8), None),
+                ("1.40.8.8", Some(8), None),
+                ("csgo_legacy", Some(8), Some(276_643_099)),
+            ]
+        );
+    }
 }
 
 mod mac_pick {
@@ -985,7 +1101,7 @@ mod mac_pick {
     }
 
     #[tokio::test]
-    async fn a_mac_build_whose_program_holds_no_arm64_slice_gives_way_to_the_windows_build_which_the_page_then_shows()
+    async fn an_intel_mac_build_runs_under_rosetta_but_the_windows_build_is_picked_and_the_page_shows_it()
      {
         let depots = game_depots(INTEL);
         let [_, mac, shared] = &depots;
@@ -997,13 +1113,15 @@ mod mac_pick {
             .during(client.platform(GAME, ENGLISH, None, None))
             .await;
         assert_eq!(platform.unwrap(), Platform::Windows);
-        // The program told: its library is not read.
+        // The program and its library share only the Intel slice: the build
+        // runs under Rosetta, but the Windows build is picked by default.
         assert_eq!(
             requests(&cdn),
             [
                 mac.manifest_path(),
                 shared.manifest_path(),
                 mac.first_chunk_path(PROGRAM),
+                mac.first_chunk_path(LIBRARY),
             ]
         );
         let details = steam.during(client.details(GAME, ENGLISH)).await.unwrap();
@@ -1015,11 +1133,27 @@ mod mac_pick {
             .await;
         assert_eq!(again.unwrap(), Platform::Windows);
         assert!(steam.requests().is_empty());
-        assert_eq!(requests(&cdn).len(), 3);
+        assert_eq!(requests(&cdn).len(), 4);
+    }
+
+    /// A branch can serve a Mac build the game's store page does not name,
+    /// as Garry's Mod's `x86-64` does: a player who chose the Mac build of
+    /// that branch installs it under Rosetta.
+    #[tokio::test]
+    async fn a_chosen_mac_build_of_a_branch_runs_under_rosetta() {
+        let cdn = holding(&[
+            Held::program(102, 1002, GAME, INTEL),
+            Held::data(103, 2003, GAME),
+        ]);
+        let (client, mut steam) = account_served_by(&cdn).await;
+        let platform = steam
+            .during(client.platform(GAME, ENGLISH, Some(Platform::Mac), Some("beta")))
+            .await;
+        assert_eq!(platform.unwrap(), Platform::Mac);
     }
 
     #[tokio::test]
-    async fn a_mac_only_game_whose_program_holds_no_arm64_slice_has_no_pick() {
+    async fn a_mac_only_game_whose_program_holds_only_an_intel_slice_runs_under_rosetta() {
         let cdn = holding(&[
             Held::program(1401, 14_001, THREE_DEPOTS, INTEL),
             Held::data(1402, 14_002, THREE_DEPOTS),
@@ -1029,10 +1163,7 @@ mod mac_pick {
         let platform = steam
             .during(client.platform(THREE_DEPOTS, ENGLISH, None, None))
             .await;
-        assert_eq!(
-            message(platform.unwrap_err()),
-            "backend.install.macBuildNotNative"
-        );
+        assert_eq!(platform.unwrap(), Platform::Mac);
     }
 
     #[tokio::test]

@@ -8,8 +8,24 @@ struct SteamGameDetailView: View {
     private var installations: SteamInstallations { model.installations }
 
     private var estimatedBytes: UInt64 {
-        let platform = installations.selectedBuildChoice?.chosen ?? model.platform
-        return platform == .mac ? model.details?.macosBytes ?? 0 : model.details?.windowsBytes ?? 0
+        let selection = installations.shownSelection()
+        let platform = selection?.platform ?? model.platform
+        return Self.estimatedBytes(for: selection, platform: platform, details: model.details)
+    }
+
+    /// What the page's version weighs on `platform`: what the storefront told
+    /// of that version's build; a non-current version never falls back to the
+    /// current version's details.
+    static func estimatedBytes(for selection: InstallationSelection<SteamGames>?,
+                               platform: GamePlatform,
+                               details: SteamGameDetails?) -> UInt64 {
+        if let version = selection?.version {
+            if let bytes = selection?.versionBytes[version]?[platform], bytes > 0 {
+                return bytes
+            }
+            if !version.isCurrent { return 0 }
+        }
+        return platform == .mac ? details?.macosBytes ?? 0 : details?.windowsBytes ?? 0
     }
 
     private static var newsColumns: [GridItem] {

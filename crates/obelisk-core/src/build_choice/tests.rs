@@ -45,18 +45,26 @@ impl From<Unavailable> for FakeError {
     }
 }
 
-/// A program for Apple silicon, then one for Intel, as their first bytes
-/// tell.
+/// A program for Apple silicon, one for Intel, then a 32-bit one, as their
+/// first bytes tell.
 const ARM64: [u8; 8] = [0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01];
 const INTEL: [u8; 8] = [0xcf, 0xfa, 0xed, 0xfe, 0x07, 0x00, 0x00, 0x01];
+const I386: [u8; 8] = [0xce, 0xfa, 0xed, 0xfe, 0x07, 0x00, 0x00, 0x00];
+
+/// What reading the Mac build's program finds, and what its download keeps.
+#[derive(Clone, Copy, Debug)]
+enum Program {
+    Native(&'static str),
+    Rosetta(&'static str),
+    Unsupported,
+}
 
 /// A game whose storefront answers as scripted, and logs what it was asked.
 struct FakeGame {
     offered: (Option<&'static str>, Option<&'static str>),
     key: Result<Option<u8>, ()>,
-    /// What reading the Mac build's program gives: one for Apple silicon,
-    /// with what the build keeps, `None` for one for Intel, or a failure.
-    program: Result<Option<&'static str>, FakeError>,
+    /// What reading the Mac build's program gives, or a failure.
+    program: Result<Program, FakeError>,
     /// Holds `inspect` until notified.
     gate: Option<Arc<Notify>>,
     /// Stops the pick as `inspect` answers.
@@ -69,7 +77,7 @@ impl FakeGame {
         Self {
             offered: (mac, windows),
             key: Ok(Some(1)),
-            program: Ok(Some("read")),
+            program: Ok(Program::Native("read")),
             gate: None,
             stopped: None,
             log: Mutex::new(Vec::new()),
@@ -79,15 +87,25 @@ impl FakeGame {
     fn native(key: u8, kept: &'static str) -> Self {
         Self {
             key: Ok(Some(key)),
-            program: Ok(Some(kept)),
+            program: Ok(Program::Native(kept)),
             ..Self::new(Some("mac"), Some("windows"))
         }
     }
 
-    fn not_native(key: u8) -> Self {
+    /// A Mac build that runs only through Rosetta.
+    fn rosetta(key: u8) -> Self {
         Self {
             key: Ok(Some(key)),
-            program: Ok(None),
+            program: Ok(Program::Rosetta("read")),
+            ..Self::new(Some("mac"), Some("windows"))
+        }
+    }
+
+    /// A Mac build that holds no slice this Mac runs, such as a 32-bit one.
+    fn unsupported(key: u8) -> Self {
+        Self {
+            key: Ok(Some(key)),
+            program: Ok(Program::Unsupported),
             ..Self::new(Some("mac"), Some("windows"))
         }
     }
@@ -146,14 +164,20 @@ impl GameBuilds for FakeGame {
             executable: "Game",
             libraries: &[],
         };
-        let read = |(), _| async {
-            self.program.map(|kept| match kept {
-                Some(_) => ARM64.to_vec(),
-                None => INTEL.to_vec(),
-            })
+        let program = self.program;
+        let read = |(), _| async move {
+            match program {
+                Ok(Program::Native(_)) => Ok(ARM64.to_vec()),
+                Ok(Program::Rosetta(_)) => Ok(INTEL.to_vec()),
+                Ok(Program::Unsupported) => Ok(I386.to_vec()),
+                Err(error) => Err(error),
+            }
         };
         let verdict = Verdict::of(&listing, launch, read).await?;
-        Ok(verdict.keeping(|| self.program.unwrap().unwrap()))
+        Ok(verdict.keeping(|| match program {
+            Ok(Program::Native(kept) | Program::Rosetta(kept)) => kept,
+            _ => "read",
+        }))
     }
 
     fn is_refusal(failure: &FakeError) -> bool {
@@ -176,7 +200,7 @@ async fn shown(choice: &Choice, game: &FakeGame) -> Option<(Platform, &'static s
 async fn judge(choice: &Choice, native: bool) {
     let game = match native {
         true => FakeGame::native(1, "one"),
-        false => FakeGame::not_native(1),
+        false => FakeGame::rosetta(1),
     };
     pick(choice, &game).await.unwrap();
 }
@@ -186,7 +210,7 @@ async fn judge(choice: &Choice, native: bool) {
 async fn reads(choice: &Choice, key: u8, native: bool) -> bool {
     let game = match native {
         true => FakeGame::native(key, "again"),
-        false => FakeGame::not_native(key),
+        false => FakeGame::rosetta(key),
     };
     pick(choice, &game).await.unwrap();
     game.asked("inspect") == 1
@@ -195,9 +219,10 @@ async fn reads(choice: &Choice, key: u8, native: bool) -> bool {
 const MAC: Option<&str> = Some("mac");
 const WINDOWS: Option<&str> = Some("windows");
 /// A Mac build whose program is for Apple silicon, and what reading it
-/// keeps; then one whose program is for Intel.
-const NATIVE: Option<&str> = Some("read");
-const NOT_NATIVE: Option<&str> = None;
+/// keeps; then one whose program is for Intel, then a 32-bit one.
+const NATIVE: Program = Program::Native("read");
+const NOT_NATIVE: Program = Program::Rosetta("read");
+const UNSUPPORTED: Program = Program::Unsupported;
 
 #[tokio::test]
 async fn a_download_installs_the_mac_build_when_its_game_runs_natively_else_the_windows_build() {
@@ -211,7 +236,8 @@ async fn a_download_installs_the_mac_build_when_its_game_runs_natively_else_the_
         (MAC, None, NATIVE, Ok(Mac), true),
         (MAC, WINDOWS, NATIVE, Ok(Mac), true),
         (MAC, WINDOWS, NOT_NATIVE, Ok(Windows), true),
-        (MAC, None, NOT_NATIVE, not_native, true),
+        (MAC, None, NOT_NATIVE, Ok(Mac), true),
+        (MAC, None, UNSUPPORTED, not_native, true),
     ];
     for (mac, windows, program, expected, inspected) in cases {
         let game = FakeGame {
@@ -238,7 +264,8 @@ async fn a_build_its_player_chose_is_installed_or_refused_never_swapped_for_the_
         (Windows, MAC, WINDOWS, NATIVE, Ok(Windows), false),
         (Windows, MAC, None, NATIVE, no_build, false),
         (Mac, MAC, WINDOWS, NATIVE, Ok(Mac), true),
-        (Mac, MAC, WINDOWS, NOT_NATIVE, refused, true),
+        (Mac, MAC, WINDOWS, NOT_NATIVE, Ok(Mac), true),
+        (Mac, MAC, WINDOWS, UNSUPPORTED, refused, true),
         (Mac, None, WINDOWS, NATIVE, no_build, false),
     ];
     for (chosen, mac, windows, program, expected, inspected) in cases {
@@ -258,7 +285,7 @@ async fn a_build_its_player_chose_is_installed_or_refused_never_swapped_for_the_
     // A refused Mac build keeps its verdict, as a pick of it does: the page
     // then shows the Windows build.
     let choice = Choice::default();
-    let game = FakeGame::not_native(1);
+    let game = FakeGame::unsupported(1);
     let picked = choice
         .pick(async |pick| pick.of_choice(&game, Some(Mac)).await)
         .await;
@@ -304,7 +331,7 @@ async fn a_page_shows_the_mac_build_until_a_pick_found_its_game_is_not_native() 
 #[tokio::test]
 async fn a_mac_build_is_read_once_per_key() {
     let choice = Choice::default();
-    let first = FakeGame::not_native(1);
+    let first = FakeGame::rosetta(1);
     assert_eq!(pick(&choice, &first).await, Ok(Platform::Windows));
     assert_eq!(pick(&choice, &first).await, Ok(Platform::Windows));
     assert_eq!(first.asked("inspect"), 1, "the verdict of key 1 is kept");
@@ -317,7 +344,7 @@ async fn a_mac_build_is_read_once_per_key() {
     // A build without a key is read each time and changes nothing kept.
     let unkeyed = FakeGame {
         key: Ok(None),
-        ..FakeGame::not_native(0)
+        ..FakeGame::rosetta(0)
     };
     assert_eq!(pick(&choice, &unkeyed).await, Ok(Platform::Windows));
     assert_eq!(pick(&choice, &unkeyed).await, Ok(Platform::Windows));
@@ -328,16 +355,16 @@ async fn a_mac_build_is_read_once_per_key() {
     // A failed key or read remembers nothing.
     let failing_key = FakeGame {
         key: Err(()),
-        ..FakeGame::not_native(3)
+        ..FakeGame::rosetta(3)
     };
     assert_eq!(pick(&choice, &failing_key).await, Err(FakeError::Failed));
     assert_eq!(failing_key.asked("inspect"), 0);
     let failing_read = FakeGame {
         program: Err(FakeError::Failed),
-        ..FakeGame::not_native(3)
+        ..FakeGame::rosetta(3)
     };
     assert_eq!(pick(&choice, &failing_read).await, Err(FakeError::Failed));
-    let read_again = FakeGame::not_native(3);
+    let read_again = FakeGame::rosetta(3);
     assert_eq!(pick(&choice, &read_again).await, Ok(Platform::Windows));
     assert_eq!(
         read_again.asked("inspect"),
@@ -390,7 +417,7 @@ async fn a_native_pick_hands_what_it_read_to_that_build_s_download_once() {
         Ok(Platform::Mac)
     );
     assert_eq!(
-        pick(&choice, &FakeGame::not_native(6)).await,
+        pick(&choice, &FakeGame::rosetta(6)).await,
         Ok(Platform::Windows)
     );
     assert_eq!(choice.take(&5), None);
@@ -474,7 +501,7 @@ async fn a_refusal_answered_as_the_pick_is_stopped_ends_cancelled() {
 }
 
 #[tokio::test]
-async fn a_build_keeps_what_its_download_starts_from_only_when_its_game_runs_natively() {
+async fn a_build_keeps_what_its_download_starts_from_when_its_game_runs_at_all() {
     let mut listing = Listing::default();
     listing.file("Game.app/Contents/MacOS/Game", ARM64, ARM64.len() as u64);
     listing.file("Game.app/Contents/Frameworks/libapi.dylib", INTEL, 8);
@@ -485,12 +512,42 @@ async fn a_build_keeps_what_its_download_starts_from_only_when_its_game_runs_nat
     };
     let alone = Verdict::of(&listing, launch(&[]), read).await.unwrap();
     assert_eq!(alone.keeping(|| "kept").into_kept(), Some("kept"));
-    // The library a launch pairs with the program must run natively too.
+    // An arm64 program beside an Intel library shares no slice.
     let paired = Verdict::of(&listing, launch(&["libapi.dylib"]), read)
         .await
         .unwrap();
+    let kept = paired.keeping(|| -> &str { panic!("nothing is kept of a build that cannot run") });
+    assert_eq!(kept.into_kept(), None);
+    // An Intel program and library share one: the build runs through
+    // Rosetta, and its download keeps what it read.
+    let mut intel = Listing::default();
+    intel.file("Game", INTEL, INTEL.len() as u64);
+    let rosetta = Verdict::of(
+        &intel,
+        Launch {
+            executable: "Game",
+            libraries: &[],
+        },
+        read,
+    )
+    .await
+    .unwrap();
+    assert_eq!(rosetta.keeping(|| "kept").into_kept(), Some("kept"));
+    // A 32-bit program runs nowhere.
+    let mut intel = Listing::default();
+    intel.file("Game", I386, I386.len() as u64);
+    let unsupported = Verdict::of(
+        &intel,
+        Launch {
+            executable: "Game",
+            libraries: &[],
+        },
+        read,
+    )
+    .await
+    .unwrap();
     let kept =
-        paired.keeping(|| -> &str { panic!("nothing is kept of a build that is not picked") });
+        unsupported.keeping(|| -> &str { panic!("nothing is kept of a build that cannot run") });
     assert_eq!(kept.into_kept(), None);
     assert_eq!(Inspection::<&str>::no_program().into_kept(), None);
 
@@ -506,7 +563,7 @@ async fn cancel_stops_a_pick_and_forgets_what_it_read() {
     choice.cancel();
 
     assert_eq!(
-        pick(&choice, &FakeGame::not_native(1)).await,
+        pick(&choice, &FakeGame::rosetta(1)).await,
         Ok(Platform::Windows)
     );
     assert_eq!(

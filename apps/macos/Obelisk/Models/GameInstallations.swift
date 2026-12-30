@@ -5,6 +5,10 @@ import OSLog
 /// What a bug report's log shows of a failed installation action.
 private let installationFailures = Logger(subsystem: AppIdentity.storageIdentifier, category: "Installations")
 
+/// The key of a Transfer whose Mac build the storefront refused: the page then
+/// goes back to the build its storefront picks.
+private let macBuildUnavailable = "backend.install.macBuildUnavailable"
+
 /// What a storefront adds to its installation actions.
 protocol InstallationStorefront: GameStorefront {
     /// A failed answer, as the storefront's models describe errors.
@@ -95,6 +99,9 @@ struct InstallationSelection<Store: InstallationStorefront> {
     let offer: GameOffer?
     /// Whether the storefront offers the account both builds.
     var bothBuilds = false
+    /// What each version loaded from the storefront offers, by build, where
+    /// a branch of the game offers builds its public version does not.
+    var versionBytes: [GameVersion: [GamePlatform: UInt64]] = [:]
     /// Whether `platform` is the build its player chose on the game's page:
     /// the game's other build then never stands in for it.
     var choosesBuild = false
@@ -508,7 +515,14 @@ final class GameInstallations<Store: InstallationStorefront> {
             warning = snapshot.warning
             if let warning { port?.warn(L10n.string(warning.key)) }
         }
-        if let failed { port?.transferFailed(failed) }
+        if let failed {
+            // A Mac build the pick refused leaves no choice to keep: the page
+            // shows the Windows build its storefront then picks.
+            if chosenBuild?.game == failed, snapshot.transfer?.message == macBuildUnavailable {
+                chosenBuild = nil
+            }
+            port?.transferFailed(failed)
+        }
     }
 
     private static func failure(_ report: InstallationReport) -> Error {
@@ -603,13 +617,14 @@ final class GameInstallations<Store: InstallationStorefront> {
     /// it has both.
     func shownSelection() -> InstallationSelection<Store>? {
         guard var shown = selection() else { return nil }
-        if let choice = buildChoice(of: shown) {
+        var version = shownVersion(of: shown.game, platform: shown.platform)
+        if let choice = buildChoice(of: shown, version: version) {
             shown.platform = choice.chosen
             shown.choosesBuild = true
             shown.installsChosenBuild = chosenBuild?.game == shown.game || !choice.installed.isEmpty
                 || incompleteReceipts.contains { $0.gameID == shown.game }
         }
-        let version = shownVersion(of: shown.game, platform: shown.platform)
+        version = shownVersion(of: shown.game, platform: shown.platform)
         shown.version = version
         // Another version installs the build the page shows, as a game's
         // other build does.
@@ -629,11 +644,14 @@ final class GameInstallations<Store: InstallationStorefront> {
         }
         if let chosen = chosenVersion, chosen.game == game, chosen.platform == platform { return chosen.version }
         let own = receipts(of: game, platform: platform)
-        if let id = lastPlayedInstallation(of: game), let played = own.first(where: { $0.id == id }) {
+        // An installed branch on another build still shows on the page, so
+        // its build switch stays reachable when the page opens again.
+        let installed = own.isEmpty ? receipts.filter { $0.gameID == game } : own
+        if let id = lastPlayedInstallation(of: game), let played = installed.first(where: { $0.id == id }) {
             return played.version
         }
-        if own.contains(where: \.version.isCurrent) { return GameVersion() }
-        if let installed = own.first { return installed.version }
+        if installed.contains(where: \.version.isCurrent) { return GameVersion() }
+        if let first = installed.first { return first.version }
         let stopped = incompleteReceipts.filter { $0.gameID == game && $0.platform == platform }
         if !stopped.contains(where: \.version.isCurrent), let stopped = stopped.first { return stopped.version }
         return GameVersion()
@@ -704,8 +722,9 @@ final class GameInstallations<Store: InstallationStorefront> {
     /// Only the exact version behind each menu item counts as installed.
     /// Another branch must neither hide the chevron nor mark this build as installed.
     var downloadBuildChoice: GameBuildChoice? {
-        guard let selection = selection(), activeTransferGame != selection.game,
-              let choice = buildChoice(of: selection) else { return nil }
+        guard let selection = selection(), activeTransferGame != selection.game else { return nil }
+        let version = shownVersion(of: selection.game, platform: selection.platform)
+        guard let choice = buildChoice(of: selection, version: version) else { return nil }
         let installed = choice.installed.filter { platform in
             let version = shownVersion(of: selection.game, platform: platform)
             return receipts(of: selection.game, platform: platform).contains { $0.version == version }
@@ -715,22 +734,29 @@ final class GameInstallations<Store: InstallationStorefront> {
     }
 
     /// The builds the player chooses between on the page of the game on
-    /// screen; nil for a game with one build, and for one whose storefront
-    /// already shows the Windows build because its Mac build does not run
-    /// natively.
+    /// screen; nil for a game with one build. The choice stays visible while
+    /// both builds are installed, the storefront offers both, or the version
+    /// on screen offers both, even when the page shows the Windows build
+    /// because its Mac build does not run natively or its pick refused it.
     var selectedBuildChoice: GameBuildChoice? {
-        guard let selection = selection(), var choice = buildChoice(of: selection) else { return nil }
+        guard let selection = selection() else { return nil }
+        let version = shownVersion(of: selection.game, platform: selection.platform)
+        guard var choice = buildChoice(of: selection, version: version) else { return nil }
         choice.isLocked = activeTransferGame == selection.game
         return choice
     }
 
-    private func buildChoice(of selection: InstallationSelection<Store>) -> GameBuildChoice? {
+    private func buildChoice(of selection: InstallationSelection<Store>, version: GameVersion) -> GameBuildChoice? {
         let own = receipts.filter { $0.gameID == selection.game }
         let installed = Set(own.map(\.platform))
-        // Both installed, or both offered while the storefront shows its Mac
-        // build, or the Windows build beside an installed Mac build.
-        let choosable = installed.count == 2
-            || (selection.bothBuilds && (selection.platform == .mac || installed.contains(.mac)))
+        // A branch the sheet lists can offer both builds where the public
+        // version offers one, as Garry's Mod's `x86-64` beta does.
+        let branchBuilds = selection.versionBytes[version]
+        let branchOffersBoth = branchBuilds?[.mac] != nil && branchBuilds?[.windows] != nil
+        // Both installed, or both offered: a Mac build that holds only an
+        // Intel slice installs when its player chooses it, and starts under
+        // Rosetta.
+        let choosable = installed.count == 2 || selection.bothBuilds || branchOffersBoth
         guard choosable else { return nil }
         return GameBuildChoice(chosen: shownBuild(of: selection, own: own), installed: installed)
     }

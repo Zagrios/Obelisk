@@ -78,6 +78,12 @@ impl Harness for GogHarness {
         // The Rosetta helper app sits beside `SteamNative`, in the test directory.
         let helper = directory.join("SteamNative/obelisk-steam-host");
         write_helper(&helper, directory, &script);
+        if script.intel {
+            let probe = directory.join("Obelisk Rosetta.app/Contents/MacOS/ObeliskRosetta");
+            fs::create_dir_all(probe.parent().unwrap()).unwrap();
+            fs::write(&probe, "#!/bin/sh\nexit 0\n").unwrap();
+            fs::set_permissions(&probe, fs::Permissions::from_mode(0o700)).unwrap();
+        }
         storage::send(
             pipe,
             &serde_json::json!({
@@ -149,25 +155,18 @@ fn a_running_gog_game_shows_no_cloud_until_its_session_ends_and_publishes_no_pre
 }
 
 #[test]
-fn an_intel_gog_mac_build_never_runs_and_its_session_fails_with_the_launch_key() {
+fn an_intel_gog_mac_build_runs_through_rosetta() {
     let run = launch::<GogHarness>(Script {
         intel: true,
         ..script(QUICK)
     });
 
-    let failed = run.until(Record::finished);
+    let finished = run.until(Record::finished);
 
-    assert_eq!(failed.phase, Phase::Failed);
-    assert_eq!(
-        failed.error.as_deref(),
-        Some("backend.runtime.macBuildNotNative")
-    );
-    assert_eq!(
-        failed.failure_reason(),
-        Some(crate::supervisor::FailureReason::Failed)
-    );
-    assert!(!install(&run.directory).join("ran").exists());
-    assert_eq!(failed.cloud.phase, crate::cloud::Phase::Unsupported);
+    assert_eq!(finished.phase, Phase::Finished);
+    assert!(finished.failure_reason().is_none());
+    assert!(install(&run.directory).join("ran").exists());
+    assert_eq!(finished.cloud.phase, crate::cloud::Phase::Unsupported);
 }
 
 #[test]

@@ -81,7 +81,7 @@ impl<'a> Selection<'a> {
             depots,
             branch,
         };
-        if !supports_platform(&app.os_list, platform) {
+        if !app.serves(platform, branch) {
             return selected(Vec::new());
         }
         let eligible: Vec<_> = app
