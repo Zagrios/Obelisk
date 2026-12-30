@@ -1,0 +1,275 @@
+diff --git a/apps/macos/Obelisk/Models/VRModel.swift b/apps/macos/Obelisk/Models/VRModel.swift
+index c200f8d..e97a206 100644
+--- a/apps/macos/Obelisk/Models/VRModel.swift
++++ b/apps/macos/Obelisk/Models/VRModel.swift
+@@ -2623,7 +2623,7 @@ final class VRModel {
+         return cleaned.localizedCaseInsensitiveContains("meta") ? cleaned : "Meta \(cleaned)"
+     }
+ 
+-    nonisolated private static func parseADBDevices(_ output: String) -> [(serial: String, model: String, transport: VRminTransport, isQuest: Bool)] {
++    nonisolated static func parseADBDevices(_ output: String) -> [(serial: String, model: String, transport: VRminTransport, isQuest: Bool)] {
+         var out: [(serial: String, model: String, transport: VRminTransport, isQuest: Bool)] = []
+         for rawLine in output.components(separatedBy: .newlines) {
+             let line = rawLine.trimmingCharacters(in: .whitespaces)
+@@ -2634,10 +2634,16 @@ final class VRModel {
+             let isWiFi = serial.contains(":") || serial.contains("_adb-tls-")
+             let rawModel = tokens.first(where: { $0.hasPrefix("model:") })
+                 .map { String($0.dropFirst("model:".count)) } ?? ""
+-            let lower = line.lowercased()
+-            let isQuest = lower.contains("quest") || lower.contains("oculus") || lower.contains("seacliff")
+-                || lower.contains("eureka") || lower.contains("hollywood") || lower.contains("panther")
+-            out.append((serial, prettyModelName(rawModel), isWiFi ? .wifiADB : .usb, isQuest))
++            // Never infer permission to change USB functions from a serial number.
++            let isQuest = tokens.dropFirst(2).contains { token in
++                let fields = token.lowercased().split(separator: ":", maxSplits: 1)
++                guard fields.count == 2, ["model", "product", "device"].contains(String(fields[0])) else { return false }
++                let value = String(fields[1])
++                return value.contains("quest") || value.contains("oculus")
++                    || ["seacliff", "eureka", "hollywood", "panther"].contains(value)
++            }
++            let model = isQuest ? prettyModelName(rawModel) : rawModel.replacingOccurrences(of: "_", with: " ")
++            out.append((serial, model, isWiFi ? .wifiADB : .usb, isQuest))
+         }
+         return out
+     }
+@@ -2715,7 +2721,7 @@ final class VRModel {
+                     detectedWiFiIP = String(candidate)
+                 }
+             }
+-            if autoFixUsbNcm {
++            if autoFixUsbNcm && chosen.isQuest {
+                 usbNcmFixedFrom = ensureUsbNcm(adbPath: adbPath, serial: chosen.serial)
+             }
+         }
+diff --git a/apps/macos/ObeliskTests/VRControlsTests.swift b/apps/macos/ObeliskTests/VRControlsTests.swift
+index adbf48e..139ed28 100644
+--- a/apps/macos/ObeliskTests/VRControlsTests.swift
++++ b/apps/macos/ObeliskTests/VRControlsTests.swift
+@@ -2,6 +2,17 @@ import XCTest
+ @testable import Obelisk
+ 
+ final class VRControlsTests: XCTestCase {
++    func testADBQuestDetectionForUSBRecovery() {
++        let devices = VRModel.parseADBDevices("""
++        List of devices attached
++        quest-in-serial device usb:3-2 product:sparrow model:A9210 device:sparrow
++        headset device usb:1-1 product:eureka model:Quest_3 device:eureka
++        other unauthorized usb:1-2
++        """)
++        XCTAssertEqual(devices.map { $0.isQuest }, [false, true])
++        XCTAssertEqual(devices.map { $0.model }, ["A9210", "Meta Quest 3"])
++    }
++
+     @MainActor
+     func testOverlayAndDragDefaultsAndSavedBindings() throws {
+         let name = "com.zagrios.obelisk.tests.vr-controls.\(UUID().uuidString)"
+diff --git a/crates/alvr-bridge/src/main.rs b/crates/alvr-bridge/src/main.rs
+index 1e7054a..f39134c 100644
+--- a/crates/alvr-bridge/src/main.rs
++++ b/crates/alvr-bridge/src/main.rs
+@@ -24,9 +24,9 @@ use alvr_common::{
+ };
+ use alvr_packets::{
+     decode_video_streaming_capabilities, encode_stream_config, ButtonEntry, ButtonValue,
+-    ClientConnectionResult, ClientControlPacket, DecoderInitializationConfig, FaceData,
++    ClientConnectionResult, ClientControlPacket, ClientStatistics, DecoderInitializationConfig, FaceData,
+     NegotiatedStreamingConfig, ServerControlPacket, Tracking, VideoPacketHeader,
+-    ViewsConfig, AUDIO, TRACKING, VIDEO,
++    ViewsConfig, AUDIO, STATISTICS, TRACKING, VIDEO,
+ };
+ use alvr_session::{CodecType, SessionConfig, SocketProtocol};
+ use alvr_sockets::{
+@@ -799,7 +799,7 @@ fn run_client_session(
+     client_ip: IpAddr,
+     hostname: String,
+ ) {
+-    let cfg = state.cfg.lock().unwrap().clone();
++    let mut cfg = state.cfg.lock().unwrap().clone();
+     eprintln!("[alvr-bridge] Connecting to ALVR client {hostname} ({client_ip})...");
+ 
+     let (mut proto_socket, peer_ip) = match ProtoControlSocket::connect_to(
+@@ -871,6 +871,8 @@ fn run_client_session(
+         }
+     }
+ 
++    // ADB forwards TCP only. Advertise the same protocol we open below.
++    cfg.use_tcp_stream |= peer_ip.is_loopback();
+     let session = build_session_config(&cfg, view_res, best_fps);
+     let negotiated = NegotiatedStreamingConfig {
+         view_resolution: view_res,
+@@ -937,7 +939,7 @@ fn run_client_session(
+     }
+ 
+     let settings = session.to_settings();
+-    let stream_protocol = if peer_ip.is_loopback() || cfg.use_tcp_stream {
++    let stream_protocol = if cfg.use_tcp_stream {
+         SocketProtocol::Tcp
+     } else {
+         SocketProtocol::Udp
+@@ -963,6 +965,7 @@ fn run_client_session(
+     let video_sender: StreamSender<VideoPacketHeader> = stream_socket.request_stream(VIDEO);
+     let audio_sender: StreamSender<()> = stream_socket.request_stream(AUDIO);
+     let mut tracking_receiver = stream_socket.subscribe_to_stream::<Tracking>(TRACKING, 16);
++    let mut stats = stream_socket.subscribe_to_stream::<ClientStatistics>(STATISTICS, 16);
+     let mut mic_receiver = stream_socket.subscribe_to_stream::<()>(AUDIO, 16);
+ 
+     let alive = Arc::new(AtomicBool::new(true));
+@@ -1003,6 +1006,18 @@ fn run_client_session(
+     // Immediately request a fresh IDR from ObeliskVRRenderer so Vision Pro gets DecoderConfig + first frame right away
+     ipc.send_quest_msg(b"{\"type\":\"key\"}");
+ 
++    // recv() peeks without consuming unknown streams. Drain statistics so
++    // the first reported frame cannot block tracking and microphone data.
++    let stats_alive = Arc::clone(&alive);
++    let statistics_thread = thread::spawn(move || {
++        while stats_alive.load(Ordering::Relaxed) {
++            match stats.recv(STREAM_RECV_TIMEOUT) {
++                Ok(_) | Err(alvr_common::ConnectionError::TryAgain(_)) => {}
++                Err(_) => break,
++            }
++        }
++    });
++
+     // Thread 1: Stream socket multiplexer (drives incoming UDP/TCP shards into subscribers)
+     let sock_alive = Arc::clone(&alive);
+     let sock_state = Arc::clone(&state);
+@@ -1152,6 +1167,7 @@ fn run_client_session(
+         *slot = None;
+     }
+     let _ = stream_loop_thread.join();
++    let _ = statistics_thread.join();
+     let _ = tracking_thread.join();
+     let _ = mic_thread.join();
+     let _ = keepalive_thread.join();
+@@ -1397,7 +1413,9 @@ fn main() {
+         }
+ 
+         // 3. Retry manual IP if set and disconnected
+-        if let Some(ip) = state.cfg.lock().unwrap().manual_ip {
++        // Release the lock before run_client_session reads the configuration again.
++        let manual_ip = state.cfg.lock().unwrap().manual_ip;
++        if let Some(ip) = manual_ip {
+             run_client_session(
+                 Arc::clone(&state),
+                 Arc::clone(&ipc_write),
+@@ -1569,6 +1587,7 @@ mod tests {
+             let parsed_session: alvr_session::SessionConfig =
+                 serde_json::from_str(&cfg_pkt.session).expect("parse StreamConfigPacket session");
+             let parsed_settings = parsed_session.to_settings();
++            assert!(matches!(parsed_settings.connection.stream_protocol, SocketProtocol::Tcp));
+             assert!(
+                 matches!(parsed_settings.audio.microphone, alvr_session::settings_schema::Switch::Enabled(_)),
+                 "ALVR StreamConfigPacket must enable headset microphone streaming on macOS"
+@@ -1621,6 +1640,10 @@ mod tests {
+                     angular_velocity: Vec3::ZERO,
+                 },
+             ));
++            // The first client frame report must not block subsequent poses.
++            let mut stats_sender = stream_sock.request_stream::<ClientStatistics>(STATISTICS);
++            let report = stats_sender.get_buffer(&ClientStatistics::default()).unwrap();
++            stats_sender.send(report).unwrap();
+             let buf = tracking_sender.get_buffer(&trk).unwrap();
+             tracking_sender.send(buf).unwrap();
+ 
+@@ -1659,7 +1682,6 @@ mod tests {
+         let state = Arc::new(BridgeState {
+             cfg: Mutex::new(BridgeConfig {
+                 ipc_port,
+-                use_tcp_stream: true,
+                 ..Default::default()
+             }),
+             pending_connect: Mutex::new(VecDeque::new()),
+diff --git a/docs/ALVR-USB.md b/docs/ALVR-USB.md
+new file mode 100644
+index 0000000..4948877
+--- /dev/null
++++ b/docs/ALVR-USB.md
+@@ -0,0 +1,50 @@
++# ALVR over USB on macOS
++
++The ALVR bridge can reach an Android headset through two ADB TCP forwards.
++This path uses the ALVR Android client. It does not require VRmin, Google
++Play services, or switching the headset to USB Ethernet.
++
++## Connect
++
++1. Connect one USB headset with a data cable, enable USB debugging and
++   authorize this Mac. Check that `adb devices -l` lists it as `device`.
++2. Stop any other ALVR server or USB relay using TCP ports 9943 or 9944.
++   Run `./scripts/alvr-usb.sh` from the checkout. If ADB is outside your
++   PATH, set `ADB` to the executable path. Leave the script running.
++3. In Obelisk's VR settings enable **ALVR Bridge**, disable **Auto-Connect
++   ALVR Headsets** to prevent Wi-Fi discovery from winning the connection
++   race, and enter `127.0.0.1` as **Manual Headset IP**. Restart the VR
++   stream so the bridge receives the manual target at startup.
++4. Open ALVR on the headset and launch the game in VR. For a first test
++   on PICO 4 Ultra, try HEVC at 90 Hz and 30 Mbps.
++5. Check that the bridge reports a loopback peer and TCP. Use
++   `adb forward --list` and `lsof -nP -iTCP:9943 -iTCP:9944` to verify
++   both connections. A LAN peer means traffic still uses the network.
++
++Stop the stream and press Ctrl+C to release the forwards. Rerun the
++script after unplugging the cable. To return to Wi-Fi, clear the manual IP,
++restore your discovery preference and restart the VR stream.
++
++## Regression checks
++
++- With USB auto-fix enabled, repeat device discovery. A PICO should keep
++  its USB functions and ADB transport. Check Quest recovery separately.
++- In a moving scene, move the headset and both controllers for at least
++  one minute. Confirm video, pose and button updates continue after the
++  first frame report. Sleep and wake the headset, then repeat.
++- Check Wi-Fi separately with no forwards. A non-loopback connection
++  should retain the configured protocol.
++- Run `cargo test --locked --manifest-path crates/alvr-bridge/Cargo.toml`
++  with the normal ALVR ports free. This crate is outside the root workspace.
++
++## Troubleshooting
++
++If tracking works but VRChat cannot sign in, check its log for DNS errors
++and compare the Voile runtime's resolver with the current Mac network.
++A resolver supplied by a VPN may stop working after a network change.
++Avoid hardcoding a particular network's resolver into the bridge.
++
++For a missing avatar, check the download and unpack timestamps before
++clearing caches. For silent audio, check macOS system audio recording
++permission and restart the capture process after changing it. Headset
++microphone traffic alone does not verify game audio playback.
+diff --git a/scripts/alvr-usb.sh b/scripts/alvr-usb.sh
+new file mode 100755
+index 0000000..a74ae34
+--- /dev/null
++++ b/scripts/alvr-usb.sh
+@@ -0,0 +1,32 @@
++#!/bin/bash
++# Forward the ALVR control and media sockets for one USB headset.
++# Run with the bridge's Manual Headset IP set to 127.0.0.1.
++set -euo pipefail
++
++adb="${ADB:-adb}"
++serial="$("$adb" -d get-serialno)"
++if [[ -z "$serial" || "$serial" == unknown ]]; then
++    echo "Connect one authorized USB headset." >&2
++    exit 1
++fi
++
++owned=()
++cleanup() {
++    local port
++    [[ -n "${owned[0]:-}" ]] || return 0
++    for port in "${owned[@]}"; do
++        if "$adb" forward --list | awk -v id="$serial" -v p="tcp:$port" \
++            '$1 == id && $2 == p && $3 == p { found = 1 } END { exit !found }'; then
++            "$adb" -s "$serial" forward --remove "tcp:$port" || true
++        fi
++    done
++}
++trap cleanup EXIT
++trap 'exit 0' INT TERM HUP
++
++for port in 9943 9944; do
++    "$adb" -s "$serial" forward --no-rebind "tcp:$port" "tcp:$port"
++    owned+=("$port")
++done
++echo "ALVR USB forwarding active. Press Ctrl+C to stop."
++"$adb" -s "$serial" wait-for-disconnect
