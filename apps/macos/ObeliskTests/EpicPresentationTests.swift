@@ -150,7 +150,7 @@ final class EpicPresentationTests: XCTestCase {
         let session = EpicPresentationSession(games: epicPresentationLibrary, holdGames: true)
         let model = EpicModel(
             keychain: store,
-            authorize: { "fixture-browser-code" },
+            authorize: { _ in "fixture-browser-code" },
             signIn: { _ in session },
             restore: { _ in session }
         )

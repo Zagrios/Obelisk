@@ -140,7 +140,7 @@ final class StorefrontsFixture {
             directory: root,
             keychain: MemoryStore<WebAccountCredentials>(setup.epic == nil ? nil
                 : EpicGames.credentials("saved", account: Self.epicAccount)),
-            authorize: {
+            authorize: { _ in
                 try await signInGate.wait()
                 return "test-code"
             },
@@ -159,7 +159,7 @@ final class StorefrontsFixture {
             directory: root,
             keychain: MemoryStore<WebAccountCredentials>(setup.gog == nil ? nil
                 : GogGames.credentials("saved", account: Self.gogAccount)),
-            authorize: {
+            authorize: { _ in
                 try await signInGate.wait()
                 return "test-code"
             },
@@ -177,7 +177,7 @@ final class StorefrontsFixture {
             directory: root,
             keychain: MemoryStore<WebAccountCredentials>(setup.xbox == nil ? nil
                 : XboxGames.credentials("saved", account: Self.xboxAccount)),
-            authorize: {
+            authorize: { _ in
                 try await signInGate.wait()
                 return "test-code"
             },

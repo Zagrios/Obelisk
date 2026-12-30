@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 enum AppIdentity {
@@ -13,14 +14,25 @@ enum AppIdentity {
 
     /// Prefix of the Keychain items sessions are saved in. Debug builds are signed by another
     /// team than releases, and macOS asks for the login password each time one team's build
-    /// reads an item the other created, so they keep their own items.
-    static var keychainService: String {
+    /// reads an item the other created, so they keep their own items. Each Debug build folder
+    /// also gets its own prefix, so two Debug builds cannot share or delete each other's accounts.
+    static let keychainService: String = {
         #if DEBUG
-        storageIdentifier + ".debug"
+        debugKeychainService(forBuildDirectory: Bundle.main.bundleURL.deletingLastPathComponent())
         #else
         storageIdentifier
         #endif
+    }()
+
+    #if DEBUG
+    /// The stable Keychain prefix of the Debug build in `buildDirectory`.
+    static func debugKeychainService(forBuildDirectory buildDirectory: URL) -> String {
+        let folder = buildDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+        let digest = SHA256.hash(data: Data(folder.utf8))
+        let scope = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+        return storageIdentifier + ".debug." + scope
     }
+    #endif
 
     static var libraryDirectory: URL {
         // The override is for isolated development and integration tests.

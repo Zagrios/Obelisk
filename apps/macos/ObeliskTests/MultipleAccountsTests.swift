@@ -485,7 +485,7 @@ final class AccountsFixture {
             makeEpic: { [unowned self] slot in
                 EpicModel(
                     directory: root, slot: slot, keychain: self.store(of: slot),
-                    authorize: { "test-code" },
+                    authorize: { _ in "test-code" },
                     signIn: { [unowned self] _ in session(await self.nextAccount) },
                     restore: { credentials in
                         if failing.contains(credentials.accountId) { throw EpicGames.network }

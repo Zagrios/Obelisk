@@ -2,6 +2,7 @@ use serde_json::json;
 
 use super::*;
 use crate::fixture::{Reply, Services};
+use crate::upstream::{Authorization, StoreTickets};
 
 /// A catalog product as the Display Catalog describes one: `product_id`,
 /// named `title`, with a `format` package for `platform`.
@@ -65,7 +66,7 @@ fn held(product_id: &str, access: Access) -> Holding {
     }
 }
 
-fn tickets() -> StoreTickets {
+fn store_tickets() -> StoreTickets {
     StoreTickets {
         device: "device-ticket".into(),
         user: "user-ticket".into(),
@@ -73,7 +74,11 @@ fn tickets() -> StoreTickets {
     }
 }
 
-async fn no_renewal() -> Result<StoreTickets, XboxError> {
+fn tickets() -> CollectionsTickets {
+    CollectionsTickets::Store(store_tickets())
+}
+
+async fn no_renewal() -> Result<CollectionsTickets, XboxError> {
     panic!("this response must not trigger device authentication")
 }
 
@@ -163,6 +168,45 @@ fn a_languages_region_is_its_market() {
     }
 }
 
+#[tokio::test]
+async fn a_code_sign_in_names_the_account_by_its_xuid() {
+    let services = Services::answering(vec![Reply::ok(
+        "/collections",
+        json!({"items": [
+            {"productId": "BQVQTL3PCH05", "productKind": "Game", "status": "Active",
+             "orderId": "order-1"}
+        ]}),
+    )]);
+    let live = CollectionsTickets::Live(Authorization {
+        header: "XBL3.0 x=user-hash;xsts-token".into(),
+        xuid: "2533274790412952".into(),
+        gamertag: "Player".into(),
+    });
+    let held = holdings(
+        &reqwest::Client::new(),
+        &stores(&services),
+        &live,
+        "US",
+        "Game",
+    )
+    .await
+    .unwrap();
+    assert_eq!(held.len(), 1);
+    let request = &services.requests()[0];
+    assert!(
+        request
+            .head
+            .to_lowercase()
+            .contains("authorization: xbl3.0 x=user-hash;xsts-token")
+    );
+    let query: Value = serde_json::from_str(&request.body).unwrap();
+    assert_eq!(query["beneficiaries"][0]["identityType"], "xuid");
+    assert_eq!(
+        query["beneficiaries"][0]["identityValue"],
+        "2533274790412952"
+    );
+}
+
 // The Store replied InvalidMsaTicketFormat after Xbox Live
 // accepted the account. Exercise the XML conversion through the HTTP body.
 #[tokio::test]
@@ -218,7 +262,11 @@ fn collections_server() -> Services {
 
 async fn library_with_tickets(device: &str, user: &str) {
     let services = collections_server();
-    let tickets = StoreTickets::new(device.into(), user.into(), "0003BFFD12345678".into());
+    let tickets = CollectionsTickets::Store(StoreTickets::new(
+        device.into(),
+        user.into(),
+        "0003BFFD12345678".into(),
+    ));
     let games = games(
         &reqwest::Client::new(),
         &stores(&services),
@@ -235,19 +283,20 @@ async fn library_with_tickets(device: &str, user: &str) {
 #[tokio::test]
 async fn collections_reissues_both_tickets_when_the_store_rejects_the_device() {
     let services = collections_server();
-    let mut stale = tickets();
+    let mut stale = store_tickets();
     stale.device = "t=old".into();
-    let renew = async {
-        Ok(StoreTickets::new(
+    let puid = stale.puid.clone();
+    let renew = async move {
+        Ok(CollectionsTickets::Store(StoreTickets::new(
             "t=device".into(),
             "d=user+/==".into(),
-            stale.puid.clone(),
-        ))
+            puid,
+        )))
     };
     let listed = games(
         &reqwest::Client::new(),
         &stores(&services),
-        &stale,
+        &CollectionsTickets::Store(stale),
         "fr-FR",
         renew,
     )
@@ -333,11 +382,11 @@ async fn after_pass_refusal(recovery: PassRecovery) -> Vec<Game> {
         if recovery == PassRecovery::Offline {
             return Err(XboxError::Network);
         }
-        Ok(StoreTickets {
+        Ok(CollectionsTickets::Store(StoreTickets {
             user: "t=user".into(),
             device: "t=fresh".into(),
-            ..tickets()
-        })
+            ..store_tickets()
+        }))
     };
     let listed = games(&http, &stores(&services), &tickets(), "en-US", renew)
         .await

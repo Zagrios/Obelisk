@@ -43,14 +43,16 @@ extension WebStoreFixture {
 func webModel<S: WebStoreFixture>(
     _: S.Type,
     _ keychain: MemoryStore<WebAccountCredentials>,
-    authorize: @escaping @MainActor () async throws -> String = { "test-code" },
+    authorize: @escaping @MainActor (DeviceCodePrompt) async throws -> String = { _ in "test-code" },
+    pageAuthorize: (@MainActor (WebSignIn) async throws -> String)? = nil,
     signIn: @escaping @Sendable (String) async throws -> WebSession = { _ in throw S.network },
     restore: @escaping @Sendable (WebAccountCredentials) async throws -> WebSession = { _ in throw S.network },
     language: String = "en-US",
     gameSessions: GameSessions<S>? = nil,
     libraryCache: LibraryCache? = nil
 ) -> WebAccountModel<S> {
-    WebAccountModel(keychain: keychain, authorize: authorize, signIn: signIn, restore: restore, language: language,
+    WebAccountModel(keychain: keychain, authorize: authorize, pageAuthorize: pageAuthorize, signIn: signIn,
+                    restore: restore, language: language,
                     gameSessions: gameSessions ?? GameSessions(), libraryCache: libraryCache)
 }
 
@@ -138,6 +140,8 @@ typealias XboxTestSession = WebTestSession<XboxGames>
 /// fails or rotates each answer, and the session records every call.
 actor WebTestSession<Store: WebStoreFixture>: WebAccountSessionProtocol {
     nonisolated let credentialRevisions = EpicCredentialRevisionFeed()
+    /// Whether the account still needs the Xbox page's Store ticket.
+    nonisolated let pageSignInNeeded: Bool
 
     private var currentCredentials: WebAccountCredentials {
         didSet { credentialRevisions.publish() }
@@ -183,12 +187,15 @@ actor WebTestSession<Store: WebStoreFixture>: WebAccountSessionProtocol {
     private var failingAchievements: Set<String> = []
 
     init(credentials: WebAccountCredentials, games: [Store.Game], rotated: WebAccountCredentials? = nil,
-         playtimes: [String: UInt64] = [:]) {
+         playtimes: [String: UInt64] = [:], needsPageSignIn: Bool = false) {
         currentCredentials = credentials
         ownedGames = games
         self.rotated = rotated
         ownedPlaytimes = playtimes
+        pageSignInNeeded = needsPageSignIn
     }
+
+    nonisolated func needsPageSignIn() -> Bool { pageSignInNeeded }
 
     /// Ignores cancellation, as the generated bindings do: a cancelled sign-in
     /// still gets its credentials back, and the model must drop them itself.
@@ -401,7 +408,8 @@ actor RestoreAttempt<Session: Sendable> {
     }
 }
 
-/// The storefront's page, answering each authorization when the test completes it.
+/// The storefront's page. The test completes an authorization, closes it, or
+/// lets the task's cancellation close it as closing the window does.
 @MainActor
 final class AuthorizationGate {
     private var continuations: [Int: CheckedContinuation<String, Error>] = [:]
@@ -411,12 +419,20 @@ final class AuthorizationGate {
     func wait() async throws -> String {
         calls += 1
         let invocation = calls
-        let code = try await withCheckedThrowingContinuation { continuations[invocation] = $0 }
-        returnedCalls += 1
-        return code
+        defer { returnedCalls += 1 }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuations[invocation] = $0 }
+        } onCancel: {
+            Task { @MainActor in self.close(invocation) }
+        }
     }
 
     func complete(_ invocation: Int, code: String) {
         continuations.removeValue(forKey: invocation)?.resume(returning: code)
+    }
+
+    /// The player closed the page: its authorization throws, as it does in the app.
+    func close(_ invocation: Int) {
+        continuations.removeValue(forKey: invocation)?.resume(throwing: CancellationError())
     }
 }

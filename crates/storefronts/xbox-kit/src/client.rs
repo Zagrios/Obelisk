@@ -98,6 +98,11 @@ impl Client {
         })
     }
 
+    /// Whether the record still lacks the page flow's Store ticket.
+    pub fn needs_page_sign_in(&self) -> bool {
+        self.account.needs_page_sign_in()
+    }
+
     /// Fails once the account signed out.
     fn check(&self) -> Result<(), XboxError> {
         match self.signed_out.load(Ordering::Acquire) {
@@ -129,10 +134,10 @@ impl Client {
     pub async fn games(&self, language: &str) -> Result<Vec<Game>, XboxError> {
         self.check()?;
         let language = language_tag(language);
-        let tickets = self.account.store_tickets().await?;
+        let tickets = self.account.collections_tickets().await?;
         let renew = async {
             self.check()?;
-            let fresh = self.account.renew_store_tickets().await?;
+            let fresh = self.account.renew_collections_tickets().await?;
             self.check()?;
             Ok(fresh)
         };

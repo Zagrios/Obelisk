@@ -89,3 +89,36 @@ final class StorefrontIdentityTests: XCTestCase {
         XCTAssertEqual(fixture.epic.friends?.account.storeID, "epic")
     }
 }
+
+#if DEBUG
+/// The Keychain prefix of a Debug build: one build folder keeps its own
+/// prefix, and a different folder gets another.
+final class AppIdentityTests: XCTestCase {
+    private let buildFolder = URL(fileURLWithPath: "/tmp/Obelisk/Products/Debug", isDirectory: true)
+
+    func testTheSameBuildFolderKeepsTheSameDebugKeychainService() {
+        let service = AppIdentity.debugKeychainService(forBuildDirectory: buildFolder)
+        XCTAssertEqual(AppIdentity.debugKeychainService(forBuildDirectory: buildFolder), service)
+        XCTAssertTrue(service.hasPrefix("com.zagrios.obelisk.debug."))
+    }
+
+    func testDifferentBuildFoldersGetDifferentDebugKeychainServices() {
+        let other = URL(fileURLWithPath: "/tmp/Obelisk/Products/Debug-other", isDirectory: true)
+        XCTAssertNotEqual(AppIdentity.debugKeychainService(forBuildDirectory: buildFolder),
+                          AppIdentity.debugKeychainService(forBuildDirectory: other))
+    }
+
+    func testASymlinkedBuildFolderGetsTheSameDebugKeychainServiceAsItsTarget() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "ObeliskAppIdentityTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let target = root.appending(path: "Build/Products/Debug", directoryHint: .isDirectory)
+        let link = root.appending(path: "DebugLink", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+        XCTAssertEqual(AppIdentity.debugKeychainService(forBuildDirectory: link),
+                       AppIdentity.debugKeychainService(forBuildDirectory: target))
+    }
+}
+#endif

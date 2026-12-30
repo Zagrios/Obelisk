@@ -6,7 +6,10 @@
 //! package yet, such as an older UWP one, nor a game its publisher's own
 //! launcher serves. An edition that bundles games, as a Definitive Edition
 //! does its game and expansions, lists as the games it bundles.
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+};
 
 use futures_util::{StreamExt, TryStreamExt, stream};
 use reqwest::Url;
@@ -16,7 +19,7 @@ use serde_json::Value;
 use crate::{
     XboxError,
     http::{bounded_json, safe_https_url, send},
-    upstream::StoreTickets,
+    upstream::CollectionsTickets,
 };
 
 const COLLECTIONS: &str = "https://collections.mp.microsoft.com/v7.0/collections/query";
@@ -198,9 +201,9 @@ pub(crate) fn market(language: &str) -> &str {
 pub(crate) async fn games(
     http: &reqwest::Client,
     stores: &Stores,
-    tickets: &StoreTickets,
+    tickets: &CollectionsTickets,
     language: &str,
-    renew: impl Future<Output = Result<StoreTickets, XboxError>>,
+    renew: impl Future<Output = Result<CollectionsTickets, XboxError>>,
 ) -> Result<Vec<Game>, XboxError> {
     let market = market(language);
     let (held, passes) = collections(http, stores, tickets, market, renew).await?;
@@ -244,13 +247,13 @@ pub(crate) async fn games(
 async fn collections(
     http: &reqwest::Client,
     stores: &Stores,
-    tickets: &StoreTickets,
+    tickets: &CollectionsTickets,
     market: &str,
-    renew: impl Future<Output = Result<StoreTickets, XboxError>>,
+    renew: impl Future<Output = Result<CollectionsTickets, XboxError>>,
 ) -> Result<(Vec<Holding>, Vec<Holding>), XboxError> {
     // Fail fast on a refused games query, but keep the optional result
     // intact so a rejected device on Pass alone can still be renewed.
-    let query = async |tickets: &StoreTickets| {
+    let query = async |tickets: &CollectionsTickets| {
         tokio::try_join!(holdings(http, stores, tickets, market, "Game"), async {
             Ok(holdings(http, stores, tickets, market, "Pass").await)
         },)
@@ -380,18 +383,35 @@ fn bundled(product: &Value) -> Vec<String> {
 async fn holdings(
     http: &reqwest::Client,
     stores: &Stores,
-    tickets: &StoreTickets,
+    tickets: &CollectionsTickets,
     market: &str,
     kind: &str,
 ) -> Result<Vec<Holding>, XboxError> {
+    // A page sign-in's record carries the Store's own tickets, which name the
+    // account by its PUID; the device code flow's carries Xbox Live's
+    // authorization, which names the account by its XUID.
+    let (authorization, identity_type, identity_value, reference) = match tickets {
+        CollectionsTickets::Store(tickets) => (
+            tickets.device.as_str(),
+            "Msa",
+            tickets.user.as_str(),
+            tickets.puid.as_str(),
+        ),
+        CollectionsTickets::Live(authorization) => (
+            authorization.header.as_str(),
+            "xuid",
+            authorization.xuid.as_str(),
+            "obelisk",
+        ),
+    };
     let mut holdings = Vec::new();
     let mut continuation: Option<String> = None;
     for _ in 0..MAX_PAGES {
         let query = CollectionsQuery {
             beneficiaries: [Beneficiary {
-                identity_type: "Msa",
-                identity_value: &tickets.user,
-                local_ticket_reference: &tickets.puid,
+                identity_type,
+                identity_value,
+                local_ticket_reference: reference,
             }],
             market,
             max_page_size: PAGE_SIZE,
@@ -401,7 +421,7 @@ async fn holdings(
         };
         let request = http
             .post(&stores.collections)
-            .header("Authorization", &tickets.device)
+            .header("Authorization", authorization)
             .json(&query);
         let page: CollectionsPage = bounded_json(send(request).await?, 16 * 1024 * 1024).await?;
         holdings.extend(

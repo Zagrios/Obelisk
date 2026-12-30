@@ -61,6 +61,10 @@ struct XboxView: View {
         AccountMenuName(name: model.accountName ?? L10n.string("ui.xbox.account"), status: model.onlineStatus)
         Text(L10n.string("ui.library.account_game_count", Int64(model.library.games.count)))
         Divider()
+        if model.canRetryPageSignIn {
+            Button(L10n.string("ui.xbox.page_sign_in_retry"), systemImage: "globe", action: model.retryPageSignIn)
+                .disabled(model.isConnecting)
+        }
         Button(L10n.string("ui.library.refresh"), systemImage: "arrow.clockwise", action: model.refresh)
             .disabled(model.isLoadingGames)
         Toggle(L10n.string("ui.account.remember_me"), isOn: $model.rememberSession)

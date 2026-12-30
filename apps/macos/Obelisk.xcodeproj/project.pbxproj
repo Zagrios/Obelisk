@@ -13,6 +13,7 @@
 		06A2E7B35FF8CDD974CB154C /* HomeShelvesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 772284AC32E9CF1E955A5C2C /* HomeShelvesTests.swift */; };
 		0747E1014E1E96FF6514AD2D /* OtherView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CD2425C9136DAA2110FC41C /* OtherView.swift */; };
 		07746A47248B5F6B29285D8B /* SteamChatTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98896818E177E50643B725E4 /* SteamChatTests.swift */; };
+		09DD5221EAA871AB723BEE2E /* XboxBrowserSignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 399CED93C75F601EE96E6597 /* XboxBrowserSignIn.swift */; };
 		0A890F610C2A8119379B1635 /* SteamCloudSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3409EA5B4C27A6B25FE802E /* SteamCloudSheets.swift */; };
 		0BA31F6C7988B5C45E9C96A7 /* XboxModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 325791BF1C2353E85C989FBF /* XboxModelTests.swift */; };
 		0BF358F727A5AB72FE492C37 /* XboxKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = B72284AA1B4CA71F77B3CBFB /* XboxKeychain.swift */; };
@@ -240,6 +241,7 @@
 		35656B6C12EE9FED8555CF88 /* NetworkPath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkPath.swift; sourceTree = "<group>"; };
 		365954DE5A28680867FD2CA8 /* SteamKeychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteamKeychain.swift; sourceTree = "<group>"; };
 		392C8304CA5920C60F184A09 /* AppIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIdentity.swift; sourceTree = "<group>"; };
+		399CED93C75F601EE96E6597 /* XboxBrowserSignIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XboxBrowserSignIn.swift; sourceTree = "<group>"; };
 		3C0880046EB4E1E1E0E37E50 /* RememberedSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RememberedSession.swift; sourceTree = "<group>"; };
 		3C3B2AB2EE55B5D748B66466 /* StorefrontLibraryFilterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorefrontLibraryFilterTests.swift; sourceTree = "<group>"; };
 		3C4EC52AA5CAB971287DAE38 /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
@@ -422,6 +424,7 @@
 				365954DE5A28680867FD2CA8 /* SteamKeychain.swift */,
 				7298188EC35A04AFEA0DB706 /* SteamSessionConnection.swift */,
 				A78DB72BD2F22CF34D9C04AB /* WebAuthentication.swift */,
+				399CED93C75F601EE96E6597 /* XboxBrowserSignIn.swift */,
 				B72284AA1B4CA71F77B3CBFB /* XboxKeychain.swift */,
 				7FCA3852AE5A743C91B364A3 /* Generated */,
 			);
@@ -1136,6 +1139,7 @@
 				EB4B025E91606E11CB1F016C /* WebAuthentication.swift in Sources */,
 				AA15695CC7B017747DF01F13 /* WebPagePanel.swift in Sources */,
 				CAD48EA12B965CC997C4CCF6 /* WebSignInView.swift in Sources */,
+				09DD5221EAA871AB723BEE2E /* XboxBrowserSignIn.swift in Sources */,
 				A0ED1A72586D5686F8170EC4 /* XboxGameDetailView.swift in Sources */,
 				0BF358F727A5AB72FE492C37 /* XboxKeychain.swift in Sources */,
 				66462B285567654030964E82 /* XboxModel.swift in Sources */,
@@ -1177,7 +1181,7 @@
 			baseConfigurationReference = C6E717BEA15BD379DE482B47 /* App.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = Config/Obelisk.entitlements;
+				CODE_SIGN_ENTITLEMENTS = Config/ObeliskDebug.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;

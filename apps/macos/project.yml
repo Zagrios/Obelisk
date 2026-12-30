@@ -51,6 +51,9 @@ targets:
         LIBRARY_SEARCH_PATHS: "$(SRCROOT)/../../build/rust/$(CONFIGURATION)"
         OTHER_LDFLAGS: "$(inherited) -lobelisk_bridge -framework Security -framework SystemConfiguration -liconv"
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks"
+      configs:
+        Debug:
+          CODE_SIGN_ENTITLEMENTS: Config/ObeliskDebug.entitlements
     preBuildScripts:
       - name: Build Rust and generate Swift bindings
         script: '"$SRCROOT/../../scripts/build-rust.sh"'

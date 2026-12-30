@@ -4,14 +4,21 @@
 //! `window.external.notify` with a text, and its host runs scripts in it.
 //! Obelisk's window is that host, and this module what it says.
 //!
+//! Obelisk also signs an account in with Microsoft's device code flow: the
+//! player approves a code in the browser, and no page is shown here. A
+//! passkey works there.
+//!
 //! A sign-in readies this Mac's device first, as Windows does a PC's:
 //! Microsoft issues a game's licence to a device. The first sign-in
 //! registers it; the host keeps its record, and every later sign-in, of any
 //! account, is made on it.
+use std::time::Duration;
+
+use obelisk_core::transfer::CancelToken;
 use reqwest::Url;
 
 use crate::{
-    XboxError, http,
+    XboxError, http, oauth,
     upstream::{Account, PageMessage, SignInAnswer},
 };
 
@@ -79,7 +86,12 @@ impl SignIn {
     /// show.
     pub async fn begin(language: &str, device: Option<&str>) -> Result<(Self, Page), XboxError> {
         let http = http::client()?;
-        let known = device.map(|device| Account::on_device(device, http.clone()));
+        // A full record keeps the account's OAuth tokens: the page adds the
+        // Store's compact ticket to the same record, and both sign-ins stay.
+        let known = device.map(|device| {
+            Account::restore(device, http.clone())
+                .unwrap_or_else(|_| Account::on_device(device, http.clone()))
+        });
         let account = match known {
             Some(account) => match account.ready_device().await {
                 Ok(()) => account,
@@ -114,10 +126,21 @@ impl SignIn {
     }
 
     /// The script to run once the page at `url` loaded, if it is the one
-    /// that holds the tokens: it posts them.
-    pub fn loaded(url: &str) -> Option<&'static str> {
+    /// that holds the tokens or reports their error: it posts them, or the
+    /// missing-proof code, which reads as the timeout message, when it has
+    /// neither.
+    pub fn loaded(url: &str) -> Option<String> {
         url.starts_with(SIGNED_IN_PAGE)
-            .then_some("window.external.notify(JSON.stringify(ServerData))")
+            .then(crate::upstream::loaded_script)
+    }
+
+    /// The expression a browser evaluates on the signed-in page: its proof,
+    /// its error or the missing-proof code, which reads as the timeout
+    /// message, as JSON, even while the document is loading; null while it
+    /// waits and the grace has not run out. None for any other page.
+    pub fn proof_script(url: &str) -> Option<String> {
+        url.starts_with(SIGNED_IN_PAGE)
+            .then(crate::upstream::proof_script)
     }
 
     /// What the host answers the `message` a page of `origin` posted. Only
@@ -130,19 +153,109 @@ impl SignIn {
         match crate::upstream::page_message(message) {
             PageMessage::Other => Ok(Step::Wait),
             PageMessage::Context(context) => Ok(Step::Run(context_script(&context))),
-            // The tokens come from the sign-in page itself, and no other.
-            PageMessage::Proof(_) if !from_sign_in(origin) => Ok(Step::Wait),
+            // The tokens and the errors come from the sign-in page itself,
+            // and no other.
+            PageMessage::Proof(_) | PageMessage::Failed(_) if !from_sign_in(origin) => {
+                Ok(Step::Wait)
+            }
+            // Microsoft's page answered with an error instead of the tokens:
+            // the sign-in is over, and the player sees the error at once.
+            PageMessage::Failed(message) => Err(XboxError::Service { message }),
             PageMessage::Proof(proof) => match self.account.sign_in(*proof, self.approved).await? {
                 SignInAnswer::Approve(url) => {
                     self.approved = true;
                     Ok(Step::Open(Page {
                         url: approval_url(&url)?,
-                        headers: Vec::new(),
+                        // The approval page is the sign-in's second leg and
+                        // needs the host headers as the first one does.
+                        headers: host_headers(&uuid::Uuid::new_v4().to_string()),
                     }))
                 }
                 SignInAnswer::Signed => Ok(Step::Done(self.account.record())),
             },
         }
+    }
+}
+
+/// A sign-in through the device code flow: the player approves a code in a
+/// browser, and this waits for the account's tokens. No page is shown in
+/// Obelisk, so a passkey works.
+pub struct DeviceSignIn {
+    account: Account,
+    device: String,
+    code: oauth::DeviceCode,
+    cancel: CancelToken,
+}
+
+impl DeviceSignIn {
+    /// Starts a sign-in on the device `device` holds: readies it, or
+    /// registers this Mac as a new device when there is none or Microsoft no
+    /// longer takes it, then asks Microsoft for the code to approve.
+    pub async fn begin(device: Option<&str>) -> Result<Self, XboxError> {
+        let http = http::client()?;
+        let account = match device.map(|device| Account::on_device(device, http.clone())) {
+            Some(account) => match account.ready_device().await {
+                Ok(()) => account,
+                Err(XboxError::Network) => return Err(XboxError::Network),
+                // A device Microsoft no longer signs in gives way to a new one.
+                Err(_) => Self::registered(http).await?,
+            },
+            None => Self::registered(http).await?,
+        };
+        let code = oauth::request(account.client()).await?;
+        Ok(Self {
+            device: account.record(),
+            account,
+            code,
+            cancel: CancelToken::new(),
+        })
+    }
+
+    /// An account on a device registered now.
+    async fn registered(http: reqwest::Client) -> Result<Account, XboxError> {
+        let account = Account::new(http);
+        account.ready_device().await?;
+        Ok(account)
+    }
+
+    /// The record of this Mac's device, for the host to keep apart from any
+    /// account's credentials: the next sign-in is made on it.
+    pub fn device(&self) -> &str {
+        &self.device
+    }
+
+    /// The code the player enters on [`Self::verification_uri`].
+    pub fn user_code(&self) -> &str {
+        &self.code.user_code
+    }
+
+    /// Where the player enters the code, in a browser.
+    pub fn verification_uri(&self) -> &str {
+        &self.code.verification_uri
+    }
+
+    /// How long Microsoft takes the code.
+    pub fn expires_in(&self) -> Duration {
+        self.code.expires_in
+    }
+
+    /// Stops waiting for the code: `wait` answers `XboxError::Cancelled` at
+    /// once, including while a request is in flight.
+    pub fn cancel(&self) {
+        self.cancel.cancel();
+    }
+
+    /// The token `cancel` cancels, for a host that cancels while `wait` runs.
+    pub fn cancel_token(&self) -> CancelToken {
+        self.cancel.clone()
+    }
+
+    /// Waits for the player to approve the code, signs the account in, and
+    /// answers the record `Client::sign_in` takes.
+    pub async fn wait(&mut self) -> Result<String, XboxError> {
+        let tokens = oauth::poll(self.account.client(), &self.code, &self.cancel).await?;
+        self.account.complete_oauth(&tokens).await?;
+        Ok(self.account.record())
     }
 }
 
@@ -157,7 +270,18 @@ fn first_page(language: &str, correlation: &str) -> Page {
         .append_pair("Platform", "Windows10")
         .append_pair("clientid", CLIENT_ID)
         .append_pair("hosted", "1");
-    let headers = [
+    Page {
+        url: url.into(),
+        headers: host_headers(correlation),
+    }
+}
+
+/// The headers that tell login.live.com it talks to the token broker. Both
+/// legs of a sign-in carry them: the first page, and the approval page a
+/// faulted exchange names, which would show the ordinary consumer interrupt
+/// without them. `correlation` identifies one request.
+fn host_headers(correlation: &str) -> Vec<(String, String)> {
+    [
         ("cxh-capabilities", CAPABILITIES),
         ("cxh-correlationId", correlation),
         ("cxh-msaBinaryVersion", "55"),
@@ -170,14 +294,10 @@ fn first_page(language: &str, correlation: &str) -> Page {
         ("cxh-protocol", "TokenBroker"),
         ("cxh-source", "TokenBroker"),
         ("hostApp", "CloudExperienceHost"),
-    ];
-    Page {
-        url: url.into(),
-        headers: headers
-            .into_iter()
-            .map(|(name, value)| (name.to_owned(), value.to_owned()))
-            .collect(),
-    }
+    ]
+    .into_iter()
+    .map(|(name, value)| (name.to_owned(), value.to_owned()))
+    .collect()
 }
 
 /// The language the page speaks: `language` when it is a language and a
@@ -373,11 +493,56 @@ mod tests {
         ));
     }
 
+    #[tokio::test]
+    async fn a_sign_in_page_that_answers_with_an_error_fails_at_once() {
+        let mut sign_in = SignIn {
+            account: Account::new(reqwest::Client::new()),
+            device: String::new(),
+            approved: false,
+        };
+        // What login.live.com posted when the service failed on 2026-12-23:
+        // no token, and Microsoft's own error.
+        let error = serde_json::json!({
+            "sDAToken": "",
+            "sSigninName": "",
+            "K": "",
+            "sErrorCode": "80048842",
+            "sExtErrorString": "800478DA",
+            "sErrTxt": "Il servizio non è disponibile in questo momento—riprova più tardi.",
+        })
+        .to_string();
+        assert!(matches!(
+            sign_in.posted("https://login.live.com", &error).await,
+            Err(XboxError::Service { message })
+                if message == "Il servizio non è disponibile in questo momento—riprova più tardi."
+        ));
+        assert!(matches!(
+            sign_in.posted("https://example.org", &error).await,
+            Ok(Step::Wait)
+        ));
+        for origin in ["https://account.live.com", "https://login.microsoft.com"] {
+            assert!(
+                matches!(sign_in.posted(origin, &error).await, Ok(Step::Wait)),
+                "{origin}"
+            );
+        }
+    }
+
     #[test]
     fn the_tokens_are_asked_of_the_page_that_holds_them_alone() {
         assert!(SignIn::loaded("https://login.live.com/ppsecure/post.srf?wa=wsignin1.0").is_some());
         assert!(SignIn::loaded("https://login.live.com/ppsecure/InlineLogin.srf").is_none());
         assert!(SignIn::loaded("https://example.org/ppsecure/post.srf").is_none());
+        let script = SignIn::proof_script("https://login.live.com/ppsecure/post.srf?wa=wsignin1.0")
+            .expect("the signed-in page's proof script");
+        assert!(script.contains("ServerData"));
+        assert!(script.contains("missingProof"));
+        let loaded = SignIn::loaded("https://login.live.com/ppsecure/post.srf?wa=wsignin1.0")
+            .expect("the signed-in page's loaded script");
+        assert!(loaded.contains("window.external.notify"));
+        assert!(loaded.contains("missingProof"));
+        assert!(SignIn::proof_script("https://login.live.com/ppsecure/InlineLogin.srf").is_none());
+        assert!(SignIn::proof_script("https://example.org/ppsecure/post.srf").is_none());
     }
 
     #[test]

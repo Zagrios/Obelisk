@@ -351,6 +351,23 @@ class WebAccountModelTests: XCTestCase {
         XCTAssertEqual(model.errorMessage, S.unauthorizedMessage)
     }
 
+    func testAnOldClientRecordForgetsTheSavedSessionAndAsksToSignIn() async throws {
+        try await oldClientRecord(Self.store!)
+    }
+    private func oldClientRecord<S: WebStoreFixture>(_: S.Type) async throws {
+        // The sign-in layer refuses a record of another client as unauthorized.
+        // The app must forget it, and offer the sign-in again.
+        let store = MemoryStore(S.credentials("old-client"))
+        let model = webModel(S.self, store, restore: { _ in throw S.unauthorized })
+        await model.start()
+        let saved = await store.value
+        XCTAssertNil(saved, "A record of another client is forgotten")
+        XCTAssertFalse(model.isConnected)
+        XCTAssertFalse(model.canRetryRestore, "Only a new sign-in renews it")
+        XCTAssertFalse(model.showsLibrary, "The sign-in request shows instead")
+        XCTAssertEqual(model.errorMessage, S.unauthorizedMessage)
+    }
+
     func testFailedLibraryRequestKeepsGamesAndSavesRotatedTokenThenRetries() async throws {
         try await failedLibrary(Self.store!)
     }
@@ -499,7 +516,7 @@ class WebAccountModelTests: XCTestCase {
         let current = S.credentials("current")
         let session = WebTestSession<S>(credentials: current, games: [S.game("1", title: "One")])
         let login = SignInCounter(session: session)
-        let model = webModel(S.self, store, authorize: { "browser-authorization-code" },
+        let model = webModel(S.self, store, authorize: { _ in "browser-authorization-code" },
                              signIn: { await login.signIn(code: $0) })
 
         model.signIn()
@@ -523,7 +540,7 @@ class WebAccountModelTests: XCTestCase {
         let session = WebTestSession<S>(credentials: S.credentials("current"), games: [])
         let browser = AuthorizationGate()
         let login = SignInCounter(session: session)
-        let model = webModel(S.self, MemoryStore(nil), authorize: { try await browser.wait() },
+        let model = webModel(S.self, MemoryStore(nil), authorize: { _ in try await browser.wait() },
                              signIn: { await login.signIn(code: $0) })
 
         model.signIn()
@@ -543,7 +560,7 @@ class WebAccountModelTests: XCTestCase {
     private func closedWindow<S: WebStoreFixture>(_: S.Type) async throws {
         let session = WebTestSession<S>(credentials: S.credentials("unused"), games: [])
         let login = SignInCounter(session: session)
-        let model = webModel(S.self, MemoryStore(nil), authorize: { throw CancellationError() },
+        let model = webModel(S.self, MemoryStore(nil), authorize: { _ in throw CancellationError() },
                              signIn: { await login.signIn(code: $0) })
 
         model.signIn()
@@ -561,7 +578,7 @@ class WebAccountModelTests: XCTestCase {
     private func authorizationFailure<S: WebStoreFixture>(_: S.Type) async throws {
         let session = WebTestSession<S>(credentials: S.credentials("unused"), games: [])
         let login = SignInCounter(session: session)
-        let model = webModel(S.self, MemoryStore(nil), authorize: { throw WebAuthenticationError.network(S.webSignIn.store) },
+        let model = webModel(S.self, MemoryStore(nil), authorize: { _ in throw WebAuthenticationError.network(S.webSignIn.store) },
                              signIn: { await login.signIn(code: $0) })
 
         model.signIn()
@@ -582,7 +599,7 @@ class WebAccountModelTests: XCTestCase {
         let session = WebTestSession<S>(credentials: current, games: [S.game("1", title: "One")])
         let browser = AuthorizationGate()
         let login = SignInCounter(session: session)
-        let model = webModel(S.self, store, authorize: { try await browser.wait() }, signIn: { await login.signIn(code: $0) })
+        let model = webModel(S.self, store, authorize: { _ in try await browser.wait() }, signIn: { await login.signIn(code: $0) })
 
         model.signIn()
         try await eventually { browser.calls == 1 }
@@ -703,7 +720,7 @@ class WebAccountModelTests: XCTestCase {
         let stored = S.credentials("current")
         let session = WebTestSession<S>(credentials: stored, games: [S.game("1", title: "One")])
         let browser = AuthorizationGate()
-        let model = webModel(S.self, MemoryStore(stored), authorize: { try await browser.wait() },
+        let model = webModel(S.self, MemoryStore(stored), authorize: { _ in try await browser.wait() },
                              restore: { _ in session })
         await model.start()
         XCTAssertTrue(model.isConnected)
@@ -938,4 +955,275 @@ final class GogWebAccountTests: WebAccountModelTests {
 
 final class XboxWebAccountTests: WebAccountModelTests {
     nonisolated override class var store: (any WebStoreFixture.Type)? { XboxGames.self }
+
+    /// Only Xbox has the page flow. Cancelling the whole sign-in while the
+    /// page is open must not read as the player closing the page, and the
+    /// passkey account stays connected.
+    func testCancellingTheWholeSignInWhileThePageIsOpenKeepsTheAccountWithoutThePageError() async throws {
+        let page = AuthorizationGate()
+        let model = pageModel(page)
+        defer { model.signOut() }
+        model.signIn()
+        try await eventually { page.calls == 1 }
+        XCTAssertTrue(model.isConnected)
+        XCTAssertTrue(model.isConnecting, "The page keeps the sign-in in progress")
+
+        model.cancelSignIn()
+        try await eventually { page.returnedCalls == 1 }
+        // The page's cancellation reaches the model after its task returns.
+        await drainMainQueue(times: 2)
+
+        XCTAssertNil(model.errorMessage, "Cancelling the whole sign-in is not a cancelled page")
+        XCTAssertTrue(model.isConnected, "The account the passkey signed in stays connected")
+        XCTAssertEqual(model.accountName, XboxGames.fixtureName)
+        XCTAssertFalse(model.isConnecting)
+        XCTAssertTrue(model.canRetryPageSignIn, "The account still needs the page, so it can open again")
+    }
+
+    /// Closing only the page is not a failed sign-in: the message tells the
+    /// player that downloads and launches wait, and the passkey account stays.
+    func testClosingOnlyThePageShowsTheCancelledPageMessageAndKeepsTheAccount() async throws {
+        let page = AuthorizationGate()
+        let model = pageModel(page)
+        defer { model.signOut() }
+        model.signIn()
+        try await eventually { page.calls == 1 }
+        XCTAssertFalse(model.canRetryPageSignIn, "Nothing to retry while the page is open")
+
+        page.close(1)
+        try await eventually { model.errorMessage != nil }
+
+        XCTAssertEqual(model.errorMessage, L10n.string("model.xbox.page_sign_in_cancelled"))
+        XCTAssertTrue(model.isConnected, "Closing the page keeps the passkey account connected")
+        XCTAssertEqual(model.accountName, XboxGames.fixtureName)
+        XCTAssertFalse(model.isConnecting)
+        XCTAssertTrue(model.canRetryPageSignIn, "The closed page can be opened again")
+    }
+
+    /// A page closed by the player can open again, and the retry completes
+    /// the sign-in: the page session replaces the passkey session, which closes.
+    func testThePageCanBeOpenedAgainAfterItWasClosed() async throws {
+        let page = AuthorizationGate()
+        let passkey = XboxTestSession(credentials: XboxGames.credentials("passkey-record"),
+                                      games: [XboxGames.game("1", title: "Before the page")],
+                                      needsPageSignIn: true)
+        let withPage = XboxTestSession(credentials: XboxGames.credentials("page-record"),
+                                       games: [XboxGames.game("2", title: "After the page")],
+                                       needsPageSignIn: false)
+        let signIns = PageSignIns(passkey: passkey, page: withPage)
+        let store = MemoryStore<WebAccountCredentials>(nil)
+        let model = webModel(XboxGames.self, store, pageAuthorize: { _ in try await page.wait() },
+                             signIn: { await signIns.signIn($0) })
+        defer { model.signOut() }
+
+        model.signIn()
+        try await eventually { page.calls == 1 }
+        page.close(1)
+        try await eventually { model.errorMessage != nil }
+        XCTAssertTrue(model.canRetryPageSignIn, "The closed page can be opened again")
+
+        model.retryPageSignIn()
+        try await eventually { page.calls == 2 }
+        XCTAssertNil(model.errorMessage, "The retry clears the cancelled page's error")
+        XCTAssertTrue(model.isConnecting)
+
+        page.complete(2, code: "page-record")
+        try await eventually { !model.isConnecting && !model.isLoadingGames }
+        await drainMainQueue(times: 2)
+
+        let codes = await signIns.codes
+        XCTAssertEqual(codes, ["test-code", "page-record"])
+        XCTAssertEqual(model.library.games.map(\.title), ["After the page"])
+        XCTAssertFalse(model.canRetryPageSignIn, "The page session finished the sign-in")
+        XCTAssertNil(model.errorMessage)
+        let saved = await store.value
+        XCTAssertEqual(saved, XboxGames.credentials("page-record"), "The page record is kept")
+        try await eventually { await passkey.disconnections == 1 }
+        let disconnections = await passkey.disconnections
+        XCTAssertEqual(disconnections, 1, "The passkey session closes once the page session replaces it")
+        XCTAssertTrue(passkey.credentialRevisions.isStopped, "The passkey session stops observing")
+    }
+
+    /// A passkey sign-in that still lacks the Store ticket runs the page
+    /// flow on its own: the page's record becomes the account's session and
+    /// is saved, then the page does not open again.
+    func testThePageFlowCompletesPasskeySignInAndSavesThePageRecord() async throws {
+        let page = AuthorizationGate()
+        let passkey = XboxTestSession(credentials: XboxGames.credentials("passkey-record"),
+                                      games: [XboxGames.game("1", title: "Before the page")],
+                                      needsPageSignIn: true)
+        let withPage = XboxTestSession(credentials: XboxGames.credentials("page-record"),
+                                       games: [XboxGames.game("2", title: "After the page")],
+                                       needsPageSignIn: false)
+        let signIns = PageSignIns(passkey: passkey, page: withPage)
+        let store = MemoryStore<WebAccountCredentials>(nil)
+        let model = webModel(XboxGames.self, store, pageAuthorize: { flow in
+            guard case .xbox = flow.store, case .browserConversation = flow.exchange else {
+                XCTFail("The page flow is Xbox's page conversation")
+                return ""
+            }
+            return try await page.wait()
+        }, signIn: { await signIns.signIn($0) })
+        defer { model.signOut() }
+
+        model.signIn()
+        try await eventually { page.calls == 1 }
+        XCTAssertTrue(model.isConnected, "The passkey signed the account in")
+        XCTAssertTrue(model.isConnecting, "The page keeps the sign-in in progress")
+        XCTAssertEqual(model.library.games.map(\.title), ["Before the page"])
+
+        page.complete(1, code: "page-record")
+        try await eventually {
+            let codes = await signIns.codes
+            return codes == ["test-code", "page-record"] && !model.isConnecting && !model.isLoadingGames
+        }
+        await drainMainQueue(times: 2)
+
+        let codes = await signIns.codes
+        XCTAssertEqual(codes, ["test-code", "page-record"])
+        XCTAssertEqual(model.library.games.map(\.title), ["After the page"], "The page's session is the account's")
+        XCTAssertEqual(model.accountName, XboxGames.fixtureName)
+        XCTAssertNil(model.errorMessage)
+        XCTAssertFalse(model.canRetryPageSignIn)
+        XCTAssertEqual(page.calls, 1, "The page does not open again once the record has its ticket")
+        let saved = await store.value
+        XCTAssertEqual(saved, XboxGames.credentials("page-record"), "The record with the page's ticket is what is kept")
+        try await eventually { await passkey.disconnections == 1 }
+        let disconnections = await passkey.disconnections
+        XCTAssertEqual(disconnections, 1, "The passkey session closes once the page session replaces it")
+        XCTAssertTrue(passkey.credentialRevisions.isStopped, "The passkey session stops observing")
+    }
+
+    /// A saved passkey record restores the account, then its missing Store
+    /// ticket runs the page flow on its own: the page's session replaces the
+    /// restored passkey session and its record is saved.
+    func testARestoredPasskeySessionRunsThePageFlow() async throws {
+        let page = AuthorizationGate()
+        let stored = XboxGames.credentials("passkey-record")
+        let passkey = XboxTestSession(credentials: stored,
+                                      games: [XboxGames.game("1", title: "Before the page")],
+                                      needsPageSignIn: true)
+        let withPage = XboxTestSession(credentials: XboxGames.credentials("page-record"),
+                                       games: [XboxGames.game("2", title: "After the page")],
+                                       needsPageSignIn: false)
+        let signIns = SignInCounter(session: withPage)
+        let store = MemoryStore(stored)
+        let model = webModel(XboxGames.self, store, pageAuthorize: { flow in
+            guard case .xbox = flow.store, case .browserConversation = flow.exchange else {
+                XCTFail("The page flow is Xbox's page conversation")
+                return ""
+            }
+            return try await page.wait()
+        }, signIn: { await signIns.signIn(code: $0) }, restore: { _ in passkey })
+        defer { model.signOut() }
+
+        let restoration = Task { await model.start() }
+        try await eventually { page.calls == 1 }
+        XCTAssertTrue(model.isConnected, "The restored passkey signed the account in")
+        XCTAssertTrue(model.isConnecting, "The page keeps the restored account connecting")
+        XCTAssertEqual(model.library.games.map(\.title), ["Before the page"])
+
+        page.complete(1, code: "page-record")
+        await restoration.value
+        try await eventually { !model.isConnecting && !model.isLoadingGames }
+        await drainMainQueue(times: 2)
+
+        let codes = await signIns.codes
+        XCTAssertEqual(codes, ["page-record"])
+        XCTAssertEqual(model.library.games.map(\.title), ["After the page"], "The page's session is the account's")
+        XCTAssertEqual(model.accountName, XboxGames.fixtureName)
+        XCTAssertNil(model.errorMessage)
+        XCTAssertFalse(model.canRetryPageSignIn)
+        XCTAssertEqual(page.calls, 1, "The page does not open again once the record has its ticket")
+        let saved = await store.value
+        XCTAssertEqual(saved, XboxGames.credentials("page-record"), "The record with the page's ticket is what is kept")
+        try await eventually { await passkey.disconnections == 1 }
+        let disconnections = await passkey.disconnections
+        XCTAssertEqual(disconnections, 1, "The restored passkey session closes once the page session replaces it")
+        XCTAssertTrue(passkey.credentialRevisions.isStopped, "The restored passkey session stops observing")
+    }
+
+    /// Signing out while the first library load runs must not start the page
+    /// flow or leave the account connecting.
+    func testSigningOutDuringTheInitialLibraryLoadDoesNotStartThePageFlow() async throws {
+        let page = AuthorizationGate()
+        let session = XboxTestSession(credentials: XboxGames.credentials("passkey-record"),
+                                      games: [XboxGames.game("1", title: "One")],
+                                      needsPageSignIn: true)
+        await session.expireNextGames()
+        let model = webModel(XboxGames.self, MemoryStore<WebAccountCredentials>(nil),
+                             pageAuthorize: { _ in try await page.wait() }, signIn: { _ in session })
+        defer { model.signOut() }
+
+        model.signIn()
+        try await eventually { !model.isConnected && !model.isSigningOut && !model.isConnecting }
+        await drainMainQueue(times: 2)
+
+        XCTAssertFalse(model.isConnecting, "Signing out during the first load leaves nothing connecting")
+        XCTAssertEqual(page.calls, 0, "The page flow does not start after the account signed out")
+    }
+
+    /// The device code clears as soon as the passkey sign-in is approved,
+    /// before the page flow ends.
+    func testTheDeviceCodeClearsWhenThePasskeySignInIsApproved() async throws {
+        let page = AuthorizationGate()
+        let approval = AuthorizationGate()
+        let passkey = XboxTestSession(credentials: XboxGames.credentials("passkey-record"),
+                                      games: [XboxGames.game("1", title: "Before the page")],
+                                      needsPageSignIn: true)
+        let withPage = XboxTestSession(credentials: XboxGames.credentials("page-record"),
+                                       games: [XboxGames.game("2", title: "After the page")],
+                                       needsPageSignIn: false)
+        let signIns = PageSignIns(passkey: passkey, page: withPage)
+        let model = webModel(XboxGames.self, MemoryStore<WebAccountCredentials>(nil),
+                             authorize: { prompt in
+                                 prompt(DeviceCode(code: "ABCD-EFGH", url: URL(string: "https://example.org")!))
+                                 return try await approval.wait()
+                             },
+                             pageAuthorize: { _ in try await page.wait() },
+                             signIn: { await signIns.signIn($0) })
+        defer { model.signOut() }
+
+        model.signIn()
+        try await eventually { model.deviceCode != nil }
+        XCTAssertEqual(model.deviceCode?.code, "ABCD-EFGH")
+
+        approval.complete(1, code: "test-code")
+        try await eventually { page.calls == 1 }
+        XCTAssertNil(model.deviceCode, "The code clears once the passkey sign-in is approved")
+        XCTAssertTrue(model.isConnecting, "The page keeps the sign-in in progress")
+
+        page.complete(1, code: "page-record")
+        try await eventually { !model.isConnecting && !model.isLoadingGames }
+        XCTAssertNil(model.deviceCode)
+    }
+
+    /// A passkey sign-in whose account still needs the page, with the page open.
+    @MainActor
+    private func pageModel(_ page: AuthorizationGate) -> WebAccountModel<XboxGames> {
+        let session = XboxTestSession(credentials: XboxGames.credentials("current"),
+                                      games: [XboxGames.game("1", title: "One")], needsPageSignIn: true)
+        return webModel(XboxGames.self, MemoryStore<WebAccountCredentials>(nil),
+                        pageAuthorize: { _ in try await page.wait() }, signIn: { _ in session })
+    }
+}
+
+/// The passkey sign-in and the page flow's sign-in, each answering its own
+/// code: the passkey's first, the page's record second.
+private actor PageSignIns {
+    private let passkey: WebSession
+    private let page: WebSession
+    private var calls = 0
+    private(set) var codes: [String] = []
+
+    init(passkey: WebSession, page: WebSession) {
+        self.passkey = passkey
+        self.page = page
+    }
+
+    func signIn(_ code: String) -> WebSession {
+        calls += 1
+        codes.append(code)
+        return calls == 1 ? passkey : page
+    }
 }
