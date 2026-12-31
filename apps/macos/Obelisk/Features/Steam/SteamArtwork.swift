@@ -78,7 +78,7 @@ struct SteamArtwork: View {
 
     @ViewBuilder private var icon: some View {
         if iconHash.count == 40 && iconHash.allSatisfy(\.isHexDigit),
-           let url = URL(string: "https://media.steampowered.com/steamcommunity/public/images/apps/\(appId)/\(iconHash).jpg") {
+           let url = URL(string: "https://shared.fastly.steamstatic.com/community_assets/images/apps/\(appId)/\(iconHash).jpg") {
             CachedArtwork(url: url, maxPixelSize: 64) { image in
                 ArtworkPlaceholder().overlay { image.resizable().scaledToFit().padding(30) }
             } placeholder: {

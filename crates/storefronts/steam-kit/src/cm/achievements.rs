@@ -217,7 +217,7 @@ fn achievement_icon(app_id: u32, icon: &str) -> String {
         && matches!(extension, "jpg" | "png")
     {
         return format!(
-            "https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/{app_id}/{icon}"
+            "https://shared.fastly.steamstatic.com/community_assets/images/apps/{app_id}/{icon}"
         );
     }
     reqwest::Url::parse(icon)
@@ -403,7 +403,7 @@ mod tests {
         assert_eq!(
             achievement_icon(1030300, file),
             format!(
-                "https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/1030300/{file}"
+                "https://shared.fastly.steamstatic.com/community_assets/images/apps/1030300/{file}"
             )
         );
         assert!(achievement_icon(620, "../icon.jpg").is_empty());
