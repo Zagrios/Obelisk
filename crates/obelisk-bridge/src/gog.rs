@@ -132,6 +132,7 @@ impl From<client::Achievement> for LibraryAchievement {
             hidden: value.hidden,
             unlocked: value.unlocked,
             unlocked_at: value.unlock_time,
+            players_share: None,
         }
     }
 }

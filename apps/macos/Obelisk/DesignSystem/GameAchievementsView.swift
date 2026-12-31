@@ -115,6 +115,15 @@ struct GameAchievementsList: View {
         }
     }
 
+    /// When the player unlocked it, or that it is locked; nil when its store
+    /// did not tell when.
+    private func status(of item: GameAchievement) -> String? {
+        if let date = item.unlockDate {
+            return date.formatted(.dateTime.day().month(.abbreviated).year().locale(L10n.locale))
+        }
+        return item.unlocked ? nil : L10n.string("ui.game.achievements.locked")
+    }
+
     private func row(_ item: GameAchievement) -> some View {
         HStack(alignment: .center, spacing: 14) {
             CachedArtwork(url: URL(string: item.iconUrl), maxPixelSize: Int((44 * displayScale).rounded(.up))) { image in
@@ -138,11 +147,9 @@ struct GameAchievementsList: View {
                 if !item.description.isEmpty {
                     Text(item.description).font(.system(size: 12)).foregroundStyle(.secondary)
                 }
-                if let date = item.unlockDate {
-                    Text(date, format: .dateTime.day().month(.abbreviated).year().locale(L10n.locale))
-                        .font(.system(size: 11)).foregroundStyle(.tertiary)
-                } else if !item.unlocked {
-                    Text(L10n.string("ui.game.achievements.locked"))
+                let details = [status(of: item), item.playersText].compactMap(\.self)
+                if !details.isEmpty {
+                    Text(details.joined(separator: " · "))
                         .font(.system(size: 11)).foregroundStyle(.tertiary)
                 }
             }

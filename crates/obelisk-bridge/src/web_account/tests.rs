@@ -123,6 +123,7 @@ impl WebStore for Scripted {
                 hidden: false,
                 unlocked: *unlocked,
                 unlocked_at: None,
+                players_share: None,
             })
             .collect())
     }

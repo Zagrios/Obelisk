@@ -78,12 +78,24 @@ struct GameAchievement: Sendable {
     let hidden: Bool
     let unlocked: Bool
     let unlockDate: Date?
+    /// The share of the game's players who unlocked it, from 0 to 1; nil when
+    /// its store does not tell.
+    var playersShare: Double? = nil
+
+    /// Such as "12.5% of players"; nil without a share.
+    var playersText: String? {
+        playersShare.map {
+            L10n.string("ui.game.achievements.players",
+                        $0.formatted(.percent.precision(.fractionLength(1)).locale(L10n.locale)))
+        }
+    }
 }
 
 extension GameAchievement {
     init(_ value: LibraryAchievement) {
         self.init(id: value.id, name: value.name, description: value.description, iconUrl: value.iconUrl,
                   hidden: value.hidden, unlocked: value.unlocked,
-                  unlockDate: value.unlockedAt.map { Date(timeIntervalSince1970: TimeInterval($0)) })
+                  unlockDate: value.unlockedAt.map { Date(timeIntervalSince1970: TimeInterval($0)) },
+                  playersShare: value.playersShare)
     }
 }

@@ -110,6 +110,7 @@ impl From<client::Achievement> for LibraryAchievement {
                 .as_deref()
                 .filter(|_| value.unlocked)
                 .and_then(obelisk_core::date::unix_seconds),
+            players_share: None,
         }
     }
 }

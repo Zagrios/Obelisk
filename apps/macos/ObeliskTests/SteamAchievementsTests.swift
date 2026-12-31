@@ -45,6 +45,17 @@ final class SteamAchievementsTests: XCTestCase {
         XCTAssertEqual(model.fraction, 0.5)
     }
 
+    func testAchievementTellsTheShareOfPlayersWhoUnlockedIt() {
+        func text(_ share: Double?) -> String? {
+            GameAchievement(LibraryAchievement(id: "a", name: "", description: "", iconUrl: "", hidden: false,
+                                               unlocked: false, unlockedAt: nil, playersShare: share)).playersText
+        }
+        let percent = 0.125.formatted(.percent.precision(.fractionLength(1)).locale(L10n.locale))
+        XCTAssertEqual(text(0.125), L10n.string("ui.game.achievements.players", percent))
+        XCTAssertEqual(text(0.125)?.contains(percent), true)
+        XCTAssertNil(text(nil), "a store that tells no share shows none")
+    }
+
     @MainActor
     func testRenderAchievementHeaderAndPanel() async throws {
         guard let path = ProcessInfo.processInfo.environment["OBELISK_RENDER_PREVIEWS"] else {
@@ -118,7 +129,7 @@ final class SteamAchievementsTests: XCTestCase {
     }
 
     private static func achievement(_ id: String, unlocked: Bool) -> GameAchievement {
-        GameAchievement(id: id, name: unlocked ? "Une première victoire" : "Un nouveau défi", description: "Terminer une partie et défendre le royaume.", iconUrl: "", hidden: false, unlocked: unlocked, unlockDate: unlocked ? Date(timeIntervalSince1970: 1_790_000_000) : nil)
+        GameAchievement(id: id, name: unlocked ? "Une première victoire" : "Un nouveau défi", description: "Terminer une partie et défendre le royaume.", iconUrl: "", hidden: false, unlocked: unlocked, unlockDate: unlocked ? Date(timeIntervalSince1970: 1_790_000_000) : nil, playersShare: 0.125)
     }
     @MainActor
     private func eventually(_ condition: () -> Bool) async throws {

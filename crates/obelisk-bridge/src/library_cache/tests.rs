@@ -372,6 +372,7 @@ fn achievement(id: &str, unlocked: bool) -> LibraryAchievement {
         hidden: false,
         unlocked,
         unlocked_at: unlocked.then_some(1_790_000_000),
+        players_share: Some(0.125),
     }
 }
 
@@ -471,6 +472,29 @@ fn a_games_achievements_are_read_again_once_it_was_played_or_in_another_language
     );
     assert_eq!(
         cache.gog_library("7".into())[0].achievement_share,
+        Some(1.0),
+        "what was read shows until it is read again"
+    );
+}
+
+#[test]
+fn achievements_kept_before_their_format_are_read_again() {
+    let directory = TempDir::new().unwrap();
+    let cache = cache(&directory);
+    let library = cache.steam(7);
+    library.games(vec![owned(620, "Portal 2")]);
+    library.achievements().keep(&[read("620", true)], "french");
+    let current = || library.achievements().current(vec![620], "french");
+    assert_eq!(current(), (vec![read("620", true)], vec![]));
+
+    library.achievements().account.update(|entry| {
+        entry[ACHIEVEMENTS]
+            .as_object_mut()
+            .is_some_and(|kept| kept.remove("format").is_some())
+    });
+    assert_eq!(current(), (vec![], vec![620]));
+    assert_eq!(
+        cache.steam_library(7, "french".into())[0].achievement_share,
         Some(1.0),
         "what was read shows until it is read again"
     );

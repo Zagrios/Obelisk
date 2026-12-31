@@ -198,6 +198,7 @@ impl From<client::Achievement> for LibraryAchievement {
             unlocked: value.unlocked,
             unlocked_at: (value.unlocked && value.unlock_time > 0)
                 .then_some(u64::from(value.unlock_time)),
+            players_share: value.players_share,
         }
     }
 }
