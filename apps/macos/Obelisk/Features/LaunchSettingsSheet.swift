@@ -390,6 +390,9 @@ struct LaunchSettingsSheet: View {
                     SheetSection(title: L10n.string("ui.launch_settings.cpu")) {
                         ObeliskCard { translatorRow }
                     }
+                    SheetSection(title: "Controller") {
+                        ObeliskCard { controllerLayoutRow(settings) }
+                    }
                     SheetSection(title: L10n.string("ui.launch_settings.graphics")) {
                         ObeliskCard {
                             graphicsRow(settings)
@@ -521,6 +524,23 @@ struct LaunchSettingsSheet: View {
                 Text(Self.name(of: offer.translator))
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func controllerLayoutRow(_ settings: LaunchSettings) -> some View {
+        ObeliskRow(title: "Button labels") {
+            SymbolTile(name: "gamecontroller.fill", colors: TileColors.green)
+        } detail: {
+            Text("Match Xbox positions or the printed labels on Nintendo controllers.")
+        } accessory: {
+            GlassMenuPicker(title: "Button labels", value: Self.name(of: settings.controllerLayout),
+                            selection: Binding(get: { settings.controllerLayout },
+                                               set: { layout in model.choose { $0.controllerLayout = layout } }),
+                            identifier: "launch-settings-controller-layout") {
+                Text(Self.name(of: .automatic)).tag(LaunchControllerLayout.automatic)
+                Text(Self.name(of: .xbox)).tag(LaunchControllerLayout.xbox)
+                Text(Self.name(of: .nintendo)).tag(LaunchControllerLayout.nintendo)
             }
         }
     }
@@ -666,6 +686,14 @@ struct LaunchSettingsSheet: View {
 
     private func marked(_ name: String, isDefault: Bool) -> String {
         isDefault ? L10n.string("ui.launch_settings.default", name) : name
+    }
+
+    static func name(of layout: LaunchControllerLayout) -> String {
+        switch layout {
+        case .automatic: "Automatic"
+        case .xbox: "Xbox positions"
+        case .nintendo: "Nintendo labels"
+        }
     }
 
     static func name(of engine: LaunchEngine) -> String {

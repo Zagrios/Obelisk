@@ -72,6 +72,9 @@ pub struct Settings {
     /// The environment variables every Wine command of its prefix runs
     /// with, over Obelisk's own.
     pub variables: BTreeMap<String, String>,
+    /// How the input service maps controller face buttons to XInput actions.
+    #[serde(default)]
+    pub controller_layout: ControllerLayout,
     /// How Wine loads some of its DLLs, as `WINEDLLOVERRIDES` spells them.
     pub dll_overrides: BTreeMap<String, String>,
     /// Metal's Performance HUD shows over the game.
@@ -170,6 +173,7 @@ impl Settings {
             engine: Some(self.engine),
             graphics: Some(self.graphics),
             ray_tracing: Some(self.options.ray_tracing),
+            controller_layout: Some(self.controller_layout),
             compatibility: self.compatibility,
             render_percent: Some(self.render_percent),
             metalfx_spatial: self.metalfx_spatial,
@@ -436,6 +440,9 @@ pub struct Choices {
     pub graphics: Option<Graphics>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ray_tracing: Option<bool>,
+    /// The controller's face-button convention, when it differs from automatic detection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub controller_layout: Option<ControllerLayout>,
     /// Wine's own Direct3D over OpenGL instead of the backend. Apart from
     /// `graphics`, so a file that keeps it still opens in an older build.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -468,6 +475,29 @@ pub struct Choices {
     /// the game starts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame_cap: Option<u32>,
+}
+
+/// How the input service maps controller face buttons before Wine exposes XInput.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControllerLayout {
+    /// Nintendo hardware uses Nintendo labels; other controllers preserve their positions.
+    #[default]
+    Automatic,
+    /// Preserve Xbox/XInput's physical face-button positions.
+    Xbox,
+    /// Match the printed A/B/X/Y labels on a Nintendo controller.
+    Nintendo,
+}
+
+impl ControllerLayout {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Automatic => "auto",
+            Self::Xbox => "xbox",
+            Self::Nintendo => "nintendo",
+        }
+    }
 }
 
 /// What translates a game's x86 code on one engine.
@@ -636,6 +666,7 @@ impl Choices {
             processes: profile.processes.and_then(|rules| rules.for_engine(engine)),
             arguments: crate::wine::command_line(self.arguments.as_deref().unwrap_or_default()),
             variables: profile.variables.clone(),
+            controller_layout: self.controller_layout.unwrap_or_default(),
             dll_overrides: profile.dll_overrides.clone(),
             performance_hud: self.performance_hud,
             render_percent: self
@@ -704,6 +735,8 @@ impl Choices {
             graphics: (applied.graphics != graphics).then_some(applied.graphics),
             ray_tracing: (applied.options.ray_tracing != options.ray_tracing)
                 .then_some(applied.options.ray_tracing),
+            controller_layout: (applied.controller_layout != ControllerLayout::Automatic)
+                .then_some(applied.controller_layout),
             compatibility: applied.compatibility,
             render_percent: (applied.render_percent != FULL_RENDER_PERCENT)
                 .then_some(applied.render_percent),

@@ -3,7 +3,8 @@
 //! Engine, CPU and GPU choices each engine allows without asking again.
 use game_runtime::{
     launch_settings::{
-        self, Choices, ENGINES, EngineOffer, GraphicsOffer, GraphicsOption, Translator, View,
+        self, Choices, ControllerLayout, ENGINES, EngineOffer, GraphicsOffer, GraphicsOption, Translator,
+        View,
     },
     wine::{Engine, Graphics},
 };
@@ -16,6 +17,8 @@ pub struct LaunchSettings {
     pub graphics: LaunchGraphics,
     /// Direct3D 12 offers DirectX Raytracing, on D3DMetal.
     pub ray_tracing: bool,
+    /// The controller face-button convention for the game's next launch.
+    pub controller_layout: LaunchControllerLayout,
     /// Wine's own Direct3D renders the game through OpenGL instead of
     /// `graphics`.
     #[uniffi(default = false)]
@@ -66,6 +69,8 @@ pub struct LaunchChoices {
     pub graphics: Option<LaunchGraphics>,
     #[uniffi(default = None)]
     pub ray_tracing: Option<bool>,
+    #[uniffi(default = None)]
+    pub controller_layout: Option<LaunchControllerLayout>,
     #[uniffi(default = false)]
     pub compatibility: bool,
     #[uniffi(default = None)]
@@ -85,6 +90,14 @@ pub struct LaunchChoices {
     /// The most frames a second, 0 for the screen's refresh rate.
     #[uniffi(default = None)]
     pub frame_cap: Option<u32>,
+}
+
+/// The face-button convention Obelisk asks its input service to use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum LaunchControllerLayout {
+    Automatic,
+    Xbox,
+    Nintendo,
 }
 
 /// What runs a Windows game's Wine.
@@ -154,6 +167,7 @@ impl From<View> for LaunchSettings {
             engine: view.settings.engine.into(),
             graphics: view.settings.graphics.into(),
             ray_tracing: view.settings.options.ray_tracing,
+            controller_layout: view.settings.controller_layout.into(),
             compatibility: view.settings.compatibility,
             render_percent: view.settings.render_percent,
             metalfx_spatial: view.settings.metalfx_spatial,
@@ -215,6 +229,7 @@ impl From<Choices> for LaunchChoices {
             engine: choices.engine.map(Into::into),
             graphics: choices.graphics.map(Into::into),
             ray_tracing: choices.ray_tracing,
+            controller_layout: choices.controller_layout.map(Into::into),
             compatibility: choices.compatibility,
             render_percent: choices.render_percent,
             metalfx_spatial: choices.metalfx_spatial,
@@ -235,6 +250,7 @@ impl From<LaunchChoices> for launch_settings::Choices {
             engine: choices.engine.map(Into::into),
             graphics: choices.graphics.map(Into::into),
             ray_tracing: choices.ray_tracing,
+            controller_layout: choices.controller_layout.map(Into::into),
             compatibility: choices.compatibility,
             render_percent: choices.render_percent,
             metalfx_spatial: choices.metalfx_spatial,
@@ -253,6 +269,26 @@ impl From<LaunchChoices> for launch_settings::Choices {
 #[uniffi::export]
 pub fn set_display_refresh_rate(hertz: u32) {
     launch_settings::set_display_rate(hertz);
+}
+
+impl From<ControllerLayout> for LaunchControllerLayout {
+    fn from(layout: ControllerLayout) -> Self {
+        match layout {
+            ControllerLayout::Automatic => Self::Automatic,
+            ControllerLayout::Xbox => Self::Xbox,
+            ControllerLayout::Nintendo => Self::Nintendo,
+        }
+    }
+}
+
+impl From<LaunchControllerLayout> for ControllerLayout {
+    fn from(layout: LaunchControllerLayout) -> Self {
+        match layout {
+            LaunchControllerLayout::Automatic => Self::Automatic,
+            LaunchControllerLayout::Xbox => Self::Xbox,
+            LaunchControllerLayout::Nintendo => Self::Nintendo,
+        }
+    }
 }
 
 impl From<Engine> for LaunchEngine {
