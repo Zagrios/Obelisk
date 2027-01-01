@@ -317,8 +317,10 @@ final class RatingProfile: Identifiable {
         // An absent or fully filtered list cannot tell us whether the author used any arguments.
         let arguments = RatingArgumentImport(options.customArguments ?? [])
         let launchArguments = arguments.line ?? current.choices.arguments
+        // No rating tells whether its author ran DLSS on MetalFX: the player's choice stays.
         let choices = LaunchChoices(arguments: launchArguments, engine: engine, graphics: graphics,
                                     rayTracing: rayTracing, compatibility: options.compatibility,
+                                    dlssOnMetalfx: current.choices.dlssOnMetalfx,
                                     renderPercent: options.renderPercent, metalfxSpatial: options.metalfxSpatial,
                                     lowLatency: options.lowLatency, emulateModes: options.emulateModes,
                                     scrollPercent: options.scrollPercent, performanceHud: options.performanceHud,

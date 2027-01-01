@@ -1,0 +1,2 @@
+obelisk: engine=wine-linux graphics=dxmt game_mode=off voile=v26.3.0-26.beta3
+neptune: D3D12CreateDevice: host advertises no D3D12 support (caps=0x00000001)

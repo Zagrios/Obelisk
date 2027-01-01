@@ -1,0 +1,3 @@
+obelisk: engine=wine-macos graphics=dxmt voile=v26.3.0-26.beta3
+info:  Maximum supported feature level: D3D_FEATURE_LEVEL_11_1
+err:   Minimum required feature level D3D_FEATURE_LEVEL_12_0 not supported

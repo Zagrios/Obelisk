@@ -1,0 +1,11 @@
+obelisk: engine=wine-linux graphics=d3dmetal game_mode=off voile=v26.3.0-26.beta3
+wsd: window 1 overlay: frame held 90.0 ms, shown at 01:49:05.418
+wsd: client 783: relative mouse on -> CGAssociateMouseAndMouseCursorPosition(0) = 0
+wsd: client 783: relative mouse off -> CGAssociateMouseAndMouseCursorPosition(1) = 0
+neptune unixlib wsi (wsd): 1740 presents (1734 shown events), last 60: interval avg 23.169 ms, fence wait avg 19.061 ms, pacing wait avg 0.000 ms, pacing timeouts 0, presents without fence 0, fence timeouts 0
+client: VTEST_CLIENT_ERROR_CONTEXT_LOST
+wsd: window 1 overlay: frame held 70.0 ms, shown at 01:49:06.658
+neptune: vtest: the render server closed the connection -- device removed
+0264:err:dbghelp_msc:codeview_process_info Unknown CODEVIEW signature 00000000 in module L"ntdll"
+0264:err:dbghelp_msc:codeview_process_info Unknown CODEVIEW signature 00000000 in module L"kernel32"
+0264:err:dbghelp_msc:codeview_process_info Unknown CODEVIEW signature 00000000 in module L"kernelbase"

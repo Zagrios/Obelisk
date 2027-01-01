@@ -19,6 +19,11 @@ fn completed(prefix: &Path) -> std::io::Result<BTreeSet<String>> {
     }
 }
 
+/// Whether `prefix` ran any prerequisite.
+pub(super) fn ran(prefix: &Path) -> bool {
+    completed(prefix).is_ok_and(|ran| !ran.is_empty())
+}
+
 /// Records `ran` as the prerequisites `prefix` ran.
 fn record(prefix: &Path, ran: &BTreeSet<String>) -> std::io::Result<()> {
     let text: Vec<_> = ran.iter().map(String::as_str).collect();

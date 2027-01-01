@@ -182,9 +182,38 @@ fn previous_log(log: &Path) -> PathBuf {
     log.with_extension("previous.log")
 }
 
+/// Left by the Game session of the installation in `install`, of the game
+/// logging to `log`, that failed early with DLSS on MetalFX, until its next
+/// launch.
+pub(crate) fn dlss_on_metalfx_stopped(log: &Path, install: &Path) -> PathBuf {
+    of_installation(log, install, "dlss-on-metalfx-stopped")
+}
+
 /// The log of the input service that serves the game logging to `log`.
 pub(crate) fn input_log(log: &Path) -> PathBuf {
     log.with_extension("input.log")
+}
+
+/// What the last run of the installation in `install`, of the game logging
+/// to `log`, went wrong on, until its next launch.
+pub(crate) fn finding(log: &Path, install: &Path) -> PathBuf {
+    of_installation(log, install, "finding.json")
+}
+
+/// The file `extension` names beside `log`, of the installation in `install`
+/// alone: one per version of the game, named after its folder as its Wine
+/// prefix is.
+fn of_installation(log: &Path, install: &Path, extension: &str) -> PathBuf {
+    let mut name = install.file_name().unwrap_or_default().to_owned();
+    name.push(".");
+    name.push(extension);
+    log.with_extension(name)
+}
+
+/// The backtrace of every thread of the game logging to `log`, taken the
+/// last time it froze.
+pub(crate) fn backtrace(log: &Path) -> PathBuf {
+    log.with_extension("backtrace.log")
 }
 
 /// The report of Steam launch `run` of `app_id`, in `folder`.
@@ -242,7 +271,7 @@ fn game_files(home: &Path, game: Game<'_>) -> Vec<PathBuf> {
     }
     if let Some((build, _)) = played {
         let log = game_log(home, game, build);
-        let logs = [previous_log(&log), input_log(&log)];
+        let logs = [previous_log(&log), input_log(&log), backtrace(&log)];
         files.extend(
             std::iter::once(log)
                 .chain(logs)
