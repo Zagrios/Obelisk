@@ -321,6 +321,7 @@ final class RatingProfile: Identifiable {
                                     rayTracing: rayTracing, compatibility: options.compatibility,
                                     renderPercent: options.renderPercent, metalfxSpatial: options.metalfxSpatial,
                                     lowLatency: options.lowLatency, emulateModes: options.emulateModes,
+                                    retina: current.choices.retina,
                                     scrollPercent: options.scrollPercent, performanceHud: options.performanceHud,
                                     gameMode: options.gameMode, frameCap: cap)
         var changes: [Change] = []

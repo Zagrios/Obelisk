@@ -212,6 +212,7 @@ struct LaunchRecommendation: Equatable {
         if community != nil {
             var controls = target
             controls.arguments = choices.arguments
+            controls.retina = choices.retina
             controls.performanceHud = choices.performanceHud
             controls.scrollPercent = choices.scrollPercent
             controls.frameCap = choices.frameCap

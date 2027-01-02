@@ -91,6 +91,9 @@ pub struct Settings {
     /// a full-screen game at one of them to the screen.
     #[serde(default)]
     pub emulate_modes: bool,
+    /// Report the display’s backing pixels to the game on Rosetta’s Wine.
+    #[serde(default)]
+    pub retina: bool,
     /// How far a mouse wheel's notch scrolls, in whole percent of Wine's own.
     #[serde(default = "normal_scroll_percent")]
     pub scroll_percent: u16,
@@ -175,6 +178,7 @@ impl Settings {
             metalfx_spatial: self.metalfx_spatial,
             low_latency: self.low_latency,
             emulate_modes: self.emulate_modes,
+            retina: self.retina,
             scroll_percent: Some(self.scroll_percent),
             performance_hud: self.performance_hud,
             game_mode: Some(self.game_mode),
@@ -452,6 +456,9 @@ pub struct Choices {
     /// Wine lists the common display modes a screen lacks.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub emulate_modes: bool,
+    /// Use the full Retina desktop on Rosetta’s Wine.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub retina: bool,
     /// How far a mouse wheel's notch scrolls, in whole percent; a plain
     /// integer, so an older build still reads the file.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -505,6 +512,8 @@ pub struct EngineOffer {
     pub compatibility: bool,
     /// Whether its Wine can list display modes the screen lacks.
     pub emulate_modes: bool,
+    /// Whether its Mac driver can expose the full Retina desktop.
+    pub retina: bool,
 }
 
 /// What one graphics backend offers on one engine.
@@ -541,6 +550,7 @@ pub const ENGINES: [EngineOffer; 3] = [
         game_mode: true,
         compatibility: true,
         emulate_modes: true,
+        retina: true,
     },
     EngineOffer {
         engine: Engine::Linux,
@@ -560,6 +570,7 @@ pub const ENGINES: [EngineOffer; 3] = [
         game_mode: true,
         compatibility: false,
         emulate_modes: false,
+        retina: false,
     },
     // Its runtime's DXMT reads the same DXMT_CONFIG and MetalFX variable as
     // Voile's; a low-latency option is not known to reach it.
@@ -574,6 +585,7 @@ pub const ENGINES: [EngineOffer; 3] = [
         game_mode: false,
         compatibility: false,
         emulate_modes: false,
+        retina: false,
     },
 ];
 
@@ -623,6 +635,7 @@ impl Choices {
             metalfx_spatial: false,
             low_latency: false,
             emulate_modes: self.emulate_modes && offered.emulate_modes,
+            retina: self.retina && offered.retina,
             scroll_percent: self
                 .scroll_percent
                 .filter(|percent| SCROLL_PERCENTS.contains(percent))
@@ -710,6 +723,7 @@ impl Choices {
             metalfx_spatial: applied.metalfx_spatial,
             low_latency: applied.low_latency,
             emulate_modes: applied.emulate_modes,
+            retina: applied.retina,
             scroll_percent: (applied.scroll_percent != NORMAL_SCROLL_PERCENT)
                 .then_some(applied.scroll_percent),
             performance_hud: self.performance_hud,

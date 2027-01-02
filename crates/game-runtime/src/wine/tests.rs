@@ -1952,6 +1952,7 @@ fn a_configuration_reaches_its_game_session_whole() {
             metalfx_spatial: true,
             low_latency: true,
             emulate_modes: true,
+            retina: true,
             scroll_percent: 150,
             locale: Some("it_IT".into()),
         },
@@ -1995,6 +1996,13 @@ fn a_configuration_reaches_its_game_session_whole() {
             "emulate_modes",
             Settings {
                 emulate_modes: false,
+                ..config.settings.clone()
+            },
+        ),
+        (
+            "retina",
+            Settings {
+                retina: false,
                 ..config.settings.clone()
             },
         ),

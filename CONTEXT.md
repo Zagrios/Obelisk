@@ -106,6 +106,9 @@ _Avoid_: bottle, container, game settings, profile (what Obelisk itself knows of
 What renders a Windows game's Direct3D through Metal: D3DMetal, for Direct3D 11 and 12 in 64-bit programs, or DXMT, for Direct3D 10 and 11. A game has one, as Windows has one dxgi per process: on DXMT it has no Direct3D 12. On Rosetta's Wine, a 32-bit program of a game on D3DMetal renders through DXMT.
 _Avoid_: renderer, translation layer
 
+**Retina resolution**:
+A choice in Launch settings that lets Rosetta's Wine expose the Retina display's full pixel dimensions to a Windows game. It takes effect on the next launch of that installation. The game still chooses how many pixels to render.
+
 **Render resolution**:
 The share of the screen's backing pixels, per axis and in whole percent, that a Windows game sees and renders at, picked in Launch settings: Native, all of them, by default, and offered by the Linux engine.
 _Avoid_: resolution (the game's own, which it picks in its settings), scale, Retina mode

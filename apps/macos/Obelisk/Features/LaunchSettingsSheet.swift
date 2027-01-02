@@ -409,6 +409,10 @@ struct LaunchSettingsSheet: View {
                                 ObeliskCardDivider()
                                 renderPercentRow(settings, lowest: lowest)
                             }
+                            if model.engineOffer?.retina == true {
+                                ObeliskCardDivider()
+                                retinaRow(settings)
+                            }
                             if model.engineOffer?.emulateModes == true {
                                 ObeliskCardDivider()
                                 emulateModesRow(settings)
@@ -582,6 +586,13 @@ struct LaunchSettingsSheet: View {
                 }
             }
         }
+    }
+
+    private func retinaRow(_ settings: LaunchSettings) -> some View {
+        toggleRow(title: L10n.string("ui.launch_settings.retina"),
+                  detail: L10n.string("ui.launch_settings.retina_detail"),
+                  symbol: "display", colors: TileColors.blue,
+                  identifier: "launch-settings-retina", isOn: settings.retina) { $0.retina = $1 }
     }
 
     private func emulateModesRow(_ settings: LaunchSettings) -> some View {
