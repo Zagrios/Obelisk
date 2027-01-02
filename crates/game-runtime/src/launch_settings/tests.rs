@@ -325,6 +325,7 @@ fn every_kind_of_choices() -> [Choices; 5] {
             metalfx_spatial: false,
             low_latency: false,
             emulate_modes: false,
+            retina: false,
             scroll_percent: Some(100),
         },
         Choices {
@@ -1203,6 +1204,45 @@ fn low_input_delay_is_kept_where_its_backend_takes_it() {
 }
 
 #[test]
+fn retina_is_opt_in_for_rosetta_and_independent_of_classic_modes() {
+    for engine in [Engine::Rosetta, Engine::Linux, Engine::Arm64] {
+        assert_eq!(offer(engine).retina, engine == Engine::Rosetta);
+        let choices = Choices {
+            engine: Some(engine),
+            retina: true,
+            ..Choices::default()
+        };
+        let settings = choices.apply(&Profile::default());
+        assert_eq!(settings.retina, engine == Engine::Rosetta);
+        assert!(!settings.emulate_modes);
+        assert_eq!(
+            choices.normalized(&Profile::default()).retina,
+            settings.retina
+        );
+    }
+}
+
+#[test]
+fn retina_follows_one_installation_and_reset_removes_the_preference() {
+    let directory = tempfile::tempdir().unwrap();
+    let library = directory.path();
+    let game = Install::new(Path::new("/games/one"));
+    let other = Install::new(Path::new("/games/two"));
+    let read = |install| of(library, OTHER, install, None, None).settings.retina;
+    let choices = Choices {
+        retina: true,
+        ..Choices::default()
+    };
+    assert!(!read(game));
+    choose(library, OTHER, game, None, None, choices).unwrap();
+    assert!(read(game));
+    assert!(!read(other));
+    choose(library, OTHER, game, None, None, Choices::default()).unwrap();
+    assert!(!read(game));
+    assert!(!library.join("LaunchSettings/one.json").exists());
+}
+
+#[test]
 fn only_rosetta_s_wine_emulates_display_modes_and_only_on_is_kept() {
     for (engine, taken) in [(Engine::Rosetta, true), (Engine::Linux, false)] {
         let choices = Choices {
@@ -1364,6 +1404,7 @@ fn every_choice() -> Choices {
         metalfx_spatial: true,
         low_latency: true,
         emulate_modes: true,
+        retina: true,
         scroll_percent: Some(150),
     }
 }

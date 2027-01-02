@@ -31,6 +31,8 @@ pub struct LaunchSettings {
     /// Wine lists the common display modes the screen lacks.
     #[uniffi(default = false)]
     pub emulate_modes: bool,
+    #[uniffi(default = false)]
+    pub retina: bool,
     /// How far a mouse wheel's notch scrolls, in whole percent of Wine's own.
     #[uniffi(default = 100)]
     pub scroll_percent: u16,
@@ -76,6 +78,8 @@ pub struct LaunchChoices {
     pub low_latency: bool,
     #[uniffi(default = false)]
     pub emulate_modes: bool,
+    #[uniffi(default = false)]
+    pub retina: bool,
     #[uniffi(default = None)]
     pub scroll_percent: Option<u16>,
     #[uniffi(default = false)]
@@ -139,6 +143,8 @@ pub struct LaunchEngineOffer {
     /// Whether its Wine can list display modes the screen lacks.
     #[uniffi(default = false)]
     pub emulate_modes: bool,
+    #[uniffi(default = false)]
+    pub retina: bool,
 }
 
 /// One backend's offer on one engine.
@@ -159,6 +165,7 @@ impl From<View> for LaunchSettings {
             metalfx_spatial: view.settings.metalfx_spatial,
             low_latency: view.settings.low_latency,
             emulate_modes: view.settings.emulate_modes,
+            retina: view.settings.retina,
             scroll_percent: view.settings.scroll_percent,
             performance_hud: view.settings.performance_hud,
             game_mode: view.settings.game_mode,
@@ -189,6 +196,7 @@ fn engine_offer(offer: &EngineOffer, default: Graphics) -> LaunchEngineOffer {
         game_mode: offer.game_mode,
         compatibility: offer.compatibility,
         emulate_modes: offer.emulate_modes,
+        retina: offer.retina,
     }
 }
 
@@ -220,6 +228,7 @@ impl From<Choices> for LaunchChoices {
             metalfx_spatial: choices.metalfx_spatial,
             low_latency: choices.low_latency,
             emulate_modes: choices.emulate_modes,
+            retina: choices.retina,
             scroll_percent: choices.scroll_percent,
             performance_hud: choices.performance_hud,
             game_mode: choices.game_mode,
@@ -240,6 +249,7 @@ impl From<LaunchChoices> for launch_settings::Choices {
             metalfx_spatial: choices.metalfx_spatial,
             low_latency: choices.low_latency,
             emulate_modes: choices.emulate_modes,
+            retina: choices.retina,
             scroll_percent: choices.scroll_percent,
             performance_hud: choices.performance_hud,
             game_mode: choices.game_mode,
@@ -414,6 +424,23 @@ mod tests {
         );
         assert!(!chosen(with(LaunchEngine::Rosetta, LaunchGraphics::D3dMetal)).metalfx_spatial);
         assert!(!chosen(with(LaunchEngine::Linux, LaunchGraphics::Dxmt)).metalfx_spatial);
+    }
+
+    #[test]
+    fn retina_crosses_both_ways_for_rosetta_alone() {
+        for engine in [LaunchEngine::Rosetta, LaunchEngine::Linux] {
+            let on = engine == LaunchEngine::Rosetta;
+            let settings = chosen(LaunchChoices {
+                engine: Some(engine),
+                retina: true,
+                ..LaunchChoices::default()
+            });
+            assert_eq!(settings.retina, on);
+            assert_eq!(settings.choices.retina, on);
+            for offer in settings.engines {
+                assert_eq!(offer.retina, offer.engine == LaunchEngine::Rosetta);
+            }
+        }
     }
 
     #[test]

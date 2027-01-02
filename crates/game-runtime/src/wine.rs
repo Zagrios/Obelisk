@@ -283,6 +283,9 @@ impl Config {
         if self.settings.low_latency {
             header.push_str(" low_latency=on");
         }
+        if self.settings.retina {
+            header.push_str(" retina=on");
+        }
         if self.settings.emulate_modes {
             header.push_str(" emulate_modes=on");
         }

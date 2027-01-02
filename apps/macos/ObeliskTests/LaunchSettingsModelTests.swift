@@ -9,6 +9,7 @@ final class LaunchSettingsModelTests: XCTestCase {
             compatibility: engine == .rosetta && choices.compatibility,
             renderPercent: engine == .linux ? choices.renderPercent ?? RenderPercent.native : RenderPercent.native,
             metalfxSpatial: engine == .rosetta && choices.graphics == .dxmt && choices.metalfxSpatial,
+            retina: engine == .rosetta && choices.retina,
             performanceHud: choices.performanceHud, gameMode: choices.gameMode ?? true,
             choices: choices, defaultEngine: .rosetta,
             engines: [
@@ -18,7 +19,7 @@ final class LaunchSettingsModelTests: XCTestCase {
                         LaunchGraphicsOffer(graphics: .d3dMetal, options: [.rayTracing, .frameCap]),
                         LaunchGraphicsOffer(graphics: .dxmt, options: [.metalFxSpatial, .lowLatency, .frameCap]),
                     ],
-                    lowestRenderPercent: nil, gameMode: true, compatibility: true
+                    lowestRenderPercent: nil, gameMode: true, compatibility: true, retina: true
                 ),
                 LaunchEngineOffer(
                     engine: .linux, translator: .fex, defaultGraphics: .dxmt,
@@ -189,6 +190,30 @@ final class LaunchSettingsModelTests: XCTestCase {
         try await waitUntil { model.settings?.engine == .linux }
         XCTAssertEqual(model.engineOffer?.gameMode, true)
         XCTAssertEqual(saved.last, LaunchChoices(engine: .linux, gameMode: false))
+    }
+
+    @MainActor
+    func testRetinaCanBeEnabledAndResetOnRosetta() async throws {
+        var saved: [LaunchChoices] = []
+        let model = LaunchSettingsModel(
+            load: { Self.settings() },
+            save: { choices in
+                saved.append(choices)
+                return Self.settings(choices: choices, engine: choices.engine ?? .rosetta)
+            }
+        )
+        await model.appear()
+        XCTAssertEqual(model.engineOffer?.retina, true)
+        XCTAssertEqual(model.settings?.retina, false)
+        model.choose { $0.retina = true }
+        try await waitUntil { model.settings?.retina == true }
+        XCTAssertEqual(saved.last, LaunchChoices(retina: true))
+        model.reset()
+        try await waitUntil { !model.isCustomized }
+        XCTAssertEqual(model.settings?.retina, false)
+        model.choose { $0.engine = .linux }
+        try await waitUntil { model.settings?.engine == .linux }
+        XCTAssertEqual(model.engineOffer?.retina, false)
     }
 
     @MainActor

@@ -197,6 +197,9 @@ impl Adapter for MacWine {
         }
         process::support(config)?;
         boot(config, &locations.home)?;
+        if matches!(self, Self::Rosetta) {
+            set_retina(config, &locations.home)?;
+        }
         storefront.furnish_prefix(config)?;
         if bridge {
             mach9::prepare_steam(config, &locations.home)?;
@@ -934,6 +937,54 @@ fn visual_cpp_installer(program: &Path) -> bool {
         .file_name()
         .map(|name| name.to_string_lossy().to_ascii_lowercase())
         .is_some_and(|name| name.starts_with("vc_redist") || name.starts_with("vcredist"))
+}
+
+/// Wine reads RetinaMode when its Mac driver starts. Leave an existing
+/// prefix alone until the player opts in. Record a pending change before
+/// running reg so an interrupted launch can be retried or reset.
+fn set_retina(config: &Config, home: &Path) -> Result<(), Error> {
+    const PENDING: &[u8] = b"pending";
+    let record = config.prefix.join("obelisk-retina");
+    let enabled = config.settings.retina;
+    match fs::symlink_metadata(&record) {
+        Ok(meta) if meta.is_file() && meta.len() <= PENDING.len() as u64 => {
+            match fs::read(&record)?.as_slice() {
+                b"Y" if enabled => return Ok(()),
+                b"Y" | PENDING => {}
+                _ => return Err(Error::Storage),
+            }
+        }
+        Ok(_) => return Err(Error::Storage),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if !enabled {
+                return Ok(());
+            }
+        }
+        Err(error) => return Err(error.into()),
+    }
+    obelisk_core::write_atomic(&record, PENDING)?;
+    reg(
+        config,
+        home,
+        &[
+            "add",
+            r"HKCU\Software\Wine\Mac Driver",
+            "/v",
+            "RetinaMode",
+            "/t",
+            "REG_SZ",
+            "/d",
+            if enabled { "Y" } else { "N" },
+            "/f",
+        ],
+        std::time::Duration::from_secs(30),
+    )?;
+    if enabled {
+        obelisk_core::write_atomic(&record, b"Y")?;
+    } else {
+        fs::remove_file(record)?;
+    }
+    Ok(())
 }
 
 /// Run reg.exe with the prefix's own Wine, bounding the wait for the

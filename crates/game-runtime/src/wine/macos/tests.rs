@@ -1,7 +1,7 @@
 use super::*;
 use crate::wine::{
     prepare,
-    tests::{Plain, calls, game, installation, locations, recording_runtime},
+    tests::{Plain, calls, game, installation, locations, record_calls, recording_runtime},
     windows_path,
 };
 
@@ -14,6 +14,58 @@ fn ready(config: &Config, root: &Path, prerequisites: &[Prerequisite]) {
         prerequisites: prerequisites.to_vec(),
     };
     prepare(config, &locations(root), &install, &target, &storefront).unwrap();
+}
+
+#[test]
+fn retina_updates_the_mac_driver_only_on_changes() {
+    let (_directory, root) = installation();
+    let mut config = recording_runtime(&root);
+    ready(&config, &root, &[]);
+    assert!(calls(&root).is_empty());
+    config.settings.retina = true;
+    ready(&config, &root, &[]);
+    ready(&config, &root, &[]);
+    config.settings.retina = false;
+    ready(&config, &root, &[]);
+    ready(&config, &root, &[]);
+    assert_eq!(
+        calls(&root),
+        [
+            r"reg add HKCU\Software\Wine\Mac Driver /v RetinaMode /t REG_SZ /d Y /f",
+            r"reg add HKCU\Software\Wine\Mac Driver /v RetinaMode /t REG_SZ /d N /f",
+        ]
+    );
+    assert!(!config.prefix.join("obelisk-retina").exists());
+}
+
+#[test]
+fn an_unknown_retina_record_is_neither_followed_nor_replaced() {
+    let (_directory, root) = installation();
+    let config = recording_runtime(&root);
+    let record = config.prefix.join("obelisk-retina");
+    fs::write(&record, "other").unwrap();
+    assert!(set_retina(&config, &root).is_err());
+    assert_eq!(fs::read(&record).unwrap(), b"other");
+    fs::remove_file(&record).unwrap();
+    let other = root.join("other");
+    fs::write(&other, "Y").unwrap();
+    std::os::unix::fs::symlink(&other, &record).unwrap();
+    assert!(set_retina(&config, &root).is_err());
+    assert_eq!(fs::read_link(&record).unwrap(), other);
+    assert!(calls(&root).is_empty());
+}
+
+#[test]
+fn failed_retina_change_is_retried_before_play() {
+    let (_directory, root) = installation();
+    let mut config = recording_runtime(&root);
+    config.settings.retina = true;
+    fs::write(config.runtime.join("bin/wine"), "#!/bin/sh\nexit 1\n").unwrap();
+    assert!(set_retina(&config, &root).is_err());
+    record_calls(&config.runtime);
+    set_retina(&config, &root).unwrap();
+    assert_eq!(calls(&root).len(), 1);
+    assert!(calls(&root)[0].ends_with("/d Y /f"));
 }
 
 #[test]

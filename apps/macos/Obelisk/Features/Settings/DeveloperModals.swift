@@ -556,7 +556,7 @@ final class DeveloperModals {
             LaunchEngineOffer(engine: .rosetta, translator: .rosetta, defaultGraphics: .d3dMetal, graphics: [
                 LaunchGraphicsOffer(graphics: .d3dMetal, options: [.rayTracing, .frameCap]),
                 LaunchGraphicsOffer(graphics: .dxmt, options: [.metalFxSpatial, .lowLatency, .frameCap]),
-            ], lowestRenderPercent: nil, gameMode: true, compatibility: true, emulateModes: true),
+            ], lowestRenderPercent: nil, gameMode: true, compatibility: true, emulateModes: true, retina: true),
             LaunchEngineOffer(engine: .linux, translator: .fex, defaultGraphics: .dxmt,
                               graphics: [LaunchGraphicsOffer(graphics: .dxmt, options: [.lowLatency, .frameCap])],
                               lowestRenderPercent: 1, gameMode: true),
@@ -576,6 +576,7 @@ final class DeveloperModals {
                               metalfxSpatial: options.contains(.metalFxSpatial) && choices.metalfxSpatial,
                               lowLatency: options.contains(.lowLatency) && choices.lowLatency,
                               emulateModes: offer.emulateModes && choices.emulateModes,
+                              retina: offer.retina && choices.retina,
                               scrollPercent: choices.scrollPercent ?? ScrollPercent.normal,
                               performanceHud: choices.performanceHud,
                               gameMode: !offer.gameMode || choices.gameMode ?? true,

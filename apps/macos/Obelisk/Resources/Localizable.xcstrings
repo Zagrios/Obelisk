@@ -54211,6 +54211,112 @@
         }
       }
     },
+    "ui.launch_settings.retina": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retina-Auflösung"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retina resolution"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resolución Retina"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Résolution Retina"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Risoluzione Retina"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retina 解像度"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resolução Retina"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "视网膜分辨率"
+          }
+        }
+      }
+    },
+    "ui.launch_settings.retina_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zeigt dem Spiel die volle Auflösung des Retina-Displays. Höhere Auflösungen können die Bildrate senken."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Let the game see the full resolution of your Retina display. Higher resolutions can reduce the frame rate."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permite que el juego detecte la resolución completa de la pantalla Retina. Una resolución mayor puede reducir los FPS."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permet au jeu de détecter la pleine résolution de l’écran Retina. Une résolution plus élevée peut réduire la fréquence d’images."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permette al gioco di rilevare la piena risoluzione dello schermo Retina. Risoluzioni più alte possono ridurre la frequenza dei fotogrammi."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ゲームが Retina ディスプレイのフル解像度を認識できるようにします。解像度を上げるとフレームレートが下がることがあります。"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permite que o jogo detecte a resolução total da tela Retina. Resoluções maiores podem reduzir a taxa de quadros."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "让游戏识别视网膜显示屏的完整分辨率。提高分辨率可能会降低帧率。"
+          }
+        }
+      }
+    },
     "ui.launch_settings.emulate_modes": {
       "extractionState": "manual",
       "localizations": {

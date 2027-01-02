@@ -8673,6 +8673,7 @@ public struct LaunchChoices: Equatable, Hashable {
     public var metalfxSpatial: Bool
     public var lowLatency: Bool
     public var emulateModes: Bool
+    public var retina: Bool
     public var scrollPercent: UInt16?
     public var performanceHud: Bool
     public var gameMode: Bool?
@@ -8686,7 +8687,7 @@ public struct LaunchChoices: Equatable, Hashable {
     public init(
         /**
          * What the player adds to the game's command line, as typed.
-         */arguments: String? = nil, engine: LaunchEngine? = nil, graphics: LaunchGraphics? = nil, rayTracing: Bool? = nil, compatibility: Bool = false, renderPercent: UInt32? = nil, metalfxSpatial: Bool = false, lowLatency: Bool = false, emulateModes: Bool = false, scrollPercent: UInt16? = nil, performanceHud: Bool = false, gameMode: Bool? = nil, 
+         */arguments: String? = nil, engine: LaunchEngine? = nil, graphics: LaunchGraphics? = nil, rayTracing: Bool? = nil, compatibility: Bool = false, renderPercent: UInt32? = nil, metalfxSpatial: Bool = false, lowLatency: Bool = false, emulateModes: Bool = false, retina: Bool = false, scrollPercent: UInt16? = nil, performanceHud: Bool = false, gameMode: Bool? = nil,
         /**
          * The most frames a second, 0 for the screen's refresh rate.
          */frameCap: UInt32? = nil) {
@@ -8699,6 +8700,7 @@ public struct LaunchChoices: Equatable, Hashable {
         self.metalfxSpatial = metalfxSpatial
         self.lowLatency = lowLatency
         self.emulateModes = emulateModes
+        self.retina = retina
         self.scrollPercent = scrollPercent
         self.performanceHud = performanceHud
         self.gameMode = gameMode
@@ -8730,6 +8732,7 @@ public struct FfiConverterTypeLaunchChoices: FfiConverterRustBuffer {
                 metalfxSpatial: FfiConverterBool.read(from: &buf), 
                 lowLatency: FfiConverterBool.read(from: &buf), 
                 emulateModes: FfiConverterBool.read(from: &buf), 
+                retina: FfiConverterBool.read(from: &buf),
                 scrollPercent: FfiConverterOptionUInt16.read(from: &buf), 
                 performanceHud: FfiConverterBool.read(from: &buf), 
                 gameMode: FfiConverterOptionBool.read(from: &buf), 
@@ -8747,6 +8750,7 @@ public struct FfiConverterTypeLaunchChoices: FfiConverterRustBuffer {
         FfiConverterBool.write(value.metalfxSpatial, into: &buf)
         FfiConverterBool.write(value.lowLatency, into: &buf)
         FfiConverterBool.write(value.emulateModes, into: &buf)
+        FfiConverterBool.write(value.retina, into: &buf)
         FfiConverterOptionUInt16.write(value.scrollPercent, into: &buf)
         FfiConverterBool.write(value.performanceHud, into: &buf)
         FfiConverterOptionBool.write(value.gameMode, into: &buf)
@@ -8798,6 +8802,7 @@ public struct LaunchEngineOffer: Equatable, Hashable {
      * Whether its Wine can list display modes the screen lacks.
      */
     public var emulateModes: Bool
+    public var retina: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8817,7 +8822,7 @@ public struct LaunchEngineOffer: Equatable, Hashable {
          */compatibility: Bool = false, 
         /**
          * Whether its Wine can list display modes the screen lacks.
-         */emulateModes: Bool = false) {
+         */emulateModes: Bool = false, retina: Bool = false) {
         self.engine = engine
         self.translator = translator
         self.defaultGraphics = defaultGraphics
@@ -8826,6 +8831,7 @@ public struct LaunchEngineOffer: Equatable, Hashable {
         self.gameMode = gameMode
         self.compatibility = compatibility
         self.emulateModes = emulateModes
+        self.retina = retina
     }
 
     
@@ -8851,7 +8857,8 @@ public struct FfiConverterTypeLaunchEngineOffer: FfiConverterRustBuffer {
                 lowestRenderPercent: FfiConverterOptionUInt32.read(from: &buf), 
                 gameMode: FfiConverterBool.read(from: &buf), 
                 compatibility: FfiConverterBool.read(from: &buf), 
-                emulateModes: FfiConverterBool.read(from: &buf)
+                emulateModes: FfiConverterBool.read(from: &buf),
+                retina: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -8864,6 +8871,7 @@ public struct FfiConverterTypeLaunchEngineOffer: FfiConverterRustBuffer {
         FfiConverterBool.write(value.gameMode, into: &buf)
         FfiConverterBool.write(value.compatibility, into: &buf)
         FfiConverterBool.write(value.emulateModes, into: &buf)
+        FfiConverterBool.write(value.retina, into: &buf)
     }
 }
 
@@ -8972,6 +8980,7 @@ public struct LaunchSettings: Equatable, Hashable {
      * Wine lists the common display modes the screen lacks.
      */
     public var emulateModes: Bool
+    public var retina: Bool
     /**
      * How far a mouse wheel's notch scrolls, in whole percent of Wine's own.
      */
@@ -9028,7 +9037,7 @@ public struct LaunchSettings: Equatable, Hashable {
          */lowLatency: Bool = false, 
         /**
          * Wine lists the common display modes the screen lacks.
-         */emulateModes: Bool = false, 
+         */emulateModes: Bool = false, retina: Bool = false,
         /**
          * How far a mouse wheel's notch scrolls, in whole percent of Wine's own.
          */scrollPercent: UInt16 = UInt16(100), 
@@ -9063,6 +9072,7 @@ public struct LaunchSettings: Equatable, Hashable {
         self.metalfxSpatial = metalfxSpatial
         self.lowLatency = lowLatency
         self.emulateModes = emulateModes
+        self.retina = retina
         self.scrollPercent = scrollPercent
         self.performanceHud = performanceHud
         self.gameMode = gameMode
@@ -9097,6 +9107,7 @@ public struct FfiConverterTypeLaunchSettings: FfiConverterRustBuffer {
                 metalfxSpatial: FfiConverterBool.read(from: &buf), 
                 lowLatency: FfiConverterBool.read(from: &buf), 
                 emulateModes: FfiConverterBool.read(from: &buf), 
+                retina: FfiConverterBool.read(from: &buf),
                 scrollPercent: FfiConverterUInt16.read(from: &buf), 
                 performanceHud: FfiConverterBool.read(from: &buf), 
                 gameMode: FfiConverterBool.read(from: &buf), 
@@ -9117,6 +9128,7 @@ public struct FfiConverterTypeLaunchSettings: FfiConverterRustBuffer {
         FfiConverterBool.write(value.metalfxSpatial, into: &buf)
         FfiConverterBool.write(value.lowLatency, into: &buf)
         FfiConverterBool.write(value.emulateModes, into: &buf)
+        FfiConverterBool.write(value.retina, into: &buf)
         FfiConverterUInt16.write(value.scrollPercent, into: &buf)
         FfiConverterBool.write(value.performanceHud, into: &buf)
         FfiConverterBool.write(value.gameMode, into: &buf)
