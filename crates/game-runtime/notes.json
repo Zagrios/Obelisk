@@ -140,6 +140,14 @@
       }
     },
     {
+      "name": "Bodycam",
+      "steam": 2406770,
+      "text": {
+        "en": "In tests with Bodycam 0.9.4 on a custom Voile build, players could host a match, join from the server browser and use automatic matchmaking. The game sometimes crashed while searching for or joining a match. These results may differ on the standard release.",
+        "fr": "Lors des essais de Bodycam 0.9.4 avec une version personnalisée de Voile, il a été possible de créer une partie, de rejoindre un serveur depuis la liste et d’utiliser le matchmaking automatique. Le jeu a parfois planté lors de la recherche ou de la connexion à une partie. Les résultats peuvent varier avec la version officielle."
+      }
+    },
+    {
       "name": "Minecraft: Java Edition",
       "xbox": "9PJ8266BHFWN",
       "text": {
